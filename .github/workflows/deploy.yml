@@ -1,0 +1,159 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Build client
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache: true
+          cache-dependency-path: server/go.sum
+
+      - name: Build server (linux/amd64)
+        working-directory: server
+        run: |
+          mkdir -p ../dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../dist/game ./cmd/game
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: client-dist
+          path: client/dist
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-bin
+          path: dist/game
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: client-dist
+          path: artifacts/client
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: server-bin
+          path: artifacts/server
+
+      - name: Configure SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/leasy_deploy"
+          chmod 600 "$HOME/.ssh/leasy_deploy"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Upload release
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          RELEASE="/opt/leasy/releases/${GITHUB_SHA}"
+          SSH_KEY="$HOME/.ssh/leasy_deploy"
+          SSH="ssh -i $SSH_KEY -o StrictHostKeyChecking=yes"
+          $SSH "$VPS_USER@$VPS_HOST" "mkdir -p '$RELEASE/client'"
+          rsync -az --delete -e "$SSH" artifacts/client/ "$VPS_USER@$VPS_HOST:$RELEASE/client/"
+          rsync -az -e "$SSH" artifacts/server/game "$VPS_USER@$VPS_HOST:$RELEASE/game"
+          $SSH "$VPS_USER@$VPS_HOST" "chmod +x '$RELEASE/game'"
+
+      - name: Activate release
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i "$HOME/.ssh/leasy_deploy" -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" "bash -s -- '$GITHUB_SHA'" <<'REMOTE'
+          set -euo pipefail
+          SHA="$1"
+          RELEASE="/opt/leasy/releases/$SHA"
+          CURRENT="/opt/leasy/current"
+
+          if [ ! -x "$RELEASE/game" ]; then
+            echo "release $SHA is missing the game binary" >&2
+            exit 1
+          fi
+
+          PREV="$(readlink -f "$CURRENT" || true)"
+
+          switch_current() {
+            ln -sfn "$1" "$CURRENT.next"
+            mv -Tf "$CURRENT.next" "$CURRENT"
+          }
+
+          rollback() {
+            if [ -n "$PREV" ] && [ -d "$PREV" ] && [ "$PREV" != "$RELEASE" ]; then
+              echo "rolling back to $PREV" >&2
+              switch_current "$PREV"
+              sudo /usr/bin/systemctl restart leasy-game || true
+            fi
+          }
+
+          switch_current "$RELEASE"
+          sudo /usr/bin/systemctl restart leasy-game
+
+          ok=0
+          for _ in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:8080/api/health >/dev/null 2>&1; then
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$ok" -ne 1 ]; then
+            echo "health check failed for $SHA" >&2
+            rollback
+            exit 1
+          fi
+
+          # Keep the five newest releases.
+          ls -1dt /opt/leasy/releases/*/ 2>/dev/null | tail -n +6 | while read -r old; do
+            if [ "$(readlink -f "$old")" != "$(readlink -f "$CURRENT")" ]; then
+              rm -rf -- "$old"
+            fi
+          done
+
+          echo "deployed $SHA"
+          REMOTE
+
+      - name: Verify public endpoint
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: curl -fsS --max-time 10 --retry 5 --retry-delay 2 "http://$VPS_HOST/api/health"

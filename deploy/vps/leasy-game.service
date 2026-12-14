@@ -1,0 +1,25 @@
+[Unit]
+Description=LEasy Snake game server
+Documentation=https://github.com/Bytyz/leasy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=leasy
+Group=leasy
+WorkingDirectory=/var/lib/leasy
+EnvironmentFile=/etc/leasy/game.env
+ExecStart=/opt/leasy/current/game -addr 127.0.0.1:8080 -max-players 1000 -bots 20 -arena-radius 16000 -view-radius 2400 -profiles /var/lib/leasy/profiles.json -secret-file /var/lib/leasy/join.secret
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/leasy
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,41 @@
+# LEasy Snake edge proxy.
+# Serves the static client from /opt/leasy/current/client and proxies the
+# game API / WebSocket to the Go server on 127.0.0.1:8080.
+
+(leasy) {
+	encode zstd gzip
+	root * /opt/leasy/current/client
+
+	@static path /assets/*
+	header @static Cache-Control "public, max-age=31536000, immutable"
+	header /index.html Cache-Control "no-cache"
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+	}
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	handle /ws* {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# Direct IP access stays available as a fallback while DNS is not pointed yet.
+http://5.175.201.87 {
+	import leasy
+}
+
+# Public domain. Caddy obtains and renews Let's Encrypt certificates
+# automatically as soon as leasy.fun resolves to this server.
+leasy.fun, www.leasy.fun {
+	import leasy
+}
