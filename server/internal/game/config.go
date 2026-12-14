@@ -1,0 +1,123 @@
+package game
+
+import (
+	"fmt"
+	"math"
+	"time"
+)
+
+const SkinCount = 12
+
+// Config contains the simulation tunables. The same values are sent to the
+// client in the Welcome message so that prediction matches the server.
+type Config struct {
+	MaxPlayers   int
+	TickRate     int
+	SnapshotRate int
+
+	ArenaRadius float64
+	Bots        int
+	Seed        int64
+
+	StartMass       float64
+	MinBoostMass    float64
+	BaseSpeed       float64
+	BoostSpeed      float64
+	TurnRate        float64
+	BoostDrain      float64
+	RadiusBase      float64
+	RadiusScale     float64
+	SpacingFactor   float64
+	BaseSegments    int
+	SegmentsPerMass float64
+	MaxSegments     int
+
+	FoodDensity float64 // world units^2 per food pellet
+	ViewRadius  float64
+}
+
+func DefaultConfig() Config {
+	return Config{
+		MaxPlayers:   1000,
+		TickRate:     30,
+		SnapshotRate: 10,
+
+		ArenaRadius: 10000,
+		Bots:        30,
+
+		StartMass:       30,
+		MinBoostMass:    20,
+		BaseSpeed:       180,
+		BoostSpeed:      320,
+		TurnRate:        6.5,
+		BoostDrain:      8,
+		RadiusBase:      7,
+		RadiusScale:     1.05,
+		SpacingFactor:   0.6,
+		BaseSegments:    14,
+		SegmentsPerMass: 0.275,
+		MaxSegments:     160,
+
+		FoodDensity: 28000,
+		ViewRadius:  2200,
+	}
+}
+
+func (c Config) Validate() error {
+	if c.MaxPlayers < 1 || c.MaxPlayers > 5000 {
+		return fmt.Errorf("max players must be in 1..5000")
+	}
+	if c.TickRate < 10 || c.TickRate > 60 {
+		return fmt.Errorf("tick rate must be in 10..60")
+	}
+	if c.SnapshotRate < 1 || c.SnapshotRate > c.TickRate {
+		return fmt.Errorf("snapshot rate must be in 1..tick rate")
+	}
+	if c.ArenaRadius < 1000 {
+		return fmt.Errorf("arena radius must be >= 1000")
+	}
+	if c.Bots < 0 {
+		return fmt.Errorf("bots must be >= 0")
+	}
+	if c.StartMass <= 0 || c.MinBoostMass <= 0 || c.MinBoostMass > c.StartMass {
+		return fmt.Errorf("invalid mass settings")
+	}
+	if c.BaseSpeed <= 0 || c.BoostSpeed < c.BaseSpeed {
+		return fmt.Errorf("invalid speed settings")
+	}
+	if c.TurnRate <= 0 || c.BoostDrain < 0 {
+		return fmt.Errorf("invalid turn/boost settings")
+	}
+	if c.RadiusBase <= 0 || c.RadiusScale <= 0 || c.SpacingFactor <= 0 {
+		return fmt.Errorf("invalid body settings")
+	}
+	if c.BaseSegments < 4 || c.MaxSegments < c.BaseSegments || c.SegmentsPerMass < 0 {
+		return fmt.Errorf("invalid segment settings")
+	}
+	if c.FoodDensity <= 0 || c.ViewRadius <= 0 {
+		return fmt.Errorf("invalid food/view settings")
+	}
+	return nil
+}
+
+func (c Config) TickDuration() time.Duration {
+	return time.Second / time.Duration(c.TickRate)
+}
+
+// SnapshotEvery is the number of simulation ticks between snapshots.
+func (c Config) SnapshotEvery() int {
+	n := c.TickRate / c.SnapshotRate
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+func (c Config) FoodTarget() int {
+	area := math.Pi * c.ArenaRadius * c.ArenaRadius
+	n := int(area / c.FoodDensity)
+	if n < 200 {
+		n = 200
+	}
+	return n
+}

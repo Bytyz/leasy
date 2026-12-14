@@ -1,0 +1,25 @@
+# Node
+node_modules/
+client/dist/
+client/.vite/
+*.tsbuildinfo
+
+# Go
+server/*.exe
+server/bin/
+server/game
+server/loadbot
+*.test
+coverage.out
+
+# Local
+server/data/
+data/
+.env
+.env.*
+!.env.example
+.tools/
+.run/
+*.log
+.DS_Store
+Thumbs.db

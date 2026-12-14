@@ -1,0 +1,331 @@
+import './styles.css';
+import { AudioManager } from './game/audio';
+import { Game } from './game/game';
+import { GameClient } from './net/client';
+import type { Welcome } from './net/protocol';
+import { UI, type ProfileStats, type RecordEntry } from './ui';
+
+const gameRoot = document.getElementById('game-root')!;
+const minimap = document.getElementById('minimap') as HTMLCanvasElement;
+const PROFILE_TOKEN_KEY = 'leasy.profileToken';
+const PROFILE_STATS_KEY = 'leasy.profileStats';
+
+let ui: UI;
+let client: GameClient | null = null;
+let connecting = false;
+let pointerAngle = 0;
+let mouseBoost = false;
+let keyBoost = false;
+let touchBoost = false;
+let activeTouch: number | null = null;
+let profileStats: ProfileStats = { bestScore: 0, games: 0, kills: 0 };
+let deathUiTimer: number | null = null;
+
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // private mode: profile still works for the current tab
+  }
+}
+
+function loadStoredStats(): ProfileStats {
+  try {
+    const raw = readStored(PROFILE_STATS_KEY);
+    if (!raw) return { bestScore: 0, games: 0, kills: 0 };
+    const parsed = JSON.parse(raw) as Partial<ProfileStats>;
+    return {
+      bestScore: Math.max(0, Number(parsed.bestScore) || 0),
+      games: Math.max(0, Number(parsed.games) || 0),
+      kills: Math.max(0, Number(parsed.kills) || 0),
+    };
+  } catch {
+    return { bestScore: 0, games: 0, kills: 0 };
+  }
+}
+
+function saveProfile(clientRef: GameClient | null): void {
+  if (!clientRef) return;
+  if (clientRef.profileToken) writeStored(PROFILE_TOKEN_KEY, clientRef.profileToken);
+  profileStats = { ...clientRef.profile };
+  writeStored(PROFILE_STATS_KEY, JSON.stringify(profileStats));
+  ui.setProfileStats(profileStats);
+}
+
+async function loadRecords(): Promise<void> {
+  try {
+    const response = await fetch('/api/records', { cache: 'no-store' });
+    if (!response.ok) return;
+    const data = (await response.json()) as { records?: RecordEntry[] };
+    ui.setRecords(data.records ?? []);
+  } catch {
+    // records are non-critical
+  }
+}
+
+const audio = new AudioManager();
+const game = new Game(gameRoot, minimap, {
+  onScore: (score, mass) => ui?.setScore(score, mass),
+  onEat: () => audio.eat(),
+  onEatRequest: (foodId) => client?.eat(foodId),
+});
+
+function clearDeathUiTimer(): void {
+  if (deathUiTimer !== null) {
+    window.clearTimeout(deathUiTimer);
+    deathUiTimer = null;
+  }
+}
+
+function applyControl(): void {
+  const boost = mouseBoost || keyBoost || touchBoost;
+  client?.setInput(pointerAngle, boost);
+  game.setControl(pointerAngle, boost);
+  audio.setBoosting(boost && !!client && ui?.isInGame && !game.isDead);
+}
+
+function updateAngle(event: PointerEvent): void {
+  const dx = event.clientX - window.innerWidth / 2;
+  const dy = event.clientY - window.innerHeight / 2;
+  if (Math.abs(dx) + Math.abs(dy) > 2) {
+    pointerAngle = Math.atan2(dy, dx);
+  }
+}
+
+function makeClient(): GameClient {
+  let self: GameClient;
+  self = new GameClient({
+    onWelcome(welcome: Welcome) {
+      game.reset(welcome);
+      ui.setConnecting(false);
+      ui.hideMenu();
+      connecting = false;
+      profileStats = { ...self.profile };
+      ui.setProfileStats(profileStats);
+      audio.click();
+      if (!readStored('leasy.tutorialSeen')) {
+        writeStored('leasy.tutorialSeen', '1');
+        ui.tip('Ешь светящиеся точки. Голова о чужое тело — смерть. Удерживай ЛКМ для буста.');
+      }
+      applyControl();
+    },
+    onSnapshot(snapshot) {
+      game.applySnapshot(snapshot);
+    },
+    onLeaderboard(leaderboard) {
+      game.setLeaderboard(leaderboard.entries);
+      ui.setLeaderboard(leaderboard.entries, self.playerId);
+    },
+    onDeath(death) {
+      if (death.victimId !== self.playerId) return;
+      clearDeathUiTimer();
+      // Show where the head hit first, then the summary slightly later.
+      game.playDeathImpact(death.killerId);
+      game.markDead();
+      audio.setBoosting(false);
+      audio.death();
+      ui.flashDamage();
+      profileStats = {
+        bestScore: death.bestScore,
+        games: profileStats.games + 1,
+        kills: profileStats.kills,
+      };
+      writeStored(PROFILE_STATS_KEY, JSON.stringify(profileStats));
+      ui.setProfileStats(profileStats);
+      ui.setFinalScore(death.score);
+      deathUiTimer = window.setTimeout(() => {
+        deathUiTimer = null;
+        ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName);
+      }, 550);
+    },
+    onPong(rtt) {
+      ui.setPing(rtt);
+    },
+    onError(message) {
+      if (client === self) client = null;
+      connecting = false;
+      clearDeathUiTimer();
+      audio.setBoosting(false);
+      game.markDead();
+      ui.showMenu(message, true);
+      void loadRecords();
+    },
+    onClose(reason) {
+      if (client !== self) return;
+      client = null;
+      connecting = false;
+      clearDeathUiTimer();
+      audio.setBoosting(false);
+      game.markDead();
+      ui.showMenu(reason || 'Соединение потеряно', true);
+      void loadRecords();
+    },
+  });
+  return self;
+}
+
+async function play(name: string, skin: number): Promise<void> {
+  if (connecting) return;
+  clearDeathUiTimer();
+  ui.hideDeath();
+  audio.ensure();
+  audio.click();
+  connecting = true;
+  client?.close();
+  client = null;
+  ui.setConnecting(true);
+  const next = makeClient();
+  client = next;
+  try {
+    await next.connect(name, skin, readStored(PROFILE_TOKEN_KEY) ?? '');
+    saveProfile(next);
+  } catch (error) {
+    if (client === next) client = null;
+    connecting = false;
+    next.close();
+    ui.setConnecting(false);
+    ui.showMenu(error instanceof Error ? error.message : 'Не удалось подключиться', true);
+  }
+}
+
+function respawn(): void {
+  clearDeathUiTimer();
+  audio.ensure();
+  audio.click();
+  ui.hideDeath();
+  game.markRespawning();
+  mouseBoost = false;
+  keyBoost = false;
+  touchBoost = false;
+  applyControl();
+  client?.respawn(ui.selectedSkin);
+}
+
+function exitToMenu(): void {
+  clearDeathUiTimer();
+  audio.ensure();
+  audio.click();
+  audio.setBoosting(false);
+  ui.hideDeath();
+  client?.close();
+  client = null;
+  connecting = false;
+  game.markDead();
+  ui.showMenu();
+  void loadRecords();
+}
+
+function isTextInput(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
+}
+
+window.addEventListener('pointermove', (event) => {
+  if (event.pointerType === 'mouse' || event.pointerId === activeTouch) {
+    updateAngle(event);
+    applyControl();
+  }
+});
+
+gameRoot.addEventListener('pointerdown', (event) => {
+  updateAngle(event);
+  if (event.pointerType === 'mouse') {
+    mouseBoost = true;
+  } else if (activeTouch === null) {
+    activeTouch = event.pointerId;
+  }
+  applyControl();
+});
+
+window.addEventListener('pointerup', (event) => {
+  if (event.pointerType === 'mouse') mouseBoost = false;
+  if (event.pointerId === activeTouch) activeTouch = null;
+  applyControl();
+});
+
+window.addEventListener('pointercancel', (event) => {
+  if (event.pointerType === 'mouse') mouseBoost = false;
+  if (event.pointerId === activeTouch) activeTouch = null;
+  applyControl();
+});
+
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'Space' && ui?.isInGame && !isTextInput(event.target)) {
+    event.preventDefault();
+    keyBoost = true;
+    applyControl();
+  }
+});
+
+window.addEventListener('keyup', (event) => {
+  if (event.code === 'Space') {
+    keyBoost = false;
+    applyControl();
+  }
+});
+
+window.addEventListener('blur', () => {
+  mouseBoost = false;
+  keyBoost = false;
+  touchBoost = false;
+  activeTouch = null;
+  applyControl();
+});
+
+gameRoot.addEventListener('contextmenu', (event) => event.preventDefault());
+
+async function boot(): Promise<void> {
+  ui = new UI({
+    onPlay: (name, skin) => {
+      void play(name, skin);
+    },
+    onRespawn: respawn,
+    onExitToMenu: exitToMenu,
+    onBoostChange: (active) => {
+      touchBoost = active;
+      applyControl();
+    },
+    onToggleSound: () => {
+      audio.ensure();
+      const muted = audio.toggleMuted();
+      ui.setMuted(muted);
+      if (!muted) audio.click();
+    },
+  });
+  ui.setMuted(audio.muted);
+
+  profileStats = loadStoredStats();
+  ui.setProfileStats(profileStats);
+  void loadRecords();
+
+  try {
+    await game.init();
+    ui.setReady(true);
+    ui.showMenu();
+    if (import.meta.env.DEV) {
+      (window as unknown as { __leasy?: unknown }).__leasy = {
+        game,
+        ui,
+        getClient: () => client,
+        setControl: (angle: number, boost: boolean) => {
+          pointerAngle = angle;
+          mouseBoost = boost;
+          applyControl();
+        },
+      };
+    }
+  } catch (error) {
+    console.error(error);
+    ui.showMenu('Браузер не поддерживает WebGL2', true);
+  }
+}
+
+void boot();

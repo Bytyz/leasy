@@ -1,0 +1,320 @@
+import { SKIN_COLORS, SKIN_NAMES, cssColor } from './game/config';
+import type { LeaderboardEntry } from './net/protocol';
+
+export interface UIHandlers {
+  onPlay(name: string, skin: number): void;
+  onRespawn(): void;
+  onExitToMenu(): void;
+  onBoostChange(active: boolean): void;
+  onToggleSound(): void;
+}
+
+export interface ProfileStats {
+  bestScore: number;
+  games: number;
+  kills: number;
+}
+
+export interface RecordEntry {
+  name: string;
+  score: number;
+  kills: number;
+}
+
+function byId<T extends HTMLElement>(id: string): T {
+  const element = document.getElementById(id);
+  if (!element) throw new Error(`missing element #${id}`);
+  return element as T;
+}
+
+function storageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore private mode
+  }
+}
+
+export class UI {
+  private handlers: UIHandlers;
+  private menu = byId<HTMLDivElement>('menu');
+  private hud = byId<HTMLDivElement>('hud');
+  private death = byId<HTMLDivElement>('death');
+  private nameInput = byId<HTMLInputElement>('name');
+  private skinsRoot = byId<HTMLDivElement>('skins');
+  private deathSkinsRoot = byId<HTMLDivElement>('death-skins');
+  private playButton = byId<HTMLButtonElement>('play');
+  private respawnButton = byId<HTMLButtonElement>('respawn');
+  private deathMenuButton = byId<HTMLButtonElement>('death-menu');
+  private menuStatus = byId<HTMLDivElement>('menu-status');
+  private scoreEl = byId<HTMLDivElement>('score');
+  private massEl = byId<HTMLDivElement>('mass');
+  private leaderboardEl = byId<HTMLOListElement>('leaderboard');
+  private pingEl = byId<HTMLDivElement>('ping');
+  private deathScore = byId<HTMLSpanElement>('death-score');
+  private deathReason = byId<HTMLParagraphElement>('death-reason');
+  private deathRecord = byId<HTMLDivElement>('death-record');
+  private toastEl = byId<HTMLDivElement>('toast');
+  private damageEl = byId<HTMLDivElement>('damage');
+  private boostButton = byId<HTMLButtonElement>('boost-btn');
+  private soundButton = byId<HTMLButtonElement>('sound-btn');
+  private menuSoundButton = byId<HTMLButtonElement>('menu-sound');
+  private bestScoreEl = byId<HTMLElement>('best-score');
+  private gamesEl = byId<HTMLElement>('games-count');
+  private killsEl = byId<HTMLElement>('kills-count');
+  private recordsEl = byId<HTMLOListElement>('records');
+
+  private ready = false;
+  private toastTimer: number | null = null;
+  private skin = 0;
+  private inGame = false;
+
+  constructor(handlers: UIHandlers) {
+    this.handlers = handlers;
+    const storedName = storageGet('leasy.name');
+    if (storedName) this.nameInput.value = storedName;
+    const storedSkin = Number(storageGet('leasy.skin') ?? '0');
+    this.skin = Number.isFinite(storedSkin) ? ((storedSkin % SKIN_COLORS.length) + SKIN_COLORS.length) % SKIN_COLORS.length : 0;
+
+    this.buildSkins(this.skinsRoot);
+    this.buildSkins(this.deathSkinsRoot);
+
+    this.playButton.addEventListener('click', () => this.startGame());
+    this.nameInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') this.startGame();
+    });
+    this.respawnButton.addEventListener('click', () => {
+      this.handlers.onRespawn();
+    });
+    this.deathMenuButton.addEventListener('click', () => {
+      this.handlers.onExitToMenu();
+    });
+    const toggleSound = () => this.handlers.onToggleSound();
+    this.soundButton.addEventListener('click', toggleSound);
+    this.menuSoundButton.addEventListener('click', toggleSound);
+    this.boostButton.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      this.boostButton.classList.add('active');
+      this.handlers.onBoostChange(true);
+    });
+    const release = () => {
+      this.boostButton.classList.remove('active');
+      this.handlers.onBoostChange(false);
+    };
+    this.boostButton.addEventListener('pointerup', release);
+    this.boostButton.addEventListener('pointercancel', release);
+    this.boostButton.addEventListener('pointerleave', release);
+
+    this.updateSkinSelection();
+  }
+
+  get name(): string {
+    const value = this.nameInput.value.trim();
+    return value || 'Змея';
+  }
+
+  get selectedSkin(): number {
+    return this.skin;
+  }
+
+  get isInGame(): boolean {
+    return this.inGame;
+  }
+
+  private startGame(): void {
+    if (!this.ready || this.playButton.disabled) return;
+    const name = this.name;
+    storageSet('leasy.name', name);
+    storageSet('leasy.skin', String(this.skin));
+    this.handlers.onPlay(name, this.skin);
+  }
+
+  private buildSkins(container: HTMLElement): void {
+    SKIN_COLORS.forEach((color, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'skin';
+      button.style.setProperty('--skin', cssColor(color));
+      button.title = SKIN_NAMES[index] ?? `Скин ${index + 1}`;
+      button.setAttribute('role', 'radio');
+      button.setAttribute('aria-label', SKIN_NAMES[index] ?? `Скин ${index + 1}`);
+      button.dataset.skin = String(index);
+      button.addEventListener('click', () => {
+        this.skin = index;
+        this.updateSkinSelection();
+        storageSet('leasy.skin', String(index));
+      });
+      container.appendChild(button);
+    });
+  }
+
+  private updateSkinSelection(): void {
+    for (const button of document.querySelectorAll<HTMLButtonElement>('.skin')) {
+      const selected = Number(button.dataset.skin) === this.skin;
+      button.classList.toggle('selected', selected);
+      button.setAttribute('aria-checked', selected ? 'true' : 'false');
+    }
+  }
+
+  setReady(ready: boolean): void {
+    this.ready = ready;
+    this.playButton.disabled = !ready;
+    if (ready) {
+      this.menuStatus.textContent = '';
+      this.menuStatus.classList.remove('error');
+    }
+  }
+
+  setConnecting(connecting: boolean): void {
+    this.playButton.disabled = connecting || !this.ready;
+    this.playButton.textContent = connecting ? 'ПОДКЛЮЧЕНИЕ…' : 'ИГРАТЬ';
+    if (connecting) {
+      this.menuStatus.textContent = 'Ищем свободную арену…';
+      this.menuStatus.classList.remove('error');
+    }
+  }
+
+  showMenu(message = '', isError = false): void {
+    this.inGame = false;
+    this.menu.classList.remove('hidden');
+    this.hud.classList.add('hidden');
+    this.death.classList.add('hidden');
+    this.playButton.textContent = 'ИГРАТЬ';
+    this.playButton.disabled = !this.ready;
+    this.menuStatus.textContent = message;
+    this.menuStatus.classList.toggle('error', isError);
+  }
+
+  hideMenu(): void {
+    this.inGame = true;
+    this.menu.classList.add('hidden');
+    this.hud.classList.remove('hidden');
+    this.death.classList.add('hidden');
+  }
+
+  setScore(score: number, mass: number): void {
+    this.scoreEl.textContent = score.toLocaleString('ru-RU');
+    this.massEl.textContent = `масса ${Math.round(mass)}`;
+  }
+
+  setFinalScore(score: number): void {
+    this.scoreEl.textContent = score.toLocaleString('ru-RU');
+    this.massEl.textContent = 'финальный результат';
+  }
+
+  setProfileStats(stats: ProfileStats): void {
+    this.bestScoreEl.textContent = stats.bestScore.toLocaleString('ru-RU');
+    this.gamesEl.textContent = stats.games.toLocaleString('ru-RU');
+    this.killsEl.textContent = stats.kills.toLocaleString('ru-RU');
+  }
+
+  setRecords(records: RecordEntry[]): void {
+    const fragment = document.createDocumentFragment();
+    if (records.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'empty';
+      empty.textContent = 'Пока нет рекордов';
+      fragment.appendChild(empty);
+    }
+    records.forEach((entry, index) => {
+      const li = document.createElement('li');
+      const rank = document.createElement('span');
+      rank.className = 'rank';
+      rank.textContent = String(index + 1);
+      const name = document.createElement('span');
+      name.className = 'rec-name';
+      name.textContent = entry.name;
+      const score = document.createElement('span');
+      score.className = 'rec-score';
+      score.textContent = entry.score.toLocaleString('ru-RU');
+      li.append(rank, name, score);
+      fragment.appendChild(li);
+    });
+    this.recordsEl.replaceChildren(fragment);
+  }
+
+  setLeaderboard(entries: LeaderboardEntry[], selfId: number): void {
+    const fragment = document.createDocumentFragment();
+    if (entries.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'empty';
+      empty.textContent = 'Пока никого';
+      fragment.appendChild(empty);
+    }
+    entries.forEach((entry, index) => {
+      const li = document.createElement('li');
+      if (entry.id === selfId) li.classList.add('self');
+      const rank = document.createElement('span');
+      rank.className = 'rank';
+      rank.textContent = String(index + 1);
+      const name = document.createElement('span');
+      name.className = 'lb-name';
+      name.textContent = entry.name;
+      const score = document.createElement('span');
+      score.className = 'lb-score';
+      score.textContent = entry.score.toLocaleString('ru-RU');
+      li.append(rank, name, score);
+      fragment.appendChild(li);
+    });
+    this.leaderboardEl.replaceChildren(fragment);
+  }
+
+  flashDamage(): void {
+    this.damageEl.classList.remove('active');
+    // Force the animation to restart even if two hits arrive close together.
+    void this.damageEl.offsetWidth;
+    this.damageEl.classList.add('active');
+  }
+
+  setPing(ms: number): void {
+    this.pingEl.textContent = `${Math.round(ms)} ms`;
+    this.pingEl.classList.toggle('bad', ms > 150);
+  }
+
+  setMuted(muted: boolean): void {
+    this.soundButton.textContent = muted ? '🔇' : '🔊';
+    this.menuSoundButton.textContent = muted ? 'ЗВУК: ВЫКЛ' : 'ЗВУК: ВКЛ';
+    this.soundButton.setAttribute('aria-label', muted ? 'Включить звук' : 'Выключить звук');
+  }
+
+  showDeath(score: number, bestScore: number, newRecord: boolean, killerName: string): void {
+    this.deathScore.textContent = score.toLocaleString('ru-RU');
+    this.deathReason.textContent = killerName ? `Тебя съел ${killerName}` : 'Ты врезался в границу арены';
+    this.deathRecord.textContent = newRecord
+      ? 'НОВЫЙ РЕКОРД!'
+      : `Рекорд: ${bestScore.toLocaleString('ru-RU')}`;
+    this.deathRecord.classList.toggle('new', newRecord);
+    this.death.classList.remove('hidden');
+  }
+
+  hideDeath(): void {
+    this.death.classList.add('hidden');
+  }
+
+  toast(message: string): void {
+    this.showToast(message, false, 3200);
+  }
+
+  tip(message: string): void {
+    this.showToast(message, true, 4500);
+  }
+
+  private showToast(message: string, info: boolean, duration: number): void {
+    this.toastEl.textContent = message;
+    this.toastEl.classList.toggle('info', info);
+    this.toastEl.classList.remove('hidden');
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.add('hidden');
+      this.toastTimer = null;
+    }, duration);
+  }
+}

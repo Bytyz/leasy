@@ -1,0 +1,6 @@
+*.exe
+game
+loadbot
+*.test
+coverage.out
+.git

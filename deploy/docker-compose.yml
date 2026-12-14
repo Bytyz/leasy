@@ -1,0 +1,40 @@
+name: leasy-snake
+
+services:
+  game:
+    build:
+      context: ../server
+    command:
+      - /usr/local/bin/game
+      - -addr
+      - :8080
+      - -max-players
+      - "1000"
+      - -bots
+      - "${BOTS:-20}"
+      - -arena-radius
+      - "${ARENA_RADIUS:-16000}"
+      - -view-radius
+      - "2400"
+      - -profiles
+      - /data/profiles.json
+    environment:
+      JOIN_SECRET: ${JOIN_SECRET:-dev-secret-change-me}
+    volumes:
+      - profiles:/data
+    expose:
+      - "8080"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ../client
+    ports:
+      - "${WEB_PORT:-8091}:80"
+    depends_on:
+      game:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  profiles:

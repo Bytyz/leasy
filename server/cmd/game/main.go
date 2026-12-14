@@ -1,0 +1,129 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"flag"
+	"log/slog"
+	"net/http"
+	_ "net/http/pprof"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"leasy/server/internal/game"
+	"leasy/server/internal/profiles"
+	"leasy/server/internal/transport"
+)
+
+func main() {
+	cfg := game.DefaultConfig()
+	addr := flag.String("addr", ":8090", "HTTP/WS listen address")
+	flag.IntVar(&cfg.MaxPlayers, "max-players", cfg.MaxPlayers, "maximum connected players")
+	flag.IntVar(&cfg.Bots, "bots", cfg.Bots, "number of AI snakes")
+	flag.IntVar(&cfg.TickRate, "tick-rate", cfg.TickRate, "simulation ticks per second")
+	flag.IntVar(&cfg.SnapshotRate, "snapshot-rate", cfg.SnapshotRate, "snapshots per second per player")
+	flag.Float64Var(&cfg.ArenaRadius, "arena-radius", cfg.ArenaRadius, "arena radius in world units")
+	flag.Float64Var(&cfg.ViewRadius, "view-radius", cfg.ViewRadius, "server-side area of interest radius")
+	flag.Int64Var(&cfg.Seed, "seed", 0, "RNG seed (0 = time based)")
+	profilePath := flag.String("profiles", "data/profiles.json", "profile store path (empty = memory only)")
+	secretFile := flag.String("secret-file", "data/join.secret", "stable HMAC secret file when JOIN_SECRET is not set (empty = random per process)")
+	pprofAddr := flag.String("pprof-addr", "", "optional pprof listen address, e.g. 127.0.0.1:6060")
+	flag.Parse()
+
+	if err := cfg.Validate(); err != nil {
+		panic(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	profileStore, err := profiles.New(*profilePath, logger)
+	if err != nil {
+		logger.Error("profile store failed", "err", err)
+		os.Exit(1)
+	}
+	arena := game.NewArena(cfg, logger)
+	arena.SetStatsSink(profileStore)
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	go arena.Run(ctx)
+	go profileStore.Run(ctx)
+
+	if *pprofAddr != "" {
+		go func() {
+			logger.Info("pprof listening", "addr", *pprofAddr)
+			if err := http.ListenAndServe(*pprofAddr, nil); err != nil {
+				logger.Error("pprof server failed", "err", err)
+			}
+		}()
+	}
+
+	secret := []byte(os.Getenv("JOIN_SECRET"))
+	if len(secret) == 0 && *secretFile != "" {
+		var err error
+		secret, err = loadOrCreateSecret(*secretFile)
+		if err != nil {
+			logger.Error("secret file failed", "err", err)
+			os.Exit(1)
+		}
+	}
+	api := transport.New(arena, logger, secret, profileStore)
+	httpServer := &http.Server{
+		Addr:              *addr,
+		Handler:           api.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       90 * time.Second,
+	}
+
+	go func() {
+		logger.Info("server started",
+			"addr", *addr,
+			"max_players", cfg.MaxPlayers,
+			"bots", cfg.Bots,
+			"arena_radius", cfg.ArenaRadius,
+			"tick_rate", cfg.TickRate,
+			"snapshot_rate", cfg.SnapshotRate,
+		)
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Error("http server failed", "err", err)
+			cancel()
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+	_ = httpServer.Shutdown(shutdownCtx)
+	if err := profileStore.Flush(); err != nil {
+		logger.Error("final profile flush failed", "err", err)
+	}
+	logger.Info("server stopped")
+}
+
+func loadOrCreateSecret(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err == nil {
+		secret := strings.TrimSpace(string(data))
+		if secret != "" {
+			return []byte(secret), nil
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return nil, err
+	}
+	secret := base64.RawURLEncoding.EncodeToString(raw[:])
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(path, []byte(secret), 0o600); err != nil {
+		return nil, err
+	}
+	return []byte(secret), nil
+}
