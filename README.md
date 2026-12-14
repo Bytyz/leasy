@@ -157,6 +157,20 @@ Caddy сам получит сертификат. Подробности: [deplo
 > Docker в текущем окружении не установлен, поэтому образы проверены
 > статически, а не запуском. Локальный запуск через `go run` и Vite проверен.
 
+## Production-деплой
+
+Каждый push в `main` автоматически деплоится на VPS (`5.175.201.87`,
+Ubuntu 26.04, systemd + Caddy) workflow
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml): сборка клиента и
+Linux-бинарника в GitHub Actions → загрузка релиза по SSH → переключение
+`/opt/leasy/current` → рестарт `leasy-game` → health-check с автооткатом.
+
+- запасной вход по IP: `http://5.175.201.87`;
+- основной домен: `https://leasy.fun` (Timeweb → NS Cloudflare → VPS, SSL
+  Full strict; пошаговая инструкция — в [deploy/README.md](deploy/README.md));
+- провижининг чистого сервера: `deploy/vps/setup.sh`, конфиги Caddy/systemd —
+  в `deploy/vps/`.
+
 ## HTTP API
 
 | Метод | Путь | Назначение |
@@ -184,7 +198,7 @@ server/                 Go
   internal/transport/   join-токены, профили, WS, метрики
   internal/profiles/    гостевые профили и рекорды
 protocol/PROTOCOL.md    схема сообщений
-deploy/                 Docker Compose, Caddy
+deploy/                 VPS-деплой (systemd/Caddy), Docker Compose
 ```
 
 Ключевые решения:
