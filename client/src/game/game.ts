@@ -3,22 +3,31 @@
 import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import type { FoodState, LeaderboardEntry, Point, Snapshot, Welcome } from '../net/protocol';
-import { FOOD_COLORS, skinAt } from './config';
+import { FOOD_COLORS, foodDisplayColor, skinAt } from './config';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
 import { RemoteSnake, SnapshotClock } from './remote';
 import { createEyeTexture, EYE_FORWARD_FACTOR, SnakeRibbon } from './ribbon';
 
 export interface GameCallbacks {
   onScore(score: number, mass: number): void;
+  onRank(rank: number, total: number): void;
   onEat(): void;
   onEatRequest(foodId: number): void;
   onStopState(stopRemaining: number, cooldownRemaining: number): void;
+}
+
+interface EmoteView {
+  sprite: Sprite;
+  id: number; // -1 = hidden
+  startedAt: number;
+  hideAt: number;
 }
 
 interface RemoteEntry {
   entity: RemoteSnake;
   view: SnakeRibbon;
   name: Text;
+  emote: EmoteView;
 }
 
 interface PopEffect {
@@ -77,13 +86,21 @@ const MAX_FIXED_STEPS = 60;
 const RADAR_SWEEP_SPEED = (Math.PI * 2) / 20000; // radians per millisecond (20 s per turn)
 const RADAR_SWEEP_TRAIL = 0.62; // trailing wedge width in radians
 
-// Must match the server: the bright solid core of a food pellet.
+// Must match the server: the full visual radius of a food pellet
+// (diameter = 5 + 9*value, capped at 50, so radius = 2.5 + 4.5*value).
 function foodCoreRadius(value: number): number {
-  return Math.min(8, 2.5 + Math.sqrt(Math.max(0.2, value)) * 1.2);
+  return Math.min(25, 2.5 + 4.5 * Math.max(0.1, value));
 }
 
 const FOOD_TEXTURE_SIZE = 128;
 const FOOD_GLINT_TEXTURE_SIZE = 64;
+// Visual suction starts this far (world units) beyond normal eat reach so the
+// pellet visibly flies into the mouth instead of vanishing under the head.
+const FOOD_MAGNET_MARGIN = 46;
+// Reaction PNGs in client/public/emotes: id 0..9 corresponds to keys 1..9,0.
+const EMOTE_TEXTURE_FILES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] as const;
+const EMOTE_SIZE_PX = 34;
+const EMOTE_FADE_MS = 160;
 
 function seed01(id: number, salt: number): number {
   let h = (Math.imul(id, 0x9e3779b1) ^ Math.imul(salt + 1, 0x85ebca6b)) >>> 0;
@@ -95,17 +112,12 @@ function seed01(id: number, salt: number): number {
   return (h >>> 0) / 4294967296;
 }
 
-// Visual diameter grows clearly with the pellet's point value so bigger food
-// reads as more valuable; a small deterministic jitter keeps equal values
-// from looking stamped out.
+// Visual diameter is linear in the reward (raw value * 10 = displayed score
+// units): 1 point -> 5.9 px, 5 points -> 9.5 px, 50 points -> 50 px. No
+// jitter or per-kind multipliers so equal rewards always look equal.
 function foodVisualDiameter(food: FoodState): number {
-  const value = Math.max(0.2, food.value);
-  const base = 8 + 11 * value;
-  const jitter = 0.94 + seed01(food.id, 1) * 0.12;
-  let size = Math.min(60, base * jitter);
-  if (food.kind === 1) size *= 0.68;
-  else if (food.kind === 2) size *= 1.08;
-  return Math.max(9, Math.min(64, size));
+  const value = Math.max(0.1, food.value);
+  return Math.min(50, 5 + 9 * value);
 }
 const NAME_STYLE = {
   fontFamily: 'Segoe UI, system-ui, sans-serif',
@@ -146,6 +158,7 @@ export class Game {
   private fxGfx = new Graphics();
   private borderLayer = new Graphics();
   private nameLayer = new Container();
+  private emoteLayer = new Container();
 
   private welcome: Welcome | null = null;
   private cfg: PredictionConfig | null = null;
@@ -167,13 +180,15 @@ export class Game {
   private predicted: PredictedSnake | null = null;
   private ownView!: SnakeRibbon;
   private ownName = makeName('');
+  private ownEmote: EmoteView | null = null;
+  private emoteTextures: Texture[] = [];
   private eyeTexture: Texture | null = null;
   private fixedAccumulator = 0;
   private tickMs = 1000 / 30;
   private readonly clock = new SnapshotClock();
   private headHistory: { t: number; x: number; y: number }[] = [];
   private roundTripMs = 0;
-  private foodTexture: Texture | null = null;
+  private foodTextures = new Map<number, Texture>();
   private foodGlintTexture: Texture | null = null;
   private foodSprites = new Map<number, Sprite>();
   private foodVisuals = new Map<number, FoodVisual>();
@@ -191,6 +206,8 @@ export class Game {
   private cameraInitialized = false;
   private lastMinimap = 0;
   private lastScore = -1;
+  private lastRank = -1;
+  private lastTotal = -1;
   private impact: { x: number; y: number; start: number; radius: number } | null = null;
   private pops: PopEffect[] = [];
   private highlightId = 0;
@@ -228,6 +245,7 @@ export class Game {
       this.fxLayer,
       this.borderLayer,
       this.nameLayer,
+      this.emoteLayer,
     );
     this.fxLayer.addChild(this.fxGfx);
     this.arenaDecor.addChild(this.arenaRadar, this.arenaSweep, this.arenaRadarMask);
@@ -240,55 +258,195 @@ export class Game {
     this.ownName.visible = false;
     this.world.visible = false;
 
-    this.foodTexture = this.createFoodTexture();
+    for (const color of FOOD_COLORS) {
+      this.foodTextures.set(color, this.createFoodTexture(color));
+    }
     this.foodGlintTexture = this.createFoodGlintTexture();
+    await this.loadEmoteTextures();
+    this.ownEmote = this.createEmoteView();
     this.app.ticker.add(() => this.frame(Math.min(this.app.ticker.deltaMS / 1000, 0.25)));
     this.initialized = true;
   }
 
-  private createFoodTexture(): Texture {
+  private createFoodTexture(color: number): Texture {
     const size = FOOD_TEXTURE_SIZE;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d');
+    const cr = (color >> 16) & 0xff;
+    const cg = (color >> 8) & 0xff;
+    const cb = color & 0xff;
+    const lighten = (amount: number) =>
+      `rgb(${Math.round(cr + (255 - cr) * amount)},${Math.round(cg + (255 - cg) * amount)},${Math.round(cb + (255 - cb) * amount)})`;
+    const darken = (amount: number) =>
+      `rgb(${Math.round(cr * (1 - amount))},${Math.round(cg * (1 - amount))},${Math.round(cb * (1 - amount))})`;
+
     if (ctx) {
       const half = size / 2;
-      // Opaque, unblurred core out to 50% of the radius; the outer half keeps
-      // a wide soft blurred transition plus a glow halo that fades out.
-      const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
-      halo.addColorStop(0, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.5, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.57, 'rgba(255,255,255,0.96)');
-      halo.addColorStop(0.65, 'rgba(255,255,255,0.85)');
-      halo.addColorStop(0.74, 'rgba(255,255,255,0.66)');
-      halo.addColorStop(0.83, 'rgba(255,255,255,0.43)');
-      halo.addColorStop(0.91, 'rgba(255,255,255,0.22)');
-      halo.addColorStop(0.96, 'rgba(255,255,255,0.08)');
-      halo.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = halo;
+      const R = half;
+      // Dark blue outline disc: defines the outer edge of every pellet and
+      // keeps all inner color/glow strictly inside it.
+      const outline = ctx.createRadialGradient(half, half, 0, half, half, R);
+      outline.addColorStop(0, 'rgba(9,25,56,1)');
+      outline.addColorStop(0.96, 'rgba(9,25,56,1)');
+      outline.addColorStop(0.985, 'rgba(9,25,56,0.85)');
+      outline.addColorStop(1, 'rgba(9,25,56,0)');
+      ctx.fillStyle = outline;
       ctx.fillRect(0, 0, size, size);
 
-      // Small off-centre glints give the slow spin a readable shimmer inside
-      // the crisp core.
-      const gx = half - size * 0.08;
-      const gy = half - size * 0.1;
-      const glint = ctx.createRadialGradient(gx, gy, 0, gx, gy, size * 0.16);
-      glint.addColorStop(0, 'rgba(255,255,255,0.34)');
-      glint.addColorStop(0.55, 'rgba(255,255,255,0.1)');
-      glint.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = glint;
-      ctx.fillRect(0, 0, size, size);
+      // Slither-style glossy bead: shaded sphere lit from the top-left with a
+      // bright specular spot and a darker lower-right rim. The pellet's
+      // opaque core stays unblurred past 50% of the radius; only the outer rim
+      // feathers softly into the dark blue outline.
+      const pellet = document.createElement('canvas');
+      pellet.width = size;
+      pellet.height = size;
+      const pctx = pellet.getContext('2d');
+      if (pctx) {
+        const sphereR = R * 0.9;
+        const sx = half - R * 0.2;
+        const sy = half - R * 0.22;
+        pctx.save();
+        pctx.beginPath();
+        pctx.arc(half, half, sphereR, 0, Math.PI * 2);
+        pctx.clip();
+        const sphere = pctx.createRadialGradient(sx, sy, R * 0.04, half + R * 0.04, half + R * 0.06, R * 1.08);
+        sphere.addColorStop(0, lighten(0.72));
+        sphere.addColorStop(0.3, lighten(0.26));
+        sphere.addColorStop(0.6, `rgb(${cr},${cg},${cb})`);
+        sphere.addColorStop(0.85, darken(0.28));
+        sphere.addColorStop(1, darken(0.5));
+        pctx.fillStyle = sphere;
+        pctx.fillRect(0, 0, size, size);
 
-      const gx2 = half + size * 0.1;
-      const gy2 = half + size * 0.11;
-      const glint2 = ctx.createRadialGradient(gx2, gy2, 0, gx2, gy2, size * 0.1);
-      glint2.addColorStop(0, 'rgba(255,255,255,0.16)');
-      glint2.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = glint2;
-      ctx.fillRect(0, 0, size, size);
+        // Glossy top-left highlight + faint bounce light on the lower right.
+        const gx = half - R * 0.32;
+        const gy = half - R * 0.36;
+        const spec = pctx.createRadialGradient(gx, gy, 0, gx, gy, R * 0.34);
+        spec.addColorStop(0, 'rgba(255,255,255,0.8)');
+        spec.addColorStop(0.35, 'rgba(255,255,255,0.3)');
+        spec.addColorStop(1, 'rgba(255,255,255,0)');
+        pctx.fillStyle = spec;
+        pctx.fillRect(0, 0, size, size);
+
+        const bx = half + R * 0.34;
+        const by = half + R * 0.36;
+        const bounce = pctx.createRadialGradient(bx, by, 0, bx, by, R * 0.32);
+        bounce.addColorStop(0, 'rgba(255,255,255,0.12)');
+        bounce.addColorStop(1, 'rgba(255,255,255,0)');
+        pctx.fillStyle = bounce;
+        pctx.fillRect(0, 0, size, size);
+        pctx.restore();
+
+        // Feather the outer colored rim into the outline (destination-in).
+        pctx.globalCompositeOperation = 'destination-in';
+        const mask = pctx.createRadialGradient(half, half, 0, half, half, sphereR);
+        mask.addColorStop(0, 'rgba(0,0,0,1)');
+        mask.addColorStop(0.78, 'rgba(0,0,0,1)');
+        mask.addColorStop(0.9, 'rgba(0,0,0,0.72)');
+        mask.addColorStop(0.97, 'rgba(0,0,0,0.28)');
+        mask.addColorStop(1, 'rgba(0,0,0,0)');
+        pctx.fillStyle = mask;
+        pctx.fillRect(0, 0, size, size);
+        ctx.drawImage(pellet, 0, 0);
+      }
     }
     return Texture.from(canvas);
+  }
+
+  private async loadEmoteTextures(): Promise<void> {
+    const load = async (key: string): Promise<Texture> => {
+      try {
+        const img = new Image();
+        img.src = `/emotes/${key}.png`;
+        await img.decode();
+        return Texture.from(img);
+      } catch {
+        // Fallback if a PNG is missing so emotes still work as plain digits.
+        const canvas = document.createElement('canvas');
+        canvas.width = 72;
+        canvas.height = 72;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 52px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(key, 36, 38);
+        }
+        return Texture.from(canvas);
+      }
+    };
+    this.emoteTextures = await Promise.all(EMOTE_TEXTURE_FILES.map((key) => load(key)));
+  }
+
+  private createEmoteView(): EmoteView {
+    const sprite = new Sprite(this.emoteTextures[0]);
+    sprite.anchor.set(0.5, 1);
+    sprite.visible = false;
+    sprite.alpha = 0;
+    this.emoteLayer.addChild(sprite);
+    return { sprite, id: -1, startedAt: 0, hideAt: 0 };
+  }
+
+  private applyEmote(view: EmoteView, id: number | null, now: number): void {
+    if (id !== null && id >= 0 && id < this.emoteTextures.length) {
+      if (view.id !== id) {
+        view.id = id;
+        view.startedAt = now;
+        view.hideAt = 0;
+        view.sprite.texture = this.emoteTextures[id];
+        view.sprite.visible = true;
+        view.sprite.alpha = 1;
+      } else if (view.hideAt > 0) {
+        view.hideAt = 0;
+        view.startedAt = now;
+      }
+    } else if (view.id !== -1 && view.hideAt === 0) {
+      view.hideAt = now;
+    }
+  }
+
+  private updateEmote(view: EmoteView, head: Point, radius: number, now: number): void {
+    if (view.id === -1) return;
+    let alpha = 1;
+    if (view.hideAt > 0) {
+      const fade = (now - view.hideAt) / EMOTE_FADE_MS;
+      if (fade >= 1) {
+        view.id = -1;
+        view.hideAt = 0;
+        view.sprite.visible = false;
+        view.sprite.alpha = 0;
+        return;
+      }
+      alpha = 1 - fade;
+    }
+    const age = Math.max(0, now - view.startedAt);
+    let pop: number;
+    if (age < 180) {
+      const t = age / 180;
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      pop = 0.35 + 0.65 * (1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2));
+    } else {
+      pop = 1 + Math.sin(age * 0.006) * 0.03;
+    }
+    const texWidth = view.sprite.texture.width || 72;
+    const scale = (EMOTE_SIZE_PX / texWidth) / this.zoom * pop;
+    view.sprite.visible = true;
+    view.sprite.scale.set(scale);
+    const bob = Math.sin(now * 0.005 + view.id * 1.7) * 2 / this.zoom;
+    view.sprite.position.set(head.x, head.y - radius - 34 / this.zoom + bob);
+    view.sprite.alpha = alpha;
+  }
+
+  private hideEmote(view: EmoteView | null): void {
+    if (!view) return;
+    view.id = -1;
+    view.hideAt = 0;
+    view.sprite.visible = false;
+    view.sprite.alpha = 0;
   }
 
   /** Additive soft halo drawn over each pellet for the twinkle pulse. */
@@ -301,10 +459,10 @@ export class Game {
     if (ctx) {
       const half = size / 2;
       const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
-      halo.addColorStop(0, 'rgba(255,255,255,0.55)');
-      halo.addColorStop(0.32, 'rgba(255,255,255,0.3)');
-      halo.addColorStop(0.62, 'rgba(255,255,255,0.12)');
-      halo.addColorStop(0.85, 'rgba(255,255,255,0.03)');
+      halo.addColorStop(0, 'rgba(255,255,255,0.65)');
+      halo.addColorStop(0.32, 'rgba(255,255,255,0.38)');
+      halo.addColorStop(0.62, 'rgba(255,255,255,0.16)');
+      halo.addColorStop(0.85, 'rgba(255,255,255,0.04)');
       halo.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = halo;
       ctx.fillRect(0, 0, size, size);
@@ -341,15 +499,18 @@ export class Game {
     this.lastEatScan = 0;
     this.leaderboard = [];
     this.lastScore = -1;
+    this.lastRank = -1;
+    this.lastTotal = -1;
     this.clearFood();
     this.clearRemotes();
+    this.hideEmote(this.ownEmote);
     this.ownView.hide();
     this.ownName.visible = false;
     this.arenaLayer.clear();
     this.borderLayer.clear();
     this.drawArena(welcome.playRadius);
     this.world.visible = true;
-    this.zoom = 1;
+    this.zoom = this.targetZoomForMass(welcome.startMass);
     this.cameraX = 0;
     this.cameraY = 0;
     this.updateMinimap(performance.now(), true);
@@ -380,12 +541,15 @@ export class Game {
         const entity = new RemoteSnake(this.cfg, snake, now, serverMs);
         const view = new SnakeRibbon(this.eyeTexture!);
         const name = makeName(snake.name);
-        this.remotes.set(snake.id, { entity, view, name });
+        const emote = this.createEmoteView();
+        this.remotes.set(snake.id, { entity, view, name, emote });
         this.snakeLayer.addChild(view);
         this.nameLayer.addChild(name);
+        this.applyEmote(emote, snake.emote, now);
       } else {
         entry.entity.push(snake, now, serverMs);
         if (entry.name.text !== snake.name) entry.name.text = snake.name;
+        this.applyEmote(entry.emote, snake.emote, now);
       }
     }
 
@@ -393,6 +557,7 @@ export class Game {
       if (!seen.has(id) && now - entry.entity.lastSeen > 500) {
         entry.view.dispose();
         entry.name.destroy();
+        entry.emote.sprite.destroy();
         this.remotes.delete(id);
       }
     }
@@ -401,13 +566,18 @@ export class Game {
     if (snapshot.foodReset) this.clearFood();
     for (const food of snapshot.foodAdds) {
       if (this.foodSprites.has(food.id)) continue;
-      const sprite = new Sprite(this.foodTexture!);
+      const baseColor = foodDisplayColor(food);
+      let foodTexture = this.foodTextures.get(baseColor);
+      if (!foodTexture) {
+        foodTexture = this.createFoodTexture(baseColor);
+        this.foodTextures.set(baseColor, foodTexture);
+      }
+      const sprite = new Sprite(foodTexture);
       sprite.anchor.set(0.5);
       const glint = new Sprite(this.foodGlintTexture!);
       glint.anchor.set(0.5);
       glint.blendMode = 'add';
-      const baseColor = FOOD_COLORS[food.color % FOOD_COLORS.length];
-      sprite.tint = baseColor;
+      sprite.tint = 0xffffff;
       const baseSize = foodVisualDiameter(food);
       const baseScale = baseSize / FOOD_TEXTURE_SIZE;
       const kindBrightness = food.kind === 1 ? 0.88 : 1;
@@ -419,7 +589,9 @@ export class Game {
         id: food.id,
         sprite,
         glint,
-        glintBaseScale: baseScale * (FOOD_TEXTURE_SIZE / FOOD_GLINT_TEXTURE_SIZE) * 1.4,
+        // Peak pulse stays inside the colored interior (0.78x pellet diameter)
+        // so the additive glow never spills past the dark blue outline.
+        glintBaseScale: baseScale * (FOOD_TEXTURE_SIZE / FOOD_GLINT_TEXTURE_SIZE) * 0.61,
         glintSpeed: 1.4 + seed01(food.id, 12) * 1.8,
         glintPhase: seed01(food.id, 13) * Math.PI * 2,
         glintSpin: (0.5 + seed01(food.id, 14) * 1.2) * (seed01(food.id, 15) < 0.5 ? -1 : 1),
@@ -427,9 +599,11 @@ export class Game {
         baseX: food.x,
         baseY: food.y,
         baseScale,
-        tintR: ((baseColor >> 16) & 0xff) * kindBrightness,
-        tintG: ((baseColor >> 8) & 0xff) * kindBrightness,
-        tintB: (baseColor & 0xff) * kindBrightness,
+        // Baked textures carry the pellet color and outline; brightness
+        // animation applies a neutral gray multiplier.
+        tintR: 255 * kindBrightness,
+        tintG: 255 * kindBrightness,
+        tintB: 255 * kindBrightness,
         orbitRadius: 0.4 + baseSize * (0.055 + seed01(food.id, 2) * 0.05),
         orbitSpeed: 0.9 + seed01(food.id, 3) * 1.1,
         orbitPhase: seed01(food.id, 4) * Math.PI * 2,
@@ -484,8 +658,22 @@ export class Game {
         }
       }
     }
+    for (const update of snapshot.foodUpdates) {
+      const food = this.foodInfo.get(update.id);
+      if (!food) continue;
+      food.value = update.value;
+      const visual = this.foodVisuals.get(update.id);
+      if (!visual) continue;
+      const baseSize = foodVisualDiameter(food);
+      const baseScale = baseSize / FOOD_TEXTURE_SIZE;
+      visual.baseScale = baseScale;
+      visual.glintBaseScale = baseScale * (FOOD_TEXTURE_SIZE / FOOD_GLINT_TEXTURE_SIZE) * 0.61;
+      visual.orbitRadius = 0.4 + baseSize * (0.055 + seed01(food.id, 2) * 0.05);
+      if (!visual.collecting) visual.collectScale = baseScale;
+    }
 
     if (selfSnap) {
+      if (this.ownEmote) this.applyEmote(this.ownEmote, selfSnap.emote, now);
       const score = Math.round(selfSnap.mass * 10);
       const previousMass = this.predicted?.mass ?? 0;
       if (!this.predicted || this.predicted.skin !== selfSnap.skin || this.dead) {
@@ -544,6 +732,13 @@ export class Game {
         this.lastScore = score;
         this.callbacks.onScore(score, selfSnap.mass);
       }
+      if (this.lastRank !== snapshot.rank || this.lastTotal !== snapshot.total) {
+        this.lastRank = snapshot.rank;
+        this.lastTotal = snapshot.total;
+        this.callbacks.onRank(snapshot.rank, snapshot.total);
+      }
+    } else if (this.ownEmote) {
+      this.applyEmote(this.ownEmote, null, now);
     }
 
     this.updateMinimap(now, false);
@@ -566,6 +761,7 @@ export class Game {
     }
     this.eatRequestedAt.clear();
     this.fixedAccumulator = 0;
+    this.hideEmote(this.ownEmote);
     this.ownView.hide();
     this.ownName.visible = false;
   }
@@ -587,6 +783,8 @@ export class Game {
     this.pops = [];
     this.fxGfx.clear();
     this.fixedAccumulator = 0;
+    this.zoom = this.targetZoomForMass(this.welcome?.startMass ?? 30);
+    this.hideEmote(this.ownEmote);
     this.ownView.hide();
     this.ownName.visible = false;
   }
@@ -659,6 +857,7 @@ export class Game {
     }
     entry.view.dispose();
     entry.name.destroy();
+    entry.emote.sprite.destroy();
     this.remotes.delete(id);
   }
 
@@ -851,9 +1050,7 @@ export class Game {
     const screenW = this.app.screen.width;
     const screenH = this.app.screen.height;
     const mass = this.predicted?.mass ?? 20;
-    const targetWorldWidth = Math.min(1600, Math.max(650, screenW * 0.9));
-    const massFactor = 1 / (1 + Math.max(0, mass - 20) / 1800);
-    const targetZoom = Math.min(1.8, Math.max(0.5, (screenW / targetWorldWidth) * massFactor));
+    const targetZoom = this.targetZoomForMass(mass);
     this.zoom += (targetZoom - this.zoom) * (1 - Math.exp(-dt * 3));
 
     if (this.predicted && !this.dead) {
@@ -885,9 +1082,11 @@ export class Game {
       if (this.ownName.text !== this.predicted.name) this.ownName.text = this.predicted.name;
       this.positionName(this.ownName, body[0], radius);
       this.ownName.visible = true;
+      if (this.ownEmote) this.updateEmote(this.ownEmote, body[0], radius, now);
     } else {
       this.ownView.hide();
       this.ownName.visible = false;
+      if (this.ownEmote) this.ownEmote.sprite.visible = false;
     }
 
     const renderServerMs = this.remoteRenderServerMs(now);
@@ -895,10 +1094,13 @@ export class Game {
       const highlighted = entry.entity.id === this.highlightId && now < this.highlightUntil;
       // During the death beat, snap the killer to its latest authoritative
       // pose so the contact that caused the death is visible.
-      const sample = entry.entity.sample(highlighted ? entry.entity.latestServerMs() : renderServerMs);
+      const sample = highlighted
+        ? entry.entity.sample(entry.entity.latestServerMs())
+        : entry.entity.render(renderServerMs, dt * 1000);
       if (!sample) {
         entry.view.hide();
         entry.name.visible = false;
+        entry.emote.sprite.visible = false;
         continue;
       }
       entry.view.render(
@@ -912,6 +1114,7 @@ export class Game {
       if (entry.name.text !== sample.name) entry.name.text = sample.name;
       entry.name.visible = true;
       this.positionName(entry.name, sample.head, sample.radius);
+      this.updateEmote(entry.emote, sample.head, sample.radius, now);
     }
 
     this.animateFood(now);
@@ -946,7 +1149,7 @@ export class Game {
     visual.collecting = true;
     visual.removed = false;
     visual.collectStart = now;
-    visual.collectDuration = Math.min(260, 170 + dist * 0.9);
+    visual.collectDuration = Math.min(360, 220 + dist * 2.2);
     visual.collectFromX = sprite.x;
     visual.collectFromY = sprite.y;
     visual.collectScale = sprite.scale.x || visual.baseScale;
@@ -980,7 +1183,9 @@ export class Game {
       const targetX = target?.x ?? visual.collectFromX;
       const targetY = target?.y ?? visual.collectFromY;
       const pull = u * u;
-      const shrink = 1 - 0.8 * u;
+      // Sucked under the head: accelerate toward the point between the eyes
+      // while shrinking all the way to zero before vanishing.
+      const shrink = Math.max(0, 1 - Math.pow(u, 1.6));
       sprite.x = visual.collectFromX + (targetX - visual.collectFromX) * pull;
       sprite.y = visual.collectFromY + (targetY - visual.collectFromY) * pull;
       sprite.scale.set(visual.collectScale * shrink);
@@ -990,18 +1195,22 @@ export class Game {
         (Math.round(visual.tintR * brightness) << 16) |
         (Math.round(visual.tintG * brightness) << 8) |
         Math.round(visual.tintB * brightness);
-      sprite.alpha = u < 0.72 ? 1 : Math.max(0, 1 - (u - 0.72) / 0.28);
+      sprite.alpha = u < 0.8 ? 1 : Math.max(0, 1 - (u - 0.8) / 0.2);
       sprite.rotation = visual.spinPhase + t * visual.spinSpeed * (1 + u * 2);
       glint.x = sprite.x;
       glint.y = sprite.y;
-      glint.scale.set(visual.glintBaseScale * shrink * (0.85 + 0.65 * flash));
+      glint.scale.set(visual.glintBaseScale * shrink * (0.72 + 0.55 * flash));
       glint.alpha = (0.35 + 0.65 * flash) * (1 - u * u);
       glint.rotation = visual.glintSpinPhase + t * visual.glintSpin * (1 + u * 2);
       if (u >= 1) {
-        visual.collecting = false;
-        sprite.visible = false;
-        glint.alpha = 0;
-        if (visual.removed) this.disposeFoodVisual(visual);
+        if (visual.removed) {
+          visual.collecting = false;
+          sprite.visible = false;
+          glint.alpha = 0;
+          this.disposeFoodVisual(visual);
+        }
+        // Still waiting for the server removal snapshot: hold the tiny pellet
+        // at the mouth instead of snapping it back to its old spot.
       }
       return;
     }
@@ -1045,16 +1254,41 @@ export class Game {
     }
     const r = this.predicted.radius;
     const sizeBonus = r * 0.08;
+    const headingX = Math.cos(this.predicted.angle);
+    const headingY = Math.sin(this.predicted.angle);
     let sent = 0;
+    let started = 0;
     for (const food of this.foodInfo.values()) {
       const reach = r + foodCoreRadius(food.value) + sizeBonus;
       const dx = food.x - this.predicted.x;
       const dy = food.y - this.predicted.y;
-      if (dx * dx + dy * dy > reach * reach) continue;
-      const last = this.eatRequestedAt.get(food.id) ?? 0;
-      if (now - last < 450) continue;
-      this.eatRequestedAt.set(food.id, now);
+      const d2 = dx * dx + dy * dy;
+      // Forward distance along the heading and lateral offset from the path.
+      const fwd = dx * headingX + dy * headingY;
+      const lateral = Math.abs(dx * headingY - dy * headingX);
+      // Only pull pellets the head will actually pass through (inside the eat
+      // corridor); side pellets must not fly in and then reappear uneaten.
+      const onPath = fwd > 0 && lateral <= reach;
+      const keepPath = fwd > -reach && lateral <= reach + 8;
+      const magnetR = reach + FOOD_MAGNET_MARGIN;
       const visual = this.foodVisuals.get(food.id);
+      if (visual && visual.collecting && !visual.removed && !this.eatRequestedAt.has(food.id)) {
+        // Cancel a speculative suction if the snake turned away or the pellet
+        // fell out of the corridor before being eaten.
+        if (!keepPath || d2 > (magnetR * 1.35) * (magnetR * 1.35)) {
+          visual.collecting = false;
+        }
+      }
+      if (visual && !visual.collecting && !visual.removed && onPath && d2 <= magnetR * magnetR) {
+        if (started < 4) {
+          this.startFoodPull(visual, now);
+          started++;
+        }
+      }
+      if (d2 > reach * reach) continue;
+      const last = this.eatRequestedAt.get(food.id) ?? 0;
+      if (now - last < 450 || sent >= 3) continue;
+      this.eatRequestedAt.set(food.id, now);
       if (visual) {
         this.startFoodPull(visual, now);
       } else {
@@ -1062,8 +1296,42 @@ export class Game {
         if (sprite) sprite.visible = false;
       }
       this.callbacks.onEatRequest(food.id);
-      if (++sent >= 3) break;
+      sent++;
     }
+  }
+
+  /**
+   * Automatic zoom only (no user zoom controls), non-linear by HUD LENGTH
+   * (mass * 10):
+   *   spawn -> +50%, 5,000 -> 0%, 10,000 -> -10%, 50,000 -> -50% (max far).
+   */
+  private targetZoomForMass(mass: number): number {
+    const screenW = this.app.screen.width;
+    const targetWorldWidth = Math.min(1600, Math.max(650, screenW * 0.9));
+    const baseZoom = screenW / targetWorldWidth;
+    const startSize = (this.welcome?.startMass ?? 30) * 10;
+    const size = Math.max(0, mass * 10);
+    const anchors: readonly [number, number][] = [
+      [startSize, 1.5],
+      [5000, 1.0],
+      [10000, 0.9],
+      [50000, 0.5],
+    ];
+    let zoomFactor = anchors[anchors.length - 1][1];
+    if (size <= anchors[0][0]) {
+      zoomFactor = anchors[0][1];
+    } else {
+      for (let i = 1; i < anchors.length; i++) {
+        const [endSize, endFactor] = anchors[i];
+        if (size <= endSize) {
+          const [prevSize, prevFactor] = anchors[i - 1];
+          const t = (size - prevSize) / Math.max(1, endSize - prevSize);
+          zoomFactor = prevFactor + (endFactor - prevFactor) * t;
+          break;
+        }
+      }
+    }
+    return baseZoom * zoomFactor;
   }
 
   private positionName(label: Text, head: Point, radius: number): void {
@@ -1207,6 +1475,7 @@ export class Game {
     for (const entry of this.remotes.values()) {
       entry.view.dispose();
       entry.name.destroy();
+      entry.emote.sprite.destroy();
     }
     this.remotes.clear();
   }

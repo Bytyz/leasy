@@ -152,6 +152,11 @@ func botDifficultyForIndex(i int) BotDifficulty {
 const (
 	botSteerTau     = 0.18 // seconds
 	botSteerMaxRate = 4.2  // rad/s target-heading slew cap
+	// Human-like decision rate: at most 3 think/action updates per second.
+	botActionsPerSecond = 3
+	// Pellets at or above this value (bigger corpse chunks) are prioritized
+	// over small ambient/boost pellets whenever they are in view.
+	botLargeFoodValue = 0.75
 )
 
 func (a *Arena) turnToCenter(b *Bot, s *Snake, jitter float64) {
@@ -212,13 +217,15 @@ func (a *Arena) nearestDanger(s *Snake, lookAhead, clearance, queryR float64) (V
 	return best, bestDist < math.MaxFloat64
 }
 
-// bestFood picks the nearest pellet for medium bots, or the best
-// value-per-distance pellet for smart/pro bots. Pellets beyond
+// bestFood picks the nearest pellet for medium bots among small food, or the
+// best value-per-distance pellet for smart/pro bots. Any nearby large pellet
+// (corpse chunk) takes priority for every difficulty. Pellets beyond
 // maxCenterRadius are ignored so bots do not chase food into the wall.
 func (a *Arena) bestFood(s *Snake, radius float64, valueAware bool, maxCenterRadius float64) *Food {
 	items := a.foodGrid.query(s.Head.X, s.Head.Y, radius, a.botFoodScratch)
-	var best *Food
-	bestScore := -math.MaxFloat64
+	var bestSmall, bestLarge *Food
+	smallScore := -math.MaxFloat64
+	largeScore := -math.MaxFloat64
 	maxCenter2 := maxCenterRadius * maxCenterRadius
 	cosA, sinA := math.Cos(s.Angle), math.Sin(s.Angle)
 	for _, f := range items {
@@ -235,17 +242,28 @@ func (a *Arena) bestFood(s *Snake, radius float64, valueAware bool, maxCenterRad
 		if dist > 1e-6 {
 			align = (dx*cosA + dy*sinA) / dist // -1..1, positive ahead
 		}
-		score := -d2 * (1 - 0.28*align)
-		if valueAware {
+		large := f.Value >= botLargeFoodValue
+		var score float64
+		if large || valueAware {
 			score = f.Value / (dist + 24) * (1 + 0.32*align)
+		} else {
+			score = -d2 * (1 - 0.28*align)
 		}
-		if best == nil || score > bestScore {
-			best = f
-			bestScore = score
+		if large {
+			if bestLarge == nil || score > largeScore {
+				bestLarge = f
+				largeScore = score
+			}
+		} else if bestSmall == nil || score > smallScore {
+			bestSmall = f
+			smallScore = score
 		}
 	}
 	a.botFoodScratch = items[:0]
-	return best
+	if bestLarge != nil {
+		return bestLarge
+	}
+	return bestSmall
 }
 
 var (
@@ -412,7 +430,7 @@ func (a *Arena) thinkPro(b *Bot, s *Snake) {
 	if food := a.bestFood(s, 1900, true, a.arenaRadius*0.88); food != nil {
 		d := math.Sqrt(dist2(s.Head, food.Pos))
 		b.WantAngle = normalizeAngle(math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X))
-		b.WantBoost = s.Mass > a.cfg.MinBoostMass*2.5 && d > 600 && (food.Value >= 3 || a.rng.Float64() < 0.3)
+		b.WantBoost = s.Mass > a.cfg.MinBoostMass*2.5 && d > 600 && (food.Value >= botLargeFoodValue || a.rng.Float64() < 0.3)
 		b.HasWant = true
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/4+a.rng.Intn(a.cfg.TickRate/5))
 		return

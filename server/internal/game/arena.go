@@ -24,6 +24,7 @@ const (
 	EventRespawn
 	EventEat
 	EventStop
+	EventEmote
 )
 
 type Event struct {
@@ -36,6 +37,7 @@ type Event struct {
 	Conn      Conn
 	Input     *InputSlot
 	FoodID    uint32
+	Emote     uint8
 }
 
 // GameResult is a finished game of a human player with a profile.
@@ -74,8 +76,9 @@ type Player struct {
 	DeathScore      uint32
 	DeathPos        Vec2
 
-	eatTokens   float64
-	eatRefillAt uint64
+	eatTokens    float64
+	eatRefillAt  uint64
+	emoteReadyAt uint64
 
 	// snapshot sync state (touched only by the worker encoding this player)
 	foodSubs   map[int32]*foodSub
@@ -161,20 +164,24 @@ type Arena struct {
 
 	// order is every snake sorted by ID, rebuilt at the start of each tick.
 	// Iterating it (instead of the map) makes simulation order deterministic.
-	order      []*Snake
-	identSeq   uint32
-	encoders   []*snapEncoder
-	dueScratch []*Player
+	order       []*Snake
+	rankScratch []*Snake
+	aliveCount  int
+	identSeq    uint32
+	encoders    []*snapEncoder
+	dueScratch  []*Player
 
-	foods        []*Food
-	foodByID     map[uint32]*Food
-	foodGrid     *foodGrid
-	segGrid      *segGrid
-	foodTarget   int
-	maxFood      int
-	foodAlive    int
-	ambientAlive int
-	nextFoodID   uint32
+	foods           []*Food
+	foodByID        map[uint32]*Food
+	foodGrid        *foodGrid
+	segGrid         *segGrid
+	foodTarget      int
+	maxFood         int
+	foodAlive       int
+	foodEvictCursor int
+	foodTrimAccum   float64
+	ambientAlive    int
+	nextFoodID      uint32
 
 	tick          uint64
 	lastHumanTick uint64
@@ -227,7 +234,7 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 	if seed == 0 {
 		seed = time.Now().UnixNano()
 	}
-	half := cfg.ArenaRadius*1.05 + 200
+	half := cfg.ArenaRadius*arenaMaxRadiusRatio*1.05 + 200
 	a := &Arena{
 		cfg:            cfg,
 		logger:         logger,
@@ -245,6 +252,7 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		segScratch:     make([]segEntry, 0, 512),
 		botFoodScratch: make([]*Food, 0, 64),
 		botSegScratch:  make([]segEntry, 0, 64),
+		rankScratch:    make([]*Snake, 0, cfg.MaxPlayers+cfg.Bots),
 		col:            newCollisionScratch(),
 		deathScratch:   newDeathScratch(),
 		startedAt:      time.Now(),
@@ -253,18 +261,18 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		a.encoders = append(a.encoders, newSnapEncoder())
 	}
 	a.snapshotEvery = cfg.SnapshotEvery()
-	a.leaderboardEvery = maxInt(1, cfg.TickRate) // 1 Hz is plenty for a top-10
-	// The arena starts at its minimal (half) radius because no players are
-	// connected yet; it grows toward cfg.ArenaRadius as players join.
+	a.leaderboardEvery = maxInt(1, cfg.TickRate*rankUpdateSeconds) // UI values refresh every 3s
+	// The arena starts at its minimal (half) radius because fewer than 150
+	// players are online; it grows above that as the online count rises.
 	a.arenaRadius = cfg.ArenaRadius * arenaMinRadiusRatio
-	a.foodTarget = a.foodTargetForRadius(a.arenaRadius)
+	a.foodTarget = a.foodTargetForRadius(a.arenaRadius, 0)
 	a.maxFood = a.foodTarget * 2
 	if a.maxFood < 500 {
 		a.maxFood = 500
 	}
 
 	for a.ambientAlive < a.foodTarget {
-		a.spawnFood(a.randomFoodPos(), a.randomAmbientFoodValue(), uint8(a.rng.Intn(foodColorCount)), FoodAmbient)
+		a.spawnFood(a.pickAmbientSpawnPos(), a.randomAmbientFoodValue(), uint8(a.rng.Intn(foodColorCount)), FoodAmbient)
 	}
 
 	names := a.botRoster(cfg.Bots)
@@ -280,23 +288,29 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		a.botList = append(a.botList, b)
 		a.spawnBotSnake(b)
 	}
+	a.updateRanks()
 	a.updateStats(0)
 	return a
 }
 
 const (
-	arenaMinRadiusRatio   = 0.5  // radius with 0 alive players (half of full)
-	arenaGrowRatePerSec   = 0.10 // fraction of full radius per second
-	arenaShrinkRatePerSec = 0.01 // fraction of full radius per second
+	// The HUD place/total values refresh every 3 seconds instead of every tick.
+	rankUpdateSeconds = 3
+	// Arena radius scaling: 50% of the configured radius up to 150 online,
+	// then linear growth to 120% at MaxPlayers (1000).
+	arenaMinRadiusRatio   = 0.5
+	arenaMaxRadiusRatio   = 1.2
+	arenaRadiusFullOnline = 150
+	arenaGrowRatePerSec   = 0.10 // fraction of configured radius per second
+	arenaShrinkRatePerSec = 0.01 // fraction of configured radius per second
 	// The wall never closes in faster than this share of base speed, so a
 	// snake heading inward always outruns it.
 	arenaShrinkMaxSpeedShare = 0.4
 )
 
-// targetArenaRadius scales linearly with alive human players: half of the
-// full radius when empty, full radius at MaxPlayers. Bots and players idling
-// in the menu do not affect it.
-func (a *Arena) targetArenaRadius() float64 {
+// aliveHumanCount returns the number of active human players (bots and
+// players idling in the menu are excluded).
+func (a *Arena) aliveHumanCount() int {
 	players := 0
 	for _, p := range a.players {
 		if p.Alive {
@@ -306,9 +320,34 @@ func (a *Arena) targetArenaRadius() float64 {
 	if players > a.cfg.MaxPlayers {
 		players = a.cfg.MaxPlayers
 	}
+	return players
+}
+
+// quantRadius is the coordinate quantization bound. The playable circle can
+// grow past the configured base radius (up to 120%), so the wire bound covers
+// the largest playable radius.
+func (a *Arena) quantRadius() float64 {
+	return a.cfg.ArenaRadius * arenaMaxRadiusRatio
+}
+
+// targetArenaRadius scales with alive human players: 50% of the configured
+// radius up to 150 online, then linearly up to 120% at MaxPlayers. Bots and
+// players idling in the menu do not affect it.
+func (a *Arena) targetArenaRadius() float64 {
+	players := a.aliveHumanCount()
 	minRadius := a.cfg.ArenaRadius * arenaMinRadiusRatio
-	frac := float64(players) / float64(a.cfg.MaxPlayers)
-	return minRadius + (a.cfg.ArenaRadius-minRadius)*frac
+	if players <= arenaRadiusFullOnline {
+		return minRadius
+	}
+	span := a.cfg.MaxPlayers - arenaRadiusFullOnline
+	if span <= 0 {
+		return a.cfg.ArenaRadius * arenaMaxRadiusRatio
+	}
+	frac := float64(players-arenaRadiusFullOnline) / float64(span)
+	if frac > 1 {
+		frac = 1
+	}
+	return a.cfg.ArenaRadius * (arenaMinRadiusRatio + (arenaMaxRadiusRatio-arenaMinRadiusRatio)*frac)
 }
 
 // updateArenaRadius moves the playable circle toward its target. Growth is
@@ -372,7 +411,7 @@ func (a *Arena) Run(ctx context.Context) {
 // (they are retried by the client); join/respawn wait up to two seconds.
 // Must not be called from the arena goroutine.
 func (a *Arena) Post(e Event) bool {
-	if e.Type == EventEat || e.Type == EventStop {
+	if e.Type == EventEat || e.Type == EventStop || e.Type == EventEmote {
 		select {
 		case a.events <- e:
 			return true
@@ -522,6 +561,32 @@ func (a *Arena) rebuildOrder() {
 	}
 }
 
+// updateRanks assigns each alive snake its 1-based place by mass among all
+// alive snakes (humans + bots) for the HUD rank and snapshot header.
+func (a *Arena) updateRanks() {
+	a.rankScratch = a.rankScratch[:0]
+	for _, s := range a.order {
+		if s.removed || a.snakes[s.ID] != s {
+			s.Rank = 0
+			continue
+		}
+		a.rankScratch = append(a.rankScratch, s)
+	}
+	slices.SortStableFunc(a.rankScratch, func(x, y *Snake) int {
+		switch {
+		case x.Mass > y.Mass:
+			return -1
+		case x.Mass < y.Mass:
+			return 1
+		}
+		return 0
+	})
+	for i, s := range a.rankScratch {
+		s.Rank = uint16(i + 1)
+	}
+	a.aliveCount = len(a.rankScratch)
+}
+
 // addSnake registers a new snake mid-tick: it becomes visible to lookups,
 // the spatial index and the current order immediately.
 func (a *Arena) addSnake(s *Snake) {
@@ -610,6 +675,10 @@ func (a *Arena) indexSnake(s *Snake) {
 
 func (a *Arena) updateBots() {
 	dt := 1.0 / float64(a.cfg.TickRate)
+	minActionTicks := uint64(math.Ceil(float64(a.cfg.TickRate) / botActionsPerSecond))
+	if minActionTicks < 1 {
+		minActionTicks = 1
+	}
 	for _, b := range a.botList {
 		s := a.snakes[b.ID]
 		if s == nil {
@@ -618,13 +687,20 @@ func (a *Arena) updateBots() {
 			}
 			continue
 		}
-		switch b.Difficulty {
-		case BotSmart:
-			a.thinkSmart(b, s)
-		case BotPro:
-			a.thinkPro(b, s)
-		default:
-			a.thinkMedium(b, s)
+		if a.tick >= b.NextThink {
+			switch b.Difficulty {
+			case BotSmart:
+				a.thinkSmart(b, s)
+			case BotPro:
+				a.thinkPro(b, s)
+			default:
+				a.thinkMedium(b, s)
+			}
+			// Cap decisions at botActionsPerSecond regardless of difficulty
+			// or urgency branch; movement itself stays continuously smoothed.
+			if earliest := a.tick + minActionTicks; b.NextThink < earliest {
+				b.NextThink = earliest
+			}
 		}
 		a.applyBotControl(b, s, dt)
 	}
@@ -656,7 +732,7 @@ func (a *Arena) step() {
 	dt := 1.0 / float64(a.cfg.TickRate)
 
 	a.updateArenaRadius(dt)
-	a.foodTarget = a.foodTargetForRadius(a.arenaRadius)
+	a.foodTarget = a.foodTargetForRadius(a.arenaRadius, a.aliveHumanCount())
 	a.maxFood = a.foodTarget * 2
 	if a.maxFood < 500 {
 		a.maxFood = 500
@@ -691,21 +767,22 @@ func (a *Arena) step() {
 		a.moveSnake(s, dt)
 	}
 
-	// Boosting leaks mass as food behind the tail.
+	// Boosting leaks mass as 0.5-value crumbs behind the tail.
 	for _, s := range a.order {
-		if s.removed || s.BoostAccum < 1 {
+		if s.removed {
 			continue
 		}
-		drop := math.Floor(s.BoostAccum)
-		s.BoostAccum -= drop
 		tail := s.Segments[len(s.Segments)-1]
 		jitter := s.Radius(a.cfg) * 0.35
-		a.spawnFood(
-			Vec2{X: tail.X + (a.rng.Float64()-0.5)*jitter, Y: tail.Y + (a.rng.Float64()-0.5)*jitter},
-			drop,
-			uint8(s.Skin)%foodColorCount,
-			FoodBoost,
-		)
+		for s.BoostAccum >= boostFoodValue {
+			s.BoostAccum -= boostFoodValue
+			a.spawnFood(
+				Vec2{X: tail.X + (a.rng.Float64()-0.5)*jitter, Y: tail.Y + (a.rng.Float64()-0.5)*jitter},
+				boostFoodValue,
+				a.randomSkinFoodColor(s.Skin),
+				FoodBoost,
+			)
+		}
 	}
 	tMove := time.Now()
 
@@ -721,6 +798,10 @@ func (a *Arena) step() {
 	a.eatFood()
 	if a.tick%uint64(a.cfg.TickRate) == 0 {
 		a.trimFoodOutsideArena()
+		a.trimExcessFood()
+	}
+	if a.tick%uint64(a.cfg.TickRate*foodDecayIntervalSeconds) == 0 {
+		a.decayFoods()
 	}
 	a.fillFoodToTarget()
 	tFood := time.Now()
@@ -734,6 +815,9 @@ func (a *Arena) step() {
 	}
 	tCollide := time.Now()
 
+	if a.tick%uint64(a.cfg.TickRate*rankUpdateSeconds) == 0 {
+		a.updateRanks()
+	}
 	if a.tick%uint64(a.leaderboardEvery) == 0 {
 		a.sendLeaderboard()
 	}
@@ -776,7 +860,9 @@ func (a *Arena) eatFood() {
 			continue
 		}
 		headR := s.Radius(a.cfg)
-		queryR := headR + 8 + headR*0.08 + 2
+		// Query radius must cover the largest possible pellet (25) so large
+		// corpse chunks inside eat reach are never skipped by the grid query.
+		queryR := headR + 25 + headR*0.08 + 2
 		items := a.foodGrid.query(s.Head.X, s.Head.Y, queryR, a.foodScratch)
 		for _, f := range items {
 			if !f.Alive {

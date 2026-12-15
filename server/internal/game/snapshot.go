@@ -12,11 +12,17 @@ import (
 
 // ---- per-viewer sync state ----
 
+// foodRef is the identity and wire value of a known pellet.
+type foodRef struct {
+	id    uint32
+	value uint16
+}
+
 // foodSub is what a viewer knows about one food cell.
 type foodSub struct {
 	version uint32
-	seen    uint32   // viewer snapshot counter when the cell was last in view
-	ids     []uint32 // sorted pellet IDs the viewer has
+	seen    uint32    // viewer snapshot counter when the cell was last in view
+	foods   []foodRef // sorted by pellet ID
 }
 
 // knownSnake records which identity (name/skin) of a snake ID the viewer has.
@@ -33,6 +39,8 @@ type snapEncoder struct {
 	pellets []*Food
 	adds    []*Food
 	removes []uint32
+	updates []foodRef
+	refs    []foodRef
 	lod     lodScratch
 
 	sent, bytes, dropped, resyncs uint64
@@ -51,6 +59,8 @@ func newSnapEncoder() *snapEncoder {
 		pellets: make([]*Food, 0, 256),
 		adds:    make([]*Food, 0, 512),
 		removes: make([]uint32, 0, 512),
+		updates: make([]foodRef, 0, 64),
+		refs:    make([]foodRef, 0, 64),
 	}
 }
 
@@ -158,7 +168,7 @@ func (a *Arena) sendSnapshotWith(p *Player, enc *snapEncoder) bool {
 // ---- encoding ----
 
 func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
-	radius := a.cfg.ArenaRadius
+	radius := a.quantRadius()
 	self := a.snakes[p.ID]
 	alive := p.Alive && self != nil
 	p.snapCount++
@@ -188,6 +198,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	}
 	enc.adds = enc.adds[:0]
 	enc.removes = enc.removes[:0]
+	enc.updates = enc.updates[:0]
 	enc.cand = enc.cand[:0]
 	if alive {
 		// While dead the food diff is left untouched: the client keeps a frozen
@@ -202,6 +213,12 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	w.F32(float32(a.arenaRadius))
 	w.F32(float32(stopRemaining))
 	w.F32(float32(stopCooldown))
+	rank := uint16(0)
+	if alive && self != nil {
+		rank = self.Rank
+	}
+	w.U16(rank)
+	w.U16(uint16(a.aliveCount))
 	w.U8(headerFlags)
 	count := len(enc.cand)
 	if alive {
@@ -222,17 +239,16 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 		w.U16(protocol.Quantize(f.Pos.Y, radius))
 		w.U8(f.Color)
 		w.U8(uint8(f.Kind))
-		value := f.Value * 10
-		if value < 1 {
-			value = 1
-		} else if value > 65535 {
-			value = 65535
-		}
-		w.U16(uint16(value))
+		w.U16(foodWireValue(f.Value))
 	}
 	w.U16(uint16(len(enc.removes)))
 	for _, id := range enc.removes {
 		w.U32(id)
+	}
+	w.U16(uint16(len(enc.updates)))
+	for _, u := range enc.updates {
+		w.U32(u.id)
+		w.U16(u.value)
 	}
 
 	// Forget identities of snakes not seen for a while so the map stays small.
@@ -247,7 +263,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 }
 
 func (a *Arena) writeSnake(w *protocol.Writer, p *Player, s *Snake, pts []uint16) {
-	radius := a.cfg.ArenaRadius
+	radius := a.quantRadius()
 	flags := uint8(0)
 	if s.Boosting {
 		flags |= protocol.FlagBoost
@@ -258,6 +274,9 @@ func (a *Arena) writeSnake(w *protocol.Writer, p *Player, s *Snake, pts []uint16
 	}
 	if a.snakeSlowed(s) {
 		flags |= protocol.FlagStopped
+	}
+	if s.EmoteUntil > a.tick {
+		flags |= protocol.FlagEmote
 	}
 	k, ok := p.known[s.ID]
 	if !ok || k.ident != s.ident {
@@ -270,6 +289,9 @@ func (a *Arena) writeSnake(w *protocol.Writer, p *Player, s *Snake, pts []uint16
 	if flags&protocol.FlagIdentity != 0 {
 		w.U8(s.Skin)
 		w.Str(s.Name)
+	}
+	if flags&protocol.FlagEmote != 0 {
+		w.U8(s.Emote)
 	}
 	w.F32(float32(s.Mass))
 	w.U16(protocol.Quantize(s.Head.X, radius))
@@ -375,9 +397,17 @@ func (a *Arena) diffFood(p *Player, enc *snapEncoder, head Vec2, viewR float64) 
 				p.foodSubs[idx] = sub
 				for _, f := range cell.foods {
 					enc.adds = append(enc.adds, f)
-					sub.ids = append(sub.ids, f.ID)
+					sub.foods = append(sub.foods, foodRef{id: f.ID, value: foodWireValue(f.Value)})
 				}
-				slices.Sort(sub.ids)
+				slices.SortFunc(sub.foods, func(x, y foodRef) int {
+					switch {
+					case x.id < y.id:
+						return -1
+					case x.id > y.id:
+						return 1
+					}
+					return 0
+				})
 			} else if sub.version != cell.version {
 				a.diffCell(enc, sub, cell)
 				sub.version = cell.version
@@ -387,7 +417,9 @@ func (a *Arena) diffFood(p *Player, enc *snapEncoder, head Vec2, viewR float64) 
 	}
 	for idx, sub := range p.foodSubs {
 		if sub.seen != cnt {
-			enc.removes = append(enc.removes, sub.ids...)
+			for _, ref := range sub.foods {
+				enc.removes = append(enc.removes, ref.id)
+			}
 			delete(p.foodSubs, idx)
 		}
 	}
@@ -404,26 +436,30 @@ func (a *Arena) diffCell(enc *snapEncoder, sub *foodSub, cell *foodCell) {
 		}
 		return 0
 	})
-	old := sub.ids
+	old := sub.foods
+	refs := enc.refs[:0]
 	i, j := 0, 0
 	for i < len(old) || j < len(cur) {
 		switch {
-		case j >= len(cur) || (i < len(old) && old[i] < cur[j].ID):
-			enc.removes = append(enc.removes, old[i])
+		case j >= len(cur) || (i < len(old) && old[i].id < cur[j].ID):
+			enc.removes = append(enc.removes, old[i].id)
 			i++
-		case i >= len(old) || cur[j].ID < old[i]:
+		case i >= len(old) || cur[j].ID < old[i].id:
 			enc.adds = append(enc.adds, cur[j])
+			refs = append(refs, foodRef{id: cur[j].ID, value: foodWireValue(cur[j].Value)})
 			j++
 		default:
+			value := foodWireValue(cur[j].Value)
+			if value != old[i].value {
+				enc.updates = append(enc.updates, foodRef{id: cur[j].ID, value: value})
+			}
+			refs = append(refs, foodRef{id: cur[j].ID, value: value})
 			i++
 			j++
 		}
 	}
-	ids := sub.ids[:0]
-	for _, f := range cur {
-		ids = append(ids, f.ID)
-	}
-	sub.ids = ids
+	sub.foods = append(sub.foods[:0], refs...)
+	enc.refs = refs[:0]
 	clear(cur)
 	enc.pellets = cur[:0]
 }
@@ -438,7 +474,7 @@ func (a *Arena) encodeWelcome(p *Player, s *Snake) []byte {
 	w.U8(uint8(a.cfg.SnapshotRate))
 	w.U8(p.Skin)
 	w.Str(p.Name)
-	w.F32(float32(a.cfg.ArenaRadius))
+	w.F32(float32(a.quantRadius()))
 	w.F32(float32(a.cfg.StartMass))
 	w.F32(float32(a.cfg.MinBoostMass))
 	w.F32(float32(a.cfg.BaseSpeed))
@@ -464,8 +500,8 @@ func (a *Arena) encodeLeaderboard(snakes []*Snake) []byte {
 	for _, s := range snakes {
 		w.U32(s.ID)
 		w.U32(s.Score())
-		w.U16(protocol.Quantize(s.Head.X, a.cfg.ArenaRadius))
-		w.U16(protocol.Quantize(s.Head.Y, a.cfg.ArenaRadius))
+		w.U16(protocol.Quantize(s.Head.X, a.quantRadius()))
+		w.U16(protocol.Quantize(s.Head.Y, a.quantRadius()))
 		w.Str(s.Name)
 	}
 	return w.B

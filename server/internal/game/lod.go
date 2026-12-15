@@ -37,18 +37,18 @@ func lodLevelForDist(dist2 float64) int {
 	}
 }
 
-// lodBudget returns the point cap and geometric tolerance per level. Close
-// snakes get a tight tolerance (10% of body radius) so bends match the
-// authoritative collision capsules; distant snakes need fewer points because
-// their pixels are smaller.
+// lodBudget returns the point cap and geometric tolerance per level. Tighter
+// tolerances keep bends stable between snapshots (coarser simplification made
+// bodies visibly reshape while turning/boosting) while distant snakes still
+// use fewer points.
 func lodBudget(level int, radius float64) (maxPoints int, tolerance float64) {
 	switch level {
 	case 0:
-		return 112, math.Max(0.8, radius*0.10)
+		return 120, math.Max(0.75, radius*0.08)
 	case 1:
-		return 64, math.Max(1.2, radius*0.22)
+		return 80, math.Max(1.0, radius*0.14)
 	default:
-		return 28, math.Max(1.6, radius*0.42)
+		return 48, math.Max(1.3, radius*0.24)
 	}
 }
 
@@ -68,7 +68,7 @@ func (a *Arena) bodyPoints(s *Snake, level int, sc *lodScratch) []uint16 {
 	if l.stamp != stamp {
 		maxPts, tol := lodBudget(level, s.Radius(a.cfg))
 		sc.kept, sc.idx = simplifyBodyIndices(s.Segments, maxPts, tol, sc.kept, sc.idx)
-		radius := a.cfg.ArenaRadius
+		radius := a.quantRadius()
 		pts := l.pts[:0]
 		for _, i := range sc.idx {
 			seg := s.Segments[i]

@@ -41,14 +41,20 @@ type decodedSnake struct {
 	flags    uint8
 	name     string
 	identity bool
+	emote    uint8
+	hasEmote bool
 	points   int
 }
 
 type decodedSnapshot struct {
-	flags   uint8
-	snakes  []decodedSnake
-	adds    []uint32
-	removes []uint32
+	flags     uint8
+	rank      uint16
+	total     uint16
+	snakes    []decodedSnake
+	adds      []uint32
+	addValues map[uint32]uint16
+	removes   []uint32
+	updates   []foodRef
 }
 
 func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
@@ -63,6 +69,8 @@ func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
 	r.F32()
 	r.F32()
 	var out decodedSnapshot
+	out.rank = r.U16()
+	out.total = r.U16()
 	out.flags = r.U8()
 	n := int(r.U16())
 	for i := 0; i < n; i++ {
@@ -73,6 +81,10 @@ func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
 			s.identity = true
 			r.U8()
 			s.name = r.Str()
+		}
+		if s.flags&protocol.FlagEmote != 0 {
+			s.hasEmote = true
+			s.emote = r.U8()
 		}
 		r.F32()
 		r.U16()
@@ -86,17 +98,23 @@ func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
 		out.snakes = append(out.snakes, s)
 	}
 	adds := int(r.U16())
+	out.addValues = make(map[uint32]uint16, adds)
 	for i := 0; i < adds; i++ {
-		out.adds = append(out.adds, r.U32())
+		id := r.U32()
+		out.adds = append(out.adds, id)
 		r.U16()
 		r.U16()
 		r.U8()
 		r.U8()
-		r.U16()
+		out.addValues[id] = r.U16()
 	}
 	rem := int(r.U16())
 	for i := 0; i < rem; i++ {
 		out.removes = append(out.removes, r.U32())
+	}
+	ups := int(r.U16())
+	for i := 0; i < ups; i++ {
+		out.updates = append(out.updates, foodRef{id: r.U32(), value: r.U16()})
 	}
 	if r.Remaining() != 0 {
 		t.Fatalf("snapshot has %d trailing bytes", r.Remaining())
@@ -175,6 +193,122 @@ func TestEatRateLimited(t *testing.T) {
 	}
 	if limit := int(a.cfg.EatRatePerSec); accepted > limit {
 		t.Fatalf("accepted %d eat requests in one tick, limit %d", accepted, limit)
+	}
+}
+
+func TestFoodIsCollectedOnVisualContactInOnePass(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	r := s.Radius(a.cfg)
+	const value = 5.0 // largest corpse chunk: visual radius 25
+	foodR := foodRadiusForValue(value)
+	if foodR != 25 {
+		t.Fatalf("max food radius = %v, want 25", foodR)
+	}
+	// Head contour just grazes the pellet's visual edge.
+	dist := r + foodR - 0.5
+	f := a.spawnFood(Vec2{X: s.Head.X + dist, Y: s.Head.Y}, value, 0, FoodAmbient)
+	if f == nil {
+		t.Fatal("food not spawned")
+	}
+	a.eatFood()
+	if f.Alive {
+		t.Fatal("pellet touched by the head contour was not eaten in one pass")
+	}
+}
+
+func TestSnapshotRankAndTotalIncludeBots(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	joinPlayer(a, 1, 0, conn)
+	joinPlayer(a, 2, 0, &fakeConn{})
+	bot := a.newSnake(900, "bot", 0, true, Vec2{X: 500}, 0, 200)
+	a.addSnake(bot)
+	a.snakes[1].Mass = 30
+	a.snakes[2].Mass = 100
+	bot.Mass = 200
+	a.updateRanks()
+	a.sendSnapshot(a.players[1])
+	snap := lastSnapshot(t, conn)
+	if snap.rank != 3 || snap.total != 3 {
+		t.Fatalf("viewer rank/total = %d/%d, want 3/3", snap.rank, snap.total)
+	}
+}
+
+func TestRankRefreshesEveryThreeSeconds(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	joinPlayer(a, 1, 0, conn)
+	joinPlayer(a, 2, 0, &fakeConn{})
+	a.snakes[1].Mass = 100
+	a.snakes[2].Mass = 50
+	a.updateRanks()
+	if a.snakes[1].Rank != 1 || a.snakes[2].Rank != 2 {
+		t.Fatalf("initial ranks = %d/%d, want 1/2", a.snakes[1].Rank, a.snakes[2].Rank)
+	}
+	// Masses swap, but cached ranks must not change before the 3-second tick.
+	a.snakes[1].Mass = 10
+	a.snakes[2].Mass = 500
+	a.tick = 1
+	a.step() // tick 2
+	if a.snakes[1].Rank != 1 || a.snakes[2].Rank != 2 {
+		t.Fatalf("ranks updated before 3s interval: %d/%d", a.snakes[1].Rank, a.snakes[2].Rank)
+	}
+	a.tick = uint64(a.cfg.TickRate*rankUpdateSeconds) - 1
+	a.step() // tick 90 = 3s
+	if a.snakes[1].Rank != 2 || a.snakes[2].Rank != 1 {
+		t.Fatalf("ranks after 3s = %d/%d, want 2/1", a.snakes[1].Rank, a.snakes[2].Rank)
+	}
+	a.sendSnapshot(a.players[1])
+	snap := lastSnapshot(t, conn)
+	if snap.rank != 2 || snap.total != 2 {
+		t.Fatalf("snapshot rank/total = %d/%d, want 2/2", snap.rank, snap.total)
+	}
+}
+
+func TestEmoteSnapshotRateLimitAndExpiry(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 3, 0, conn)
+	a.tick = 10
+	selfEmote := func() (decodedSnake, bool) {
+		a.sendSnapshot(p)
+		snap := lastSnapshot(t, conn)
+		for _, s := range snap.snakes {
+			if s.id == 3 {
+				return s, true
+			}
+		}
+		return decodedSnake{}, false
+	}
+
+	a.handleEmote(Event{Type: EventEmote, ID: 3, Emote: 7})
+	s, ok := selfEmote()
+	if !ok || !s.hasEmote || s.emote != 7 || s.flags&protocol.FlagEmote == 0 {
+		t.Fatalf("emote not in snapshot: %+v", s)
+	}
+
+	// Immediate second emote is rate-limited and cannot replace the active one.
+	a.handleEmote(Event{Type: EventEmote, ID: 3, Emote: 2})
+	s, _ = selfEmote()
+	if s.emote != 7 {
+		t.Fatalf("rate-limited emote changed id to %d", s.emote)
+	}
+
+	// After cooldown an out-of-range id is ignored.
+	a.tick += a.cfg.secondsToTicks(emoteCooldownSeconds) + 1
+	a.handleEmote(Event{Type: EventEmote, ID: 3, Emote: 12})
+	s, _ = selfEmote()
+	if s.emote != 7 {
+		t.Fatalf("invalid emote changed id to %d", s.emote)
+	}
+
+	// After the display duration the flag disappears from the snapshot.
+	a.tick += a.cfg.secondsToTicks(emoteDurationSeconds) + 1
+	s, _ = selfEmote()
+	if s.hasEmote || s.flags&protocol.FlagEmote != 0 {
+		t.Fatalf("expired emote still sent: %+v", s)
 	}
 }
 

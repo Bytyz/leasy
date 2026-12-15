@@ -30,6 +30,14 @@ const MAX_FRAMES = 3;
 const EXTRAPOLATION_MS = 20;
 const CLOCK_WINDOW_MS = 2500;
 const CLOCK_SMOOTH_RATE = 2.5;
+// Fixed resample count keeps point correspondence stable when the server LOD
+// changes its control-point count, and 128 samples are plenty for the ribbon's
+// own smoothing pass.
+const REMOTE_RESAMPLE_COUNT = 128;
+// Exponential low-pass on rendered remote snakes removes residual snapshot-rate
+// pulsing/kinks from both the head path and the bending body.
+const RENDER_SMOOTH_MS = 55;
+const RENDER_SNAP_DISTANCE = 160;
 
 function copyPoint(p: Point): Point {
   return { x: p.x, y: p.y };
@@ -138,6 +146,10 @@ export class RemoteSnake {
   private frames: Frame[] = [];
   private outPoints: Point[] = [];
   private out: RemoteSample;
+  private smoothPoints: Point[] = [];
+  private smoothAngle = 0;
+  private smoothReady = false;
+  private renderOut: RemoteSample;
   lastSeen = 0;
 
   constructor(cfg: PredictionConfig, snake: SnakeState, now: number, serverMs: number) {
@@ -146,6 +158,16 @@ export class RemoteSnake {
     this.out = {
       head: { x: 0, y: 0 },
       path: this.outPoints,
+      angle: 0,
+      mass: snake.mass,
+      radius: 0,
+      skin: snake.skin,
+      name: snake.name,
+      boost: snake.boost,
+    };
+    this.renderOut = {
+      head: { x: 0, y: 0 },
+      path: this.smoothPoints,
       angle: 0,
       mass: snake.mass,
       radius: 0,
@@ -199,77 +221,111 @@ export class RemoteSnake {
     const count = frames.length;
     if (count === 0) return null;
 
-    let maxControls = 1;
     for (const f of frames) {
-      if (1 + f.points.length > maxControls) maxControls = 1 + f.points.length;
-    }
-    const resampleCount = Math.max(64, Math.min(256, maxControls * 2));
-    for (const f of frames) {
-      if (!f.sampled || f.sampledCount !== resampleCount) {
-        f.sampled = resamplePath([f.head, ...f.points], resampleCount);
-        f.sampledCount = resampleCount;
+      if (!f.sampled || f.sampledCount !== REMOTE_RESAMPLE_COUNT) {
+        f.sampled = resamplePath([f.head, ...f.points], REMOTE_RESAMPLE_COUNT);
+        f.sampledCount = REMOTE_RESAMPLE_COUNT;
       }
     }
 
-    let a = frames[0];
-    let b = frames[0];
+    let ia = 0;
+    let ib = 0;
     let t = 0;
     if (count === 1) {
-      a = b = frames[0];
+      ia = ib = 0;
     } else if (serverMs <= frames[0].serverMs) {
-      a = frames[0];
-      b = frames[1];
+      ia = 0;
+      ib = 1;
       t = 0;
     } else if (serverMs >= frames[count - 1].serverMs) {
-      a = frames[count - 2];
-      b = frames[count - 1];
-      const span = b.serverMs - a.serverMs;
+      ia = count - 2;
+      ib = count - 1;
+      const span = frames[ib].serverMs - frames[ia].serverMs;
       if (span > 0) {
         const maxT = 1 + Math.min(0.35, EXTRAPOLATION_MS / span);
-        t = Math.max(0, Math.min(maxT, (serverMs - a.serverMs) / span));
+        t = Math.max(0, Math.min(maxT, (serverMs - frames[ia].serverMs) / span));
       } else {
         t = 1;
       }
     } else {
       for (let i = count - 1; i > 0; i--) {
         if (frames[i - 1].serverMs <= serverMs) {
-          a = frames[i - 1];
-          b = frames[i];
+          ia = i - 1;
+          ib = i;
           break;
         }
       }
-      const span = b.serverMs - a.serverMs;
-      t = span > 0 ? (serverMs - a.serverMs) / span : 1;
+      const span = frames[ib].serverMs - frames[ia].serverMs;
+      t = span > 0 ? (serverMs - frames[ia].serverMs) / span : 1;
     }
 
+    const a = frames[ia];
+    const b = frames[ib];
+    const prevFrame = ia > 0 ? frames[ia - 1] : null;
     const pa = a.sampled!;
     const pb = b.sampled!;
+    const pp = prevFrame?.sampled ?? null;
+    const span = b.serverMs - a.serverMs;
+    const prevSpan = prevFrame ? a.serverMs - prevFrame.serverMs : 0;
+    const prevRatio = pp && prevSpan > 1e-6 && span > 1e-6 ? span / prevSpan : 0;
     const n = Math.min(pa.length, pb.length);
     const pts = this.outPoints;
     while (pts.length < n) pts.push({ x: 0, y: 0 });
     if (pts.length > n) pts.length = n;
-    if (t <= 0.0001) {
+    if (t <= 0.0001 || ia === ib) {
       for (let i = 0; i < n; i++) {
         pts[i].x = pa[i].x;
         pts[i].y = pa[i].y;
       }
-    } else if (Math.abs(t - 1) <= 0.0001) {
+    } else if (t >= 1) {
+      // Extrapolate linearly from the newest frame, matching the end tangent
+      // of the Hermite segment so there is no velocity jump at t = 1.
+      const e = t - 1;
       for (let i = 0; i < n; i++) {
-        pts[i].x = pb[i].x;
-        pts[i].y = pb[i].y;
+        pts[i].x = pb[i].x + (pb[i].x - pa[i].x) * e;
+        pts[i].y = pb[i].y + (pb[i].y - pa[i].y) * e;
       }
     } else {
+      // Cubic Hermite on the server timeline with backward-chord tangents:
+      // continuous velocity across snapshot boundaries, so rapidly turning /
+      // boosting snakes render as smooth arcs instead of 10 Hz kinked chords.
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1;
+      const h10 = t3 - 2 * t2 + t;
+      const h01 = -2 * t3 + 3 * t2;
+      const h11 = t3 - t2;
       for (let i = 0; i < n; i++) {
-        pts[i].x = pa[i].x + (pb[i].x - pa[i].x) * t;
-        pts[i].y = pa[i].y + (pb[i].y - pa[i].y) * t;
+        const dx = pb[i].x - pa[i].x;
+        const dy = pb[i].y - pa[i].y;
+        const maX = pp ? (pa[i].x - pp[i].x) * prevRatio : dx;
+        const maY = pp ? (pa[i].y - pp[i].y) * prevRatio : dy;
+        pts[i].x = h00 * pa[i].x + h10 * maX + h01 * pb[i].x + h11 * dx;
+        pts[i].y = h00 * pa[i].y + h10 * maY + h01 * pb[i].y + h11 * dy;
       }
+    }
+
+    let outAngle: number;
+    if (t <= 0.0001 || t >= 1 || !pp || ia === ib) {
+      outAngle = lerpAngle(a.angle, b.angle, t);
+    } else {
+      let delta = ((b.angle - a.angle + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (delta < -Math.PI) delta += Math.PI * 2;
+      let prevDelta = ((a.angle - prevFrame!.angle + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (prevDelta < -Math.PI) prevDelta += Math.PI * 2;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const h10 = t3 - 2 * t2 + t;
+      const h01 = -2 * t3 + 3 * t2;
+      const h11 = t3 - t2;
+      outAngle = a.angle + h10 * prevDelta * prevRatio + h01 * delta + h11 * delta;
     }
 
     const latest = frames[count - 1];
     const out = this.out;
     out.head = pts[0];
     out.path = pts;
-    out.angle = lerpAngle(a.angle, b.angle, t);
+    out.angle = outAngle;
     out.mass = lerp(a.mass, b.mass, t);
     // Drawn thickness follows the newest authoritative snapshot, matching the
     // collision radius immediately after growth instead of lagging behind.
@@ -277,6 +333,55 @@ export class RemoteSnake {
     out.skin = latest.skin;
     out.name = latest.name;
     out.boost = latest.boost;
+    return out;
+  }
+
+  /**
+   * Render-time sample: raw snapshot interpolation followed by a frame-rate
+   * independent exponential low-pass over all path points and the heading.
+   * This removes residual 10 Hz velocity/curvature pulsing on bots that turn
+   * and boost, giving smooth arcs and smoothly bending bodies.
+   */
+  render(serverMs: number, dtMs: number): RemoteSample | null {
+    const raw = this.sample(serverMs);
+    if (!raw) return null;
+    const src = raw.path;
+    const n = src.length;
+    const dt = Math.max(0, Math.min(100, dtMs));
+    const alpha = dt > 0 ? 1 - Math.exp(-dt / RENDER_SMOOTH_MS) : 0;
+    let snap = !this.smoothReady || this.smoothPoints.length !== n;
+    if (!snap) {
+      const jump = Math.hypot(src[0].x - this.smoothPoints[0].x, src[0].y - this.smoothPoints[0].y);
+      if (jump > RENDER_SNAP_DISTANCE) snap = true;
+    }
+    if (snap) {
+      if (this.smoothPoints.length !== n) {
+        this.smoothPoints = src.map(copyPoint);
+        this.renderOut.path = this.smoothPoints;
+      } else {
+        for (let i = 0; i < n; i++) {
+          this.smoothPoints[i].x = src[i].x;
+          this.smoothPoints[i].y = src[i].y;
+        }
+      }
+      this.smoothAngle = raw.angle;
+      this.smoothReady = true;
+    } else if (alpha > 0) {
+      for (let i = 0; i < n; i++) {
+        this.smoothPoints[i].x += (src[i].x - this.smoothPoints[i].x) * alpha;
+        this.smoothPoints[i].y += (src[i].y - this.smoothPoints[i].y) * alpha;
+      }
+      this.smoothAngle = lerpAngle(this.smoothAngle, raw.angle, alpha);
+    }
+    const out = this.renderOut;
+    out.head = this.smoothPoints[0];
+    out.path = this.smoothPoints;
+    out.angle = this.smoothAngle;
+    out.mass = raw.mass;
+    out.radius = raw.radius;
+    out.skin = raw.skin;
+    out.name = raw.name;
+    out.boost = raw.boost;
     return out;
   }
 }

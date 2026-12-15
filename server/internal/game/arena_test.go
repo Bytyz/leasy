@@ -68,8 +68,9 @@ func (c *fakeConn) Close() { c.closed = true }
 
 func TestArenaRadiusScaling(t *testing.T) {
 	c := testConfig()
-	c.MaxPlayers = 10
+	c.MaxPlayers = 1000
 	c.Bots = 0
+	c.ArenaRadius = 2000
 	a := NewArena(c, nil)
 
 	if math.Abs(a.arenaRadius-1000) > 1e-9 {
@@ -78,52 +79,82 @@ func TestArenaRadiusScaling(t *testing.T) {
 	if got := a.targetArenaRadius(); math.Abs(got-1000) > 1e-9 {
 		t.Fatalf("empty target = %v, want 1000", got)
 	}
-	if a.foodTarget != a.foodTargetForRadius(a.arenaRadius) {
-		t.Fatalf("food target = %d, want %d", a.foodTarget, a.foodTargetForRadius(a.arenaRadius))
+	if a.foodTarget != a.foodTargetForRadius(a.arenaRadius, 0) {
+		t.Fatalf("food target = %d, want %d", a.foodTarget, a.foodTargetForRadius(a.arenaRadius, 0))
 	}
 
-	for i := 1; i <= 5; i++ {
+	for i := 1; i <= 150; i++ {
 		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
 	}
-	if got := a.targetArenaRadius(); math.Abs(got-1500) > 1e-9 {
-		t.Fatalf("half-full target = %v, want 1500", got)
+	if got := a.targetArenaRadius(); math.Abs(got-1000) > 1e-9 {
+		t.Fatalf("150 online target = %v, want 50%% of radius (1000)", got)
 	}
-	a.updateArenaRadius(1.0) // grows by 10% of full radius per second
+	for i := 151; i <= 575; i++ {
+		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
+	}
+	if got := a.targetArenaRadius(); math.Abs(got-1700) > 1e-9 {
+		t.Fatalf("575 online target = %v, want 1700", got)
+	}
+	for i := 576; i <= 1000; i++ {
+		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
+	}
+	if got := a.targetArenaRadius(); math.Abs(got-2400) > 1e-9 {
+		t.Fatalf("1000 online target = %v, want 120%% of radius (2400)", got)
+	}
+	a.players[1001] = &Player{ID: 1001, Alive: true}
+	if got := a.targetArenaRadius(); math.Abs(got-2400) > 1e-9 {
+		t.Fatalf("over-capacity target = %v, want 2400", got)
+	}
+	delete(a.players, 1001)
+
+	// Growth step is 10% of configured radius per second.
+	a.arenaRadius = 1000
+	a.updateArenaRadius(1.0)
 	if math.Abs(a.arenaRadius-1200) > 1e-9 {
 		t.Fatalf("radius after growth = %v, want 1200", a.arenaRadius)
 	}
-	for i := 0; i < 20; i++ {
+	for i := 0; i < 10; i++ {
 		a.updateArenaRadius(1.0)
 	}
-	if math.Abs(a.arenaRadius-1500) > 1e-9 {
-		t.Fatalf("radius at half-full = %v, want 1500", a.arenaRadius)
+	if math.Abs(a.arenaRadius-2400) > 1e-9 {
+		t.Fatalf("radius at full online = %v, want 2400", a.arenaRadius)
 	}
 
-	for i := 6; i <= 10; i++ {
-		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
-	}
-	if got := a.targetArenaRadius(); math.Abs(got-2000) > 1e-9 {
-		t.Fatalf("full target = %v, want 2000", got)
-	}
-	a.players[11] = &Player{ID: 11, Alive: true}
-	if got := a.targetArenaRadius(); math.Abs(got-2000) > 1e-9 {
-		t.Fatalf("over-capacity target = %v, want 2000", got)
-	}
-	delete(a.players, 11)
-
-	a.arenaRadius = 2000
-	for i := 1; i <= 10; i++ {
+	for i := 1; i <= 1000; i++ {
 		delete(a.players, uint32(i))
 	}
-	a.updateArenaRadius(1.0) // shrinks by 1% of full radius per second
-	if math.Abs(a.arenaRadius-1980) > 1e-9 {
-		t.Fatalf("radius after shrink = %v, want 1980", a.arenaRadius)
+	a.updateArenaRadius(1.0) // shrinks by 1% of configured radius per second
+	if math.Abs(a.arenaRadius-2380) > 1e-9 {
+		t.Fatalf("radius after shrink = %v, want 2380", a.arenaRadius)
 	}
-	for i := 0; i < 60; i++ {
+	for i := 0; i < 70; i++ {
 		a.updateArenaRadius(1.0)
 	}
 	if math.Abs(a.arenaRadius-1000) > 1e-9 {
 		t.Fatalf("radius after full shrink = %v, want 1000", a.arenaRadius)
+	}
+}
+
+func TestFoodTargetGrowsWithOnline(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	base := a.foodTargetForRadius(a.arenaRadius, 0)
+	if base < 200 {
+		t.Fatalf("base food target = %d, want >= 200", base)
+	}
+	prev := base
+	for _, online := range []int{1, 10, 50, 100} {
+		got := a.foodTargetForRadius(a.arenaRadius, online)
+		if want := base + online*foodPerOnlinePlayer; got != want {
+			t.Fatalf("food target for %d online = %d, want %d", online, got, want)
+		}
+		if got <= prev {
+			t.Fatalf("food target did not grow with online at %d", online)
+		}
+		prev = got
+	}
+	// Online above MaxPlayers is clamped just like the arena radius.
+	if got, want := a.foodTargetForRadius(a.arenaRadius, 500), base+100*foodPerOnlinePlayer; got != want {
+		t.Fatalf("over-capacity food target = %d, want %d", got, want)
 	}
 }
 
@@ -291,6 +322,72 @@ func TestBotsSeekFood(t *testing.T) {
 	}
 }
 
+func TestBotsPrioritizeNearbyLargeFood(t *testing.T) {
+	for _, difficulty := range []BotDifficulty{BotMedium, BotSmart, BotPro} {
+		a := NewArena(testConfig(), nil)
+		a.foods = nil
+		a.foodByID = make(map[uint32]*Food)
+		a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*1.05+200)
+		a.foodAlive, a.ambientAlive = 0, 0
+		if a.spawnFood(Vec2{X: 150, Y: 0}, 0.1, 0, FoodAmbient) == nil {
+			t.Fatal("failed to spawn small food")
+		}
+		if a.spawnFood(Vec2{X: 300, Y: 150}, 1.0, 0, FoodCorpse) == nil {
+			t.Fatal("failed to spawn large food")
+		}
+		s := a.newSnake(1, "bot", 0, true, Vec2{}, 0, 40)
+		b := &Bot{ID: 1, Difficulty: difficulty}
+		a.snakes = map[uint32]*Snake{1: s}
+		a.bots = map[uint32]*Bot{1: b}
+		a.botList = []*Bot{b}
+		a.updateBots()
+		want := math.Atan2(150, 300)
+		if math.Abs(angleDelta(b.WantAngle, want)) > 1e-6 {
+			t.Fatalf("%s bot target angle = %v, want toward large food %v", difficulty, b.WantAngle, want)
+		}
+	}
+}
+
+func TestBotActionsLimitedToThreePerSecond(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	s := a.newSnake(1, "bot", 0, true, Vec2{}, 0, 100)
+	b := &Bot{ID: 1, Difficulty: BotPro}
+	a.snakes = map[uint32]*Snake{1: s}
+	a.bots = map[uint32]*Bot{1: b}
+	a.botList = []*Bot{b}
+	const ticks = 90
+	acts := make([]bool, ticks)
+	a.tick = 100
+	for i := 0; i < ticks; i++ {
+		prev := b.NextThink
+		a.tick = 100 + uint64(i)
+		a.updateBots()
+		if b.NextThink != prev {
+			acts[i] = true
+		}
+	}
+	total := 0
+	for i := 0; i < ticks; i++ {
+		if acts[i] {
+			total++
+		}
+	}
+	if total < 3 {
+		t.Fatalf("bot made only %d actions in 3s, expected regular decisions", total)
+	}
+	for start := 0; start+a.cfg.TickRate <= ticks; start++ {
+		n := 0
+		for i := start; i < start+a.cfg.TickRate; i++ {
+			if acts[i] {
+				n++
+			}
+		}
+		if n > 3 {
+			t.Fatalf("bot made %d actions within 1 second at tick %d", n, 100+start)
+		}
+	}
+}
+
 func TestSlowAbility(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	a.handleJoin(Event{Type: EventJoin, ID: 1, Name: "slower", Conn: &fakeConn{}})
@@ -310,28 +407,36 @@ func TestSlowAbility(t *testing.T) {
 		t.Fatal("snake should be slowed")
 	}
 
-	// Slowed base tick: exactly half of the normal speed, no mass drain.
+	// Slowed base tick: speed eases toward half speed with inertia, no drain.
 	start := s.Head
 	massBefore := s.Mass
+	speedBefore := s.Speed
 	a.tick = 11
 	a.moveSnake(s, 1.0/30.0)
-	wantBase := a.cfg.BaseSpeed * 0.5 / 30.0
-	if d := math.Hypot(s.Head.X-start.X, s.Head.Y-start.Y); math.Abs(d-wantBase) > 1e-6 {
-		t.Fatalf("slowed base step = %v, want %v", d, wantBase)
+	if !(s.Speed < speedBefore && s.Speed > a.cfg.BaseSpeed*0.5) {
+		t.Fatalf("slowed base speed = %v, want between half and base", s.Speed)
+	}
+	if d := math.Hypot(s.Head.X-start.X, s.Head.Y-start.Y); math.Abs(d-s.Speed/30.0) > 1e-6 {
+		t.Fatalf("slowed base step = %v, want %v", d, s.Speed/30.0)
 	}
 	if s.Boosting || s.Mass != massBefore {
 		t.Fatalf("slowed snake boosted=%v mass=%v, want %v", s.Boosting, s.Mass, massBefore)
 	}
 
-	// Slowed boost tick: boost stays active, half speed and normal mass drain.
+	// Slowed boost tick: boost stays active, speed eases toward half boost and
+	// mass drain starts immediately.
 	s.Boost = true
 	a.tick = 12
 	prev := s.Head
 	massBefore = s.Mass
+	speedBefore = s.Speed
 	a.moveSnake(s, 1.0/30.0)
-	wantBoost := a.cfg.BoostSpeed * 0.5 / 30.0
-	if d := math.Hypot(s.Head.X-prev.X, s.Head.Y-prev.Y); math.Abs(d-wantBoost) > 1e-6 {
-		t.Fatalf("slowed boost step = %v, want %v", d, wantBoost)
+	wantBoost := a.cfg.BoostSpeed * 0.5
+	if !(s.Speed < speedBefore && s.Speed > wantBoost) {
+		t.Fatalf("slowed boost speed = %v, want easing toward %v", s.Speed, wantBoost)
+	}
+	if d := math.Hypot(s.Head.X-prev.X, s.Head.Y-prev.Y); math.Abs(d-s.Speed/30.0) > 1e-6 {
+		t.Fatalf("slowed boost step = %v, want %v", d, s.Speed/30.0)
 	}
 	if !s.Boosting {
 		t.Fatal("boost should stay active while slowed")
@@ -345,6 +450,9 @@ func TestSlowAbility(t *testing.T) {
 		a.tick = uint64(tick)
 		a.moveSnake(s, 1.0/30.0)
 	}
+	if math.Abs(s.Speed-wantBoost) > 0.5 {
+		t.Fatalf("slowed boost speed = %v, want ~%v", s.Speed, wantBoost)
+	}
 
 	// Still slowed at tick 40; ability cannot be reused during cooldown.
 	a.handleStop(Event{Type: EventStop, ID: 1})
@@ -352,14 +460,16 @@ func TestSlowAbility(t *testing.T) {
 		t.Fatalf("reactivated while slowed: StopUntil=%d", s.StopUntil)
 	}
 
-	// Tick 41 moves at full base speed again.
+	// Tick 41 eases back toward full base speed, not snapping instantly.
 	s.Boost = false
 	a.tick = 41
 	prev = s.Head
 	a.moveSnake(s, 1.0/30.0)
-	wantFull := a.cfg.BaseSpeed / 30.0
-	if d := math.Hypot(s.Head.X-prev.X, s.Head.Y-prev.Y); math.Abs(d-wantFull) > 1e-6 {
-		t.Fatalf("full speed step after slow = %v, want %v", d, wantFull)
+	if !(s.Speed > a.cfg.BaseSpeed*0.5 && s.Speed < a.cfg.BaseSpeed) {
+		t.Fatalf("speed after slow = %v, want between half and full base", s.Speed)
+	}
+	if d := math.Hypot(s.Head.X-prev.X, s.Head.Y-prev.Y); math.Abs(d-s.Speed/30.0) > 1e-6 {
+		t.Fatalf("full speed step after slow = %v, want %v", d, s.Speed/30.0)
 	}
 
 	// Cooldown ends 6 seconds after activation (tick 190).
@@ -465,8 +575,346 @@ func TestCorpseFoodIsBigCluster(t *testing.T) {
 		t.Fatalf("ambient count changed by corpse food")
 	}
 	want := 500 * 0.85
+	if maxTotal := float64(drops) * corpseFoodMaxValue; want > maxTotal {
+		want = maxTotal
+	}
 	if total < want*0.9 || total > want*1.1 {
 		t.Fatalf("corpse mass = %.1f, want ~%.1f", total, want)
+	}
+}
+
+func TestCorpseFoodEvenlySpacedAlongBody(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	s := a.newSnake(1, "corpse", 12, false, Vec2{}, 0, 500) // Candy Cane striped skin
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	a.spawnCorpseFood(s)
+	var xs []float64
+	parts := map[uint8]int{}
+	for _, f := range a.foods {
+		if f.Kind == FoodCorpse && f.Alive {
+			xs = append(xs, f.Pos.X)
+			if f.Color != 24 && f.Color != 25 {
+				t.Fatalf("corpse colour code = %d, want 24/25 for skin 12", f.Color)
+			}
+			parts[f.Color]++
+		}
+	}
+	if parts[24] == 0 || parts[25] == 0 {
+		t.Fatalf("striped corpse did not use both bright colours: %v", parts)
+	}
+	if len(xs) != len(s.Segments) {
+		t.Fatalf("corpse drops = %d, want one per spine segment %d", len(xs), len(s.Segments))
+	}
+	if len(xs) < 3 {
+		t.Fatal("not enough corpse drops")
+	}
+	for i := 1; i < len(xs); i++ {
+		for j := i; j > 0 && xs[j] < xs[j-1]; j-- {
+			xs[j], xs[j-1] = xs[j-1], xs[j]
+		}
+	}
+	gap := xs[1] - xs[0]
+	for i := 2; i < len(xs); i++ {
+		d := xs[i] - xs[i-1]
+		if math.Abs(d-gap) > 1e-6 {
+			t.Fatalf("corpse drop gap %v != %v at %d", d, gap, i)
+		}
+	}
+}
+
+func TestCorpseFoodEvictsWhenFoodAtHardCap(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	s := a.newSnake(1, "corpse", 2, false, Vec2{}, 0, 500)
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	a.foodTarget = 10
+	a.maxFood = 1000
+	for i := 0; i < a.foodHardCap(); i++ {
+		if a.spawnFood(Vec2{X: float64(i % 500), Y: float64(i/500)*100 - 300}, 0.1, 0, FoodAmbient) == nil {
+			t.Fatalf("failed to fill food at %d", i)
+		}
+	}
+	a.spawnCorpseFood(s)
+	drops := 0
+	for _, f := range a.foods {
+		if f.Kind == FoodCorpse && f.Alive {
+			drops++
+		}
+	}
+	if drops != len(s.Segments) {
+		t.Fatalf("corpse drops at hard cap = %d, want full trail %d", drops, len(s.Segments))
+	}
+	if a.foodAlive != a.foodHardCap() {
+		t.Fatalf("food alive = %d, want capped at %d", a.foodAlive, a.foodHardCap())
+	}
+}
+
+func TestCorpseFoodSkipsDarkAccents(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	s := a.newSnake(1, "corpse", 14, false, Vec2{}, 0, 500) // Wasp: yellow + near-black accent
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	a.spawnCorpseFood(s)
+	for _, f := range a.foods {
+		if f.Kind == FoodCorpse && f.Alive && f.Color != 28 {
+			t.Fatalf("dark skin accent leaked into corpse pellet: colour=%d", f.Color)
+		}
+	}
+}
+
+func TestBoostFoodUsesSkinColours(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	a.handleJoin(Event{Type: EventJoin, ID: 1, Name: "booster", Skin: 12, Conn: &fakeConn{}, Input: &InputSlot{}})
+	s := a.snakes[1]
+	if s == nil {
+		t.Fatal("snake missing")
+	}
+	s.Mass = 500
+	a.players[1].Input.Store(1, QuantizeInputAngle(0), true)
+	colors := map[uint8]bool{}
+	seen := 0
+	for i := 0; i < 60; i++ {
+		a.step()
+		for _, f := range a.foods {
+			if f.Kind == FoodBoost && f.Alive {
+				if f.Color != 24 && f.Color != 25 {
+					t.Fatalf("boost crumb colour = %d, want skin 12 codes 24/25", f.Color)
+				}
+				if !colors[f.Color] {
+					colors[f.Color] = true
+					seen++
+				}
+			}
+		}
+	}
+	if seen == 0 || !colors[24] || !colors[25] {
+		t.Fatalf("boost crumbs did not use both bright skin colours: %v", colors)
+	}
+}
+
+func TestBoostFoodSkipsDarkAccents(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	a.handleJoin(Event{Type: EventJoin, ID: 1, Name: "booster", Skin: 15, Conn: &fakeConn{}, Input: &InputSlot{}}) // Ember
+	s := a.snakes[1]
+	if s == nil {
+		t.Fatal("snake missing")
+	}
+	s.Mass = 500
+	a.players[1].Input.Store(1, QuantizeInputAngle(0), true)
+	seen := 0
+	for i := 0; i < 60; i++ {
+		a.step()
+		for _, f := range a.foods {
+			if f.Kind == FoodBoost && f.Alive {
+				if f.Color != 30 {
+					t.Fatalf("dark skin accent leaked into boost crumb: colour=%d", f.Color)
+				}
+				seen++
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no boost crumbs were spawned")
+	}
+}
+
+func TestFoodValueDecaysToFloor(t *testing.T) {
+	cases := []struct {
+		in      float64
+		want    float64
+		changed bool
+	}{
+		{5.0, 4.9, true},
+		{1.1, 1.0, true},
+		{1.0, 1.0, false},
+		{0.5, 0.5, false},
+		{0.1, 0.1, false},
+	}
+	for _, tc := range cases {
+		got, changed := decayFoodValue(tc.in)
+		if changed != tc.changed || math.Abs(got-tc.want) > 1e-9 {
+			t.Fatalf("decayFoodValue(%v) = %v,%v want %v,%v", tc.in, got, changed, tc.want, tc.changed)
+		}
+	}
+	v := 2.0
+	for i := 0; i < 30; i++ {
+		v, _ = decayFoodValue(v)
+	}
+	if math.Abs(v-1.0) > 1e-9 {
+		t.Fatalf("repeated decay stopped at %v, want 1.0", v)
+	}
+}
+
+func TestFoodDecaySendsSnapshotUpdate(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	f := a.spawnFood(Vec2{X: a.snakes[1].Head.X + 40, Y: a.snakes[1].Head.Y}, 5.0, 4, FoodCorpse)
+	if f == nil {
+		t.Fatal("food not spawned")
+	}
+	a.sendSnapshot(p)
+	snap := lastSnapshot(t, conn)
+	if got := snap.addValues[f.ID]; got != 50 {
+		t.Fatalf("initial food value10 = %d, want 50", got)
+	}
+	a.decayFoods()
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	found := false
+	for _, u := range snap.updates {
+		if u.id == f.ID && u.value == 49 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("decayed food update missing: %+v", snap.updates)
+	}
+}
+
+func TestFoodOverflowTrimSlowThenFast(t *testing.T) {
+	cfg := testConfig()
+	cfg.ArenaRadius = 4000
+	a := NewArena(cfg, nil)
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, cfg.ArenaRadius*arenaMaxRadiusRatio*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	a.arenaRadius = 1000
+	a.foodTarget = 100
+
+	for i := 0; i < 101; i++ {
+		a.spawnFood(Vec2{X: float64(i%20)*10 - 100, Y: float64(i/20)*10 - 30}, 0.5, 0, FoodCorpse)
+	}
+	a.trimExcessFood()
+	if a.foodAlive != 101 {
+		t.Fatalf("slow trim removed immediately: alive=%d, want 101", a.foodAlive)
+	}
+	for i := 0; i < 60; i++ {
+		a.trimExcessFood()
+	}
+	if a.foodAlive != 100 {
+		t.Fatalf("slow trim did not clear the 1-pellet excess: alive=%d, want 100", a.foodAlive)
+	}
+
+	// At the +20% ceiling excess must be removed immediately.
+	for i := 0; i < 20; i++ {
+		a.spawnFood(Vec2{X: 500 + float64(i)*20, Y: 500}, 0.5, 0, FoodCorpse)
+	}
+	if a.foodAlive != 120 {
+		t.Fatalf("setup alive=%d, want 120", a.foodAlive)
+	}
+	a.trimExcessFood()
+	if a.foodAlive != 100 {
+		t.Fatalf("fast trim at +20%% left alive=%d, want 100", a.foodAlive)
+	}
+}
+
+func TestFoodOverflowTrimRemovesVisibleAtCeiling(t *testing.T) {
+	cfg := testConfig()
+	cfg.ArenaRadius = 4000
+	a := NewArena(cfg, nil)
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, cfg.ArenaRadius*arenaMaxRadiusRatio*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	a.arenaRadius = 1000
+	a.foodTarget = 100
+	p := joinPlayer(a, 1, 0, &fakeConn{})
+	a.snakes[1].Head = Vec2{X: 0, Y: 0}
+	for i := 0; i < 120; i++ {
+		ang := float64(i) * 0.37
+		r := 20 + float64(i%5)*30
+		if a.spawnFood(Vec2{X: math.Cos(ang) * r, Y: math.Sin(ang) * r}, 0.5, 0, FoodCorpse) == nil {
+			t.Fatalf("spawn %d failed", i)
+		}
+	}
+	a.sendSnapshot(p)
+	a.trimExcessFood()
+	if a.foodAlive != 100 {
+		t.Fatalf("visible food overflow left alive=%d, want 100", a.foodAlive)
+	}
+}
+
+func TestAmbientSpawnAvoidsDenseCenter(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*arenaMaxRadiusRatio*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	a.arenaRadius = 1000
+	a.foodTarget = 5
+	a.maxFood = 200
+	for i := 0; i < 100; i++ {
+		if a.spawnFood(Vec2{X: float64(i%10) - 5, Y: float64(i/10) - 5}, 0.5, 0, FoodCorpse) == nil {
+			t.Fatalf("dense spawn %d failed", i)
+		}
+	}
+	a.fillFoodToTarget()
+	spawned := 0
+	for _, f := range a.foods {
+		if f.Kind != FoodAmbient {
+			continue
+		}
+		spawned++
+		if dist := math.Hypot(f.Pos.X, f.Pos.Y); dist < 450 {
+			t.Fatalf("ambient pellet spawned too close to dense center: dist=%v", dist)
+		}
+	}
+	if spawned != 5 {
+		t.Fatalf("spawned %d ambient pellets, want 5", spawned)
+	}
+}
+
+func TestExcessFoodTrimRemovesUnseenAndEdge(t *testing.T) {
+	cfg := testConfig()
+	cfg.ArenaRadius = 10000
+	a := NewArena(cfg, nil)
+	// Clear generated food for a controlled setup.
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, cfg.ArenaRadius*arenaMaxRadiusRatio*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	a.arenaRadius = 5000
+
+	p1 := joinPlayer(a, 1, 0, &fakeConn{})
+	p2 := joinPlayer(a, 2, 0, &fakeConn{})
+	a.snakes[1].Head = Vec2{X: 0, Y: 0}
+	a.snakes[2].Head = Vec2{X: 3800, Y: 0}
+	a.sendSnapshot(p1)
+	a.sendSnapshot(p2)
+	// Snapshot before food exists so foodSubs are empty; spawn then refresh.
+	a.snakes[1].Head = Vec2{X: 0, Y: 0}
+	a.snakes[2].Head = Vec2{X: 3800, Y: 0}
+	fA := a.spawnFood(Vec2{X: 10, Y: 0}, 1, 0, FoodCorpse)      // visible to p1, center
+	fB := a.spawnFood(Vec2{X: 20, Y: 0}, 1, 0, FoodCorpse)      // visible to p1, center
+	fC := a.spawnFood(Vec2{X: 2500, Y: 2000}, 1, 0, FoodCorpse) // unseen by both
+	fE := a.spawnFood(Vec2{X: 4600, Y: 0}, 1, 0, FoodCorpse)    // visible to p2 but near map edge
+	if fA == nil || fB == nil || fC == nil || fE == nil {
+		t.Fatal("failed to spawn test food")
+	}
+	a.sendSnapshot(p1)
+	a.sendSnapshot(p2)
+	a.foodTarget = 2 // total 4 -> excess 2
+	a.trimExcessFood()
+	if !fA.Alive || !fB.Alive {
+		t.Fatal("visible central food was removed")
+	}
+	if fC.Alive {
+		t.Fatal("unseen food was not removed")
+	}
+	if fE.Alive {
+		t.Fatal("edge food was not removed after unseen excess was trimmed")
+	}
+	if a.foodAlive != 2 {
+		t.Fatalf("food alive = %d, want 2", a.foodAlive)
 	}
 }
 

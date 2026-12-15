@@ -28,6 +28,8 @@ body {
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
 }
 
 #app,
@@ -101,8 +103,23 @@ body {
   position: absolute;
   top: 18px;
   left: 18px;
-  min-width: 132px;
+  min-width: 150px;
   padding: 12px 16px 11px;
+}
+
+.score-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rank-badge {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #ffd166;
+  white-space: nowrap;
 }
 
 .score-label,
@@ -614,6 +631,68 @@ h1 span {
 .ghost-btn:hover {
   color: var(--text);
   border-color: rgba(134, 165, 215, 0.4);
+}
+
+.seo-lead {
+  margin: 10px 0 14px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: left;
+}
+
+.seo-section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(134, 165, 215, 0.16);
+  text-align: left;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.seo-section h2 {
+  margin: 12px 0 5px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+
+.seo-section h2:first-child {
+  margin-top: 0;
+}
+
+.seo-section p {
+  margin: 0 0 6px;
+}
+
+.seo-section ul {
+  margin: 0 0 6px;
+  padding-left: 17px;
+}
+
+.seo-section li {
+  margin: 2px 0;
+}
+
+.seo-section details {
+  margin: 4px 0;
+  border-radius: 8px;
+  background: rgba(5, 10, 22, 0.35);
+  padding: 6px 9px;
+}
+
+.seo-section summary {
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.seo-section details p {
+  margin: 5px 0 1px;
+  color: var(--muted);
 }
 
 .menu-status {

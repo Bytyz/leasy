@@ -2,6 +2,11 @@ package game
 
 import "math"
 
+// Speed inertia: current speed eases toward the target (boost/base, halved by
+// RMB slow) with this exponential rate instead of snapping on a tap. Keep in
+// sync with SPEED_RESPONSE_RATE in client/src/game/predicted.ts.
+const speedResponseRate = 6.0
+
 type Snake struct {
 	ID          uint32
 	Name        string
@@ -13,12 +18,14 @@ type Snake struct {
 	Mass        float64
 	Boost       bool
 	Boosting    bool
+	Speed       float64
 	Segments    []Vec2
 	// BodyLen is the smoothed total spine length along Trail. It eases toward
 	// bodyLengthForMass(Mass) so sudden mass gains grow the tail gradually.
 	BodyLen float64
-	// TurnVel is the bot-only smoothed angular velocity (rad/s), limiting
-	// abrupt heading reversals while keeping human input direct.
+	// TurnVel is the smoothed angular velocity (rad/s): both humans and bots
+	// ease heading changes through an angular-acceleration limit instead of
+	// snapping between left/right turns.
 	TurnVel float64
 
 	// Trail is the head's travelled path, oldest -> newest (head). Body
@@ -38,6 +45,12 @@ type Snake struct {
 	// and the ability can be used again starting at tick StopReadyAt.
 	StopUntil   uint64
 	StopReadyAt uint64
+
+	// Temporary emote shown above the head while EmoteUntil > arena.tick.
+	Emote      uint8
+	EmoteUntil uint64
+	// Current 1-based place among all alive snakes (humans + bots).
+	Rank uint16
 
 	// slot is the snake's index in Arena.order for the current tick; removed
 	// marks snakes deleted mid-tick so stale order/grid entries are skipped.
@@ -71,13 +84,13 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	if s.IsBot {
 		s.Angle = turnTowardBot(s.Angle, s.TargetAngle, &s.TurnVel, a.cfg.TurnRate, dt)
 	} else {
-		s.Angle = turnToward(s.Angle, s.TargetAngle, a.cfg.TurnRate*dt)
+		s.Angle = turnTowardPlayer(s.Angle, s.TargetAngle, &s.TurnVel, a.cfg.TurnRate, dt)
 	}
 
 	s.Boosting = s.Boost && s.Mass > a.cfg.MinBoostMass
-	speed := a.cfg.BaseSpeed
+	targetSpeed := a.cfg.BaseSpeed
 	if s.Boosting {
-		speed = a.cfg.BoostSpeed
+		targetSpeed = a.cfg.BoostSpeed
 		drain := a.cfg.BoostDrain * dt
 		if s.Mass-drain < a.cfg.MinBoostMass {
 			drain = s.Mass - a.cfg.MinBoostMass
@@ -90,8 +103,13 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	// RMB slow: all movement (base or boost) is half speed for 1 second.
 	// Boost stays active and keeps draining mass if the player holds LMB.
 	if a.snakeSlowed(s) {
-		speed *= 0.5
+		targetSpeed *= 0.5
 	}
+	if s.Speed <= 0 {
+		s.Speed = a.cfg.BaseSpeed
+	}
+	s.Speed += (targetSpeed - s.Speed) * (1 - math.Exp(-dt*speedResponseRate))
+	speed := s.Speed
 
 	oldHead := s.Head
 	s.Head.X += math.Cos(s.Angle) * speed * dt
@@ -242,6 +260,7 @@ func (a *Arena) newSnake(id uint32, name string, skin uint8, isBot bool, pos Vec
 		Angle:        normalizeAngle(angle),
 		TargetAngle:  normalizeAngle(angle),
 		Mass:         mass,
+		Speed:        a.cfg.BaseSpeed,
 		SpawnTick:    a.tick,
 		ProtectUntil: a.tick + uint64(a.cfg.TickRate*3), // 3 seconds of ghost spawn protection
 		slot:         -1,

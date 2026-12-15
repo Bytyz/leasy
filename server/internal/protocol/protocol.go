@@ -39,7 +39,7 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 2
+const ProtocolVersion = 5
 
 // Client -> server message types.
 const (
@@ -51,6 +51,8 @@ const (
 	// MsgHello must be the first frame on a new socket:
 	// [0x06][version u8][token length u16][token bytes].
 	MsgHello = 0x06
+	// MsgEmote: [0x07][emote id u8 0..9] (keys 1..9, 0).
+	MsgEmote = 0x07
 )
 
 // Server -> client message types.
@@ -82,6 +84,8 @@ const (
 	// FlagIdentity: the record carries skin and name. Otherwise the client
 	// reuses what it cached for this snake ID.
 	FlagIdentity = 1 << 3
+	// FlagEmote: the record carries a u8 emote id after the optional identity.
+	FlagEmote = 1 << 4
 )
 
 // Snapshot header flags.

@@ -90,6 +90,21 @@ func turnTowardBot(current, target float64, vel *float64, maxRate, dt float64) f
 	return normalizeAngle(current + *vel*dt)
 }
 
+// turnTowardPlayer gives human steering a ~0.1s response delay and angular
+// inertia: the turn rate ramps up to maxRate in ~0.1s and reverses through
+// zero instead of snapping when the pointer swings left/right. Keep the
+// constants in sync with turnTowardPlayer in client/src/game/predicted.ts.
+func turnTowardPlayer(current, target float64, vel *float64, maxRate, dt float64) float64 {
+	const response = 10.0 // 1/s, heading convergence (~0.1s)
+	const maxAccel = 42.0 // rad/s^2, full turn rate in ~0.1s
+	diff := angleDelta(current, target)
+	desired := clamp(diff*response, -maxRate, maxRate)
+	maxDV := maxAccel * dt
+	dv := clamp(desired-*vel, -maxDV, maxDV)
+	*vel += dv
+	return normalizeAngle(current + *vel*dt)
+}
+
 func radiusForMass(cfg Config, mass float64) float64 {
 	if mass < 0 {
 		mass = 0

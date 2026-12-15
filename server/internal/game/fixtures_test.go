@@ -22,18 +22,36 @@ type fixtureSnake struct {
 	ID     uint32 `json:"id"`
 	Name   string `json:"name"`
 	Self   bool   `json:"self"`
+	Emote  *uint8 `json:"emote,omitempty"`
 	Points int    `json:"points"`
 }
 
+func makeFixtureSnake(id uint32, name string, flags uint8, emote uint8, hasEmote bool, points int) fixtureSnake {
+	s := fixtureSnake{ID: id, Name: name, Self: flags&protocol.FlagSelf != 0, Points: points}
+	if hasEmote {
+		e := emote
+		s.Emote = &e
+	}
+	return s
+}
+
+type fixtureFoodUpdate struct {
+	ID    uint32 `json:"id"`
+	Value uint16 `json:"value"`
+}
+
 type fixtureMsg struct {
-	Kind      string         `json:"kind"`
-	Data      string         `json:"data"` // base64
-	PlayerID  uint32         `json:"playerId,omitempty"`
-	Version   uint8          `json:"protocolVersion,omitempty"`
-	FoodReset bool           `json:"foodReset,omitempty"`
-	Snakes    []fixtureSnake `json:"snakes,omitempty"`
-	Adds      []uint32       `json:"adds,omitempty"`
-	Removes   []uint32       `json:"removes,omitempty"`
+	Kind      string              `json:"kind"`
+	Data      string              `json:"data"` // base64
+	PlayerID  uint32              `json:"playerId,omitempty"`
+	Version   uint8               `json:"protocolVersion,omitempty"`
+	Rank      uint16              `json:"rank,omitempty"`
+	Total     uint16              `json:"total,omitempty"`
+	FoodReset bool                `json:"foodReset,omitempty"`
+	Snakes    []fixtureSnake      `json:"snakes,omitempty"`
+	Adds      []uint32            `json:"adds,omitempty"`
+	Removes   []uint32            `json:"removes,omitempty"`
+	Updates   []fixtureFoodUpdate `json:"updates,omitempty"`
 }
 
 func fixturePath() string {
@@ -47,10 +65,18 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 	self := a.snakes[7]
 	other := a.newSnake(300, "Ölaf", 4, true, Vec2{X: self.Head.X + 250, Y: self.Head.Y + 40}, 1, 90)
 	a.addSnake(other)
+	a.updateRanks()
 	a.sendSnapshot(p) // identity for the other snake
 	a.sendSnapshot(p) // identity omitted
+	other.Emote = 7
+	other.EmoteUntil = a.tick + 60
+	a.sendSnapshot(p) // active emote bit + byte
+	other.EmoteUntil = 0
 	f := a.spawnFood(Vec2{X: self.Head.X + 30, Y: self.Head.Y}, 2, 3, FoodCorpse)
 	a.sendSnapshot(p) // one add
+	f.Value = 1.5
+	a.foodGrid.cells[f.cell].version++
+	a.sendSnapshot(p) // one value update (decayed pellet)
 	a.removeFood(f)
 	a.sendSnapshot(p) // one remove
 	conn.fail = 1
@@ -69,14 +95,19 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 		case protocol.MsgSnapshot:
 			fm.Kind = "snapshot"
 			d := decodeSnapshot(t, m)
+			fm.Rank = d.rank
+			fm.Total = d.total
 			fm.FoodReset = d.flags&protocol.SnapFoodReset != 0
 			for _, s := range d.snakes {
 				if s.identity {
 					identities[s.id] = s.name
 				}
-				fm.Snakes = append(fm.Snakes, fixtureSnake{ID: s.id, Name: identities[s.id], Self: s.flags&protocol.FlagSelf != 0, Points: s.points})
+				fm.Snakes = append(fm.Snakes, makeFixtureSnake(s.id, identities[s.id], s.flags, s.emote, s.hasEmote, s.points))
 			}
 			fm.Adds, fm.Removes = d.adds, d.removes
+			for _, u := range d.updates {
+				fm.Updates = append(fm.Updates, fixtureFoodUpdate{ID: u.id, Value: u.value})
+			}
 		default:
 			continue
 		}
@@ -123,10 +154,11 @@ func TestProtocolFixtures(t *testing.T) {
 			if s.identity {
 				identities[s.id] = s.name
 			}
-			snakes = append(snakes, fixtureSnake{ID: s.id, Name: identities[s.id], Self: s.flags&protocol.FlagSelf != 0, Points: s.points})
+			snakes = append(snakes, makeFixtureSnake(s.id, identities[s.id], s.flags, s.emote, s.hasEmote, s.points))
 		}
-		if !reflect.DeepEqual(snakes, fm.Snakes) || (d.flags&protocol.SnapFoodReset != 0) != fm.FoodReset {
-			t.Fatalf("fixture %d decodes differently: %+v vs %+v", i, snakes, fm.Snakes)
+		if !reflect.DeepEqual(snakes, fm.Snakes) || (d.flags&protocol.SnapFoodReset != 0) != fm.FoodReset ||
+			d.rank != fm.Rank || d.total != fm.Total || len(d.updates) != len(fm.Updates) {
+			t.Fatalf("fixture %d decodes differently: %+v vs %+v (rank %d/%d vs %d/%d)", i, snakes, fm.Snakes, d.rank, d.total, fm.Rank, fm.Total)
 		}
 	}
 	fresh := buildFixtures(t)

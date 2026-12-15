@@ -1,6 +1,11 @@
 import { SKINS, cssColor, skinIndexAt } from './game/config';
 import type { LeaderboardEntry } from './net/protocol';
 
+// All in-game HUD values refresh together once every 3 seconds.
+const UI_VALUE_REFRESH_MS = 3000;
+// The very first values after entering a game can appear promptly.
+const UI_INITIAL_VALUE_WINDOW_MS = 600;
+
 export interface UIHandlers {
   onPlay(name: string, skin: number): void;
   onRespawn(): void;
@@ -57,6 +62,7 @@ export class UI {
   private deathMenuButton = byId<HTMLButtonElement>('death-menu');
   private menuStatus = byId<HTMLDivElement>('menu-status');
   private scoreEl = byId<HTMLDivElement>('score');
+  private rankEl = byId<HTMLDivElement>('rank');
   private massEl = byId<HTMLDivElement>('mass');
   private leaderboardEl = byId<HTMLOListElement>('leaderboard');
   private pingEl = byId<HTMLDivElement>('ping');
@@ -74,6 +80,14 @@ export class UI {
   private gamesEl = byId<HTMLElement>('games-count');
   private killsEl = byId<HTMLElement>('kills-count');
   private recordsEl = byId<HTMLOListElement>('records');
+
+  private pendingScore: { score: number; mass: number } | null = null;
+  private pendingRank: { rank: number; total: number } | null = null;
+  private pendingLeaderboard: { entries: LeaderboardEntry[]; selfId: number } | null = null;
+  private pendingPing: number | null = null;
+  private pendingStop: { stopRemaining: number; cooldownRemaining: number } | null = null;
+  private valueTimer: number | null = null;
+  private initialValueUntil = 0;
 
   private ready = false;
   private toastTimer: number | null = null;
@@ -245,6 +259,7 @@ export class UI {
 
   showMenu(message = '', isError = false): void {
     this.inGame = false;
+    this.stopValueUpdates();
     this.menu.classList.remove('hidden');
     this.hud.classList.add('hidden');
     this.death.classList.add('hidden');
@@ -261,11 +276,68 @@ export class UI {
     this.menu.classList.add('hidden');
     this.hud.classList.remove('hidden');
     this.death.classList.add('hidden');
+    this.stopValueUpdates();
+    this.initialValueUntil = performance.now() + UI_INITIAL_VALUE_WINDOW_MS;
+    this.valueTimer = window.setInterval(() => this.flushValueUpdates(), UI_VALUE_REFRESH_MS);
   }
 
   setScore(score: number, mass: number): void {
-    this.scoreEl.textContent = score.toLocaleString('en-US');
-    this.massEl.textContent = `mass ${Math.round(mass)}`;
+    this.pendingScore = { score, mass };
+    this.queueValueUpdate();
+  }
+
+  setRank(rank: number, total: number): void {
+    this.pendingRank = { rank, total };
+    this.queueValueUpdate();
+  }
+
+  private queueValueUpdate(): void {
+    if (!this.inGame || performance.now() < this.initialValueUntil) {
+      this.flushValueUpdates();
+    }
+  }
+
+  private flushValueUpdates(): void {
+    if (this.pendingScore) {
+      const { score, mass } = this.pendingScore;
+      this.pendingScore = null;
+      this.scoreEl.textContent = score.toLocaleString('en-US');
+      this.massEl.textContent = `mass ${Math.round(mass)}`;
+    }
+    if (this.pendingRank) {
+      const { rank, total } = this.pendingRank;
+      this.pendingRank = null;
+      this.rankEl.textContent = rank >= 1 && total >= 1 ? `#${rank} / ${total}` : '#- / -';
+    }
+    if (this.pendingLeaderboard) {
+      const { entries, selfId } = this.pendingLeaderboard;
+      this.pendingLeaderboard = null;
+      this.applyLeaderboard(entries, selfId);
+    }
+    if (this.pendingPing !== null) {
+      const ms = this.pendingPing;
+      this.pendingPing = null;
+      this.pingEl.textContent = `${Math.round(ms)} ms`;
+      this.pingEl.classList.toggle('bad', ms > 150);
+    }
+    if (this.pendingStop) {
+      const { stopRemaining, cooldownRemaining } = this.pendingStop;
+      this.pendingStop = null;
+      this.applyStopState(stopRemaining, cooldownRemaining);
+    }
+  }
+
+  private stopValueUpdates(): void {
+    if (this.valueTimer !== null) {
+      window.clearInterval(this.valueTimer);
+      this.valueTimer = null;
+    }
+    this.pendingScore = null;
+    this.pendingRank = null;
+    this.pendingLeaderboard = null;
+    this.pendingPing = null;
+    this.pendingStop = null;
+    this.initialValueUntil = 0;
   }
 
   setFinalScore(score: number): void {
@@ -305,6 +377,11 @@ export class UI {
   }
 
   setLeaderboard(entries: LeaderboardEntry[], selfId: number): void {
+    this.pendingLeaderboard = { entries, selfId };
+    this.queueValueUpdate();
+  }
+
+  private applyLeaderboard(entries: LeaderboardEntry[], selfId: number): void {
     const fragment = document.createDocumentFragment();
     if (entries.length === 0) {
       const empty = document.createElement('li');
@@ -338,11 +415,16 @@ export class UI {
   }
 
   setPing(ms: number): void {
-    this.pingEl.textContent = `${Math.round(ms)} ms`;
-    this.pingEl.classList.toggle('bad', ms > 150);
+    this.pendingPing = ms;
+    this.queueValueUpdate();
   }
 
   setStopState(stopRemaining: number, cooldownRemaining: number): void {
+    this.pendingStop = { stopRemaining, cooldownRemaining };
+    this.queueValueUpdate();
+  }
+
+  private applyStopState(stopRemaining: number, cooldownRemaining: number): void {
     let state: 'ready' | 'active' | 'cooldown' = 'ready';
     let text = 'RMB · SLOW';
     if (stopRemaining > 0.05) {

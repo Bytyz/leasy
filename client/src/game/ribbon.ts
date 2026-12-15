@@ -49,10 +49,10 @@ const PAD_HIGHLIGHT = 13;
 // rendered in one mesh per snake (one draw call, no per-bead display objects).
 const MAX_BEADS = 512;
 const BEAD_RADIUS_FACTOR = 0.72;
-// Consecutive scales overlap with a 35%-of-radius spacing step: each segment
-// centre sits 0.35 * r from the previous one, so segments layer densely along
+// Consecutive scales overlap with a 40%-of-radius spacing step: each segment
+// centre sits 0.4 * r from the previous one, so segments layer densely along
 // the body.
-const BEAD_STEP_FACTOR = 0.35;
+const BEAD_STEP_FACTOR = 0.4;
 
 const VERTEX_SRC = `#version 300 es
 in vec2 aPosition;
@@ -508,24 +508,30 @@ export class SnakeRibbon extends Container {
       const p1 = path[i];
       const p2 = path[i + 1];
       const p3 = path[i + 2 < L ? i + 2 : L - 1];
+      // Chord-length-scaled Hermite tangents (same shape as uniform
+      // Catmull-Rom when points are evenly spaced). The final tail point can
+      // sit arbitrarily close to the previous spine grid point; uniform
+      // tangents there overshoot into a loop and flip the tail cap, so scale
+      // each tangent by the local chord ratio to keep the curve bounded.
+      const d0 = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      const d1 = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const d2 = Math.hypot(p3.x - p2.x, p3.y - p2.y);
+      const s1 = d0 + d1 > 1e-9 ? d1 / (d0 + d1) : 0;
+      const s2 = d1 + d2 > 1e-9 ? d1 / (d1 + d2) : 0;
+      const m1x = (p2.x - p0.x) * s1;
+      const m1y = (p2.y - p0.y) * s1;
+      const m2x = (p3.x - p1.x) * s2;
+      const m2y = (p3.y - p1.y) * s2;
       for (let j = 0; j < k; j++) {
         const t = j / k;
         const t2 = t * t;
         const t3 = t2 * t;
-        const x =
-          0.5 *
-          (2 * p1.x +
-            (-p0.x + p2.x) * t +
-            (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
-            (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
-        const y =
-          0.5 *
-          (2 * p1.y +
-            (-p0.y + p2.y) * t +
-            (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
-            (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
-        sx[n] = x;
-        sy[n] = y;
+        const h00 = 2 * t3 - 3 * t2 + 1;
+        const h10 = t3 - 2 * t2 + t;
+        const h01 = -2 * t3 + 3 * t2;
+        const h11 = t3 - t2;
+        sx[n] = h00 * p1.x + h10 * m1x + h01 * p2.x + h11 * m2x;
+        sy[n] = h00 * p1.y + h10 * m1y + h01 * p2.y + h11 * m2y;
         n++;
       }
     }

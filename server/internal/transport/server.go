@@ -435,6 +435,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			})
 		case protocol.MsgStop:
 			s.arena.Post(game.Event{Type: game.EventStop, ID: payload.PlayerID})
+		case protocol.MsgEmote:
+			if len(data) < 2 || data[1] > 9 {
+				continue
+			}
+			s.arena.Post(game.Event{Type: game.EventEmote, ID: payload.PlayerID, Emote: data[1]})
 		}
 	}
 }

@@ -48,6 +48,36 @@ export const FOOD_COLORS = [
   0xb388ff, 0x84ffff, 0xff80ab, 0xfff59d,
 ];
 
+// Very dark/black accents are never used for corpse pellets.
+const MIN_CORPSE_LUMA = 70;
+
+export function isTooDarkFoodColor(color: number): boolean {
+  const r = (color >> 16) & 0xff;
+  const g = (color >> 8) & 0xff;
+  const b = color & 0xff;
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luma < MIN_CORPSE_LUMA;
+}
+
+/** Resolves a skin-coloured pellet's encoded 2*skin + part to RGB. */
+export function corpseFoodColor(code: number): number {
+  const skinIndex = Math.floor(code / 2) % SKINS.length;
+  const part = code & 1;
+  const skin = SKINS[skinIndex];
+  if (part === 1 && skin.accent !== undefined && !isTooDarkFoodColor(skin.accent)) {
+    return skin.accent;
+  }
+  if (!isTooDarkFoodColor(skin.color)) return skin.color;
+  return FOOD_COLORS[0];
+}
+
+/** Actual display colour for any food pellet (regular palette for ambient,
+ * matching snake skin colours for boost crumbs and corpse pellets). */
+export function foodDisplayColor(food: { color: number; kind: number }): number {
+  if (food.kind === 1 || food.kind === 2) return corpseFoodColor(food.color);
+  return FOOD_COLORS[Math.abs(food.color) % FOOD_COLORS.length];
+}
+
 export function cssColor(color: number): string {
   return `#${color.toString(16).padStart(6, '0')}`;
 }

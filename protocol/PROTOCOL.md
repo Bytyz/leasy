@@ -4,7 +4,7 @@
 Квантованные координаты — `uint16` в диапазоне `[-arenaRadius, +arenaRadius]`,
 угол — `uint16` в диапазоне `[0, 2π)`.
 
-**Версия протокола: 2** (`ProtocolVersion` в `server/internal/protocol`,
+**Версия протокола: 5** (`ProtocolVersion` в `server/internal/protocol`,
 `PROTOCOL_VERSION` в `client/src/net/protocol.ts`).
 
 Код-эталон: `server/internal/protocol/protocol.go` и `client/src/net/protocol.ts`.
@@ -36,7 +36,7 @@ cd ../client && npm test      # TS-декодер должен совпасть 
 | Поле | Тип |
 |---|---|
 | type | u8 |
-| version | u8 (= 2) |
+| version | u8 (= 5) |
 | tokenLength | u16 |
 | token | UTF-8 |
 
@@ -94,6 +94,16 @@ cd ../client && npm test      # TS-декодер должен совпасть 
 действует и на базовую скорость (180 → 90), и на буст (320 → 160); буст
 остаётся активным и продолжает тратить массу.
 
+### `0x07 Emote` — 2 байта
+| Поле | Тип |
+|---|---|
+| type | u8 |
+| emoteId | u8 (0..9 = клавиши 1..9, 0) |
+
+Реакция показывается над головой змеи 2 секунды и видна всем игрокам в зоне
+видимости (передаётся в снапшоте, пока активна). Повторный запрос разрешён
+через 0.8 с; некорректный id и запросы от мёртвой/отключённой змеи игнорируются.
+
 ## Сервер → клиент
 
 ### `0x81 Welcome`
@@ -119,7 +129,7 @@ f32 segmentsPerMass
 u16 baseSegments
 u16 maxSegments
 f32 playRadius          // текущий игровой радиус зоны
-u8  protocolVersion     // = 2
+u8  protocolVersion     // = 5
 ```
 
 ### `0x82 Snapshot`
@@ -130,14 +140,18 @@ u32 ackSeq
 f32 playRadius          // текущий игровой радиус зоны
 f32 stopRemaining       // остаток замедления своей змеи, сек (0 = не замедлена)
 f32 stopCooldown        // остаток кулдауна замедления, сек (от активации)
+u16 rank                // текущее место своей змеи среди всех живых (люди + боты)
+u16 total               // всего живых змей в игре (включая ботов)
 u8  flags               // bit0 foodReset: забыть всю известную еду перед adds
 u16 snakeCount
 repeat snakeCount:
   u32 id
-  u8  flags             // bit0 boost, bit1 self, bit2 slowed, bit3 identity
+  u8  flags             // bit0 boost, bit1 self, bit2 slowed, bit3 identity, bit4 emote
   if flags & identity:
     u8  skin
     str name
+  if flags & emote:
+    u8  emoteId         // 0..9 (клавиши 1..9, 0)
   f32 mass
   u16 headX
   u16 headY
@@ -157,6 +171,10 @@ repeat foodAddCount:
 u16 foodRemoveCount
 repeat foodRemoveCount:
   u32 id
+u16 foodUpdateCount
+repeat foodUpdateCount:
+  u32 id
+  u16 value10          // новая масса × 10 (еда постепенно уменьшается)
 ```
 
 Снапшот собирается индивидуально под игрока (параллельно на всех ядрах).
@@ -172,7 +190,9 @@ repeat foodRemoveCount:
   по `id` в рамках соединения.
 - **Еда** синхронизируется по ячейкам сетки 400×400 с версиями. Новые ячейки
   в радиусе приходят целиком, у изменившихся — дельта, ушедшие из радиуса
-  перечисляются в `foodRemoves`. Если снапшот был отброшен backpressure-ом,
+  перечисляются в `foodRemoves`. Изменение массы гранулы (еда уменьшается на
+  1 очко каждые 5 секунд до минимума 10 очков) приходит в `foodUpdates`.
+  Если снапшот был отброшен backpressure-ом,
   следующий придёт с `foodReset`: клиент очищает еду, и сервер шлёт видимую
   область заново (раньше потерянный снапшот оставлял «призрачную» еду).
 

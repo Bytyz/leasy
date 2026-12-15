@@ -34,12 +34,10 @@ function angleDelta(from: number, to: number): number {
   return d;
 }
 
-function turnToward(current: number, target: number, maxStep: number): number {
-  let d = angleDelta(current, target);
-  if (d > maxStep) d = maxStep;
-  else if (d < -maxStep) d = -maxStep;
-  return current + d;
-}
+// Human steering inertia: turn rate ramps up in ~0.1s and reverses through
+// zero. Must match turnTowardPlayer in server/internal/game/util.go.
+const TURN_RESPONSE = 10;
+const TURN_MAX_ACCEL = 42;
 
 // Keep the trail decimated independently of the fixed simulation step, so a
 // high tick rate does not multiply trail memory/scan cost.
@@ -50,6 +48,8 @@ const OFFSET_DECAY_RATE = 14;
 const TAIL_GROW_RATE = 8;
 const TAIL_SHRINK_RATE = 12;
 const TAIL_GROW_MAX_SPEED = 600;
+// Speed inertia: must match speedResponseRate in server/internal/game/snake.go.
+export const SPEED_RESPONSE_RATE = 6;
 
 function smoothBodyLength(current: number, target: number, dt: number): number {
   if (current <= 0) return target;
@@ -78,8 +78,10 @@ export class PredictedSnake {
   mass = 20;
   skin = 0;
   name = '';
+  speed = 0;
 
   private cfg: PredictionConfig;
+  private turnVel = 0;
   private trail: Point[] = [];
   private trailLen = 0;
   private bodyLen = 0;
@@ -101,6 +103,8 @@ export class PredictedSnake {
     this.mass = mass;
     this.skin = skin;
     this.name = name;
+    this.speed = this.cfg.baseSpeed;
+    this.turnVel = 0;
     this.offX = 0;
     this.offY = 0;
     this.trail = [];
@@ -150,12 +154,20 @@ export class PredictedSnake {
   update(dt: number, targetAngle: number, wantBoost: boolean, slowed = false): void {
     const targetLen = this.targetBodyLength();
     this.bodyLen = smoothBodyLength(this.bodyLen, targetLen, dt);
-    this.angle = turnToward(this.angle, targetAngle, this.cfg.turnRate * dt);
+    const diff = angleDelta(this.angle, targetAngle);
+    const desired = Math.max(-this.cfg.turnRate, Math.min(this.cfg.turnRate, diff * TURN_RESPONSE));
+    const maxDV = TURN_MAX_ACCEL * dt;
+    const dv = Math.max(-maxDV, Math.min(maxDV, desired - this.turnVel));
+    this.turnVel += dv;
+    this.angle += this.turnVel * dt;
     const boosting = wantBoost && this.mass > this.cfg.minBoostMass;
     // RMB slow: movement (base or boost) is halved for 1 second on the server.
-    const speed = (boosting ? this.cfg.boostSpeed : this.cfg.baseSpeed) * (slowed ? 0.5 : 1);
-    this.x += Math.cos(this.angle) * speed * dt;
-    this.y += Math.sin(this.angle) * speed * dt;
+    let targetSpeed = boosting ? this.cfg.boostSpeed : this.cfg.baseSpeed;
+    if (slowed) targetSpeed *= 0.5;
+    if (this.speed <= 0) this.speed = this.cfg.baseSpeed;
+    this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-dt * SPEED_RESPONSE_RATE));
+    this.x += Math.cos(this.angle) * this.speed * dt;
+    this.y += Math.sin(this.angle) * this.speed * dt;
 
     const last = this.trail[this.trail.length - 1];
     const stepDist = last ? Math.hypot(this.x - last.x, this.y - last.y) : 0;

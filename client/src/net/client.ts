@@ -2,6 +2,7 @@ import {
   PROTOCOL_VERSION,
   decodeServerMessage,
   encodeEat,
+  encodeEmote,
   encodeHello,
   encodeInput,
   encodePing,
@@ -160,6 +161,10 @@ export class GameClient {
 
   stop(): void {
     this.send(encodeStop());
+  }
+
+  emote(id: number): void {
+    this.send(encodeEmote(id));
   }
 
   close(): void {

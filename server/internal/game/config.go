@@ -74,7 +74,7 @@ func DefaultConfig() Config {
 		MinBoostMass:    20,
 		BaseSpeed:       180,
 		BoostSpeed:      320,
-		TurnRate:        6.5,
+		TurnRate:        4.16, // 6.5 * 0.8 * 0.8: two 20% reductions
 		BoostDrain:      8,
 		RadiusBase:      7,
 		RadiusScale:     1.05,

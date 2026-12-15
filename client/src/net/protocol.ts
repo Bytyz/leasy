@@ -2,7 +2,7 @@
 // protocol/PROTOCOL.md.
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 5;
 
 export const Msg = {
   Input: 0x01,
@@ -11,6 +11,7 @@ export const Msg = {
   Eat: 0x04,
   Stop: 0x05,
   Hello: 0x06,
+  Emote: 0x07,
   Welcome: 0x81,
   Snapshot: 0x82,
   Leaderboard: 0x83,
@@ -25,6 +26,8 @@ export const FlagSelf = 1 << 1;
 export const FlagStopped = 1 << 2;
 /** The snake record carries skin + name; otherwise reuse the cached identity. */
 export const FlagIdentity = 1 << 3;
+/** The snake record carries a u8 emote id after the optional identity. */
+export const FlagEmote = 1 << 4;
 /** Snapshot header flag: drop every known pellet before applying adds. */
 export const SnapFoodReset = 1 << 0;
 
@@ -79,6 +82,8 @@ export interface SnakeState {
   head: Point;
   angle: number;
   name: string;
+  /** Active reaction id (0..9 for keys 1..9,0), or null. */
+  emote: number | null;
   points: Point[];
 }
 
@@ -91,6 +96,11 @@ export interface FoodState {
   value: number;
 }
 
+export interface FoodUpdate {
+  id: number;
+  value: number;
+}
+
 export interface Snapshot {
   type: 'snapshot';
   tick: number;
@@ -100,11 +110,16 @@ export interface Snapshot {
   stopRemaining: number;
   /** Remaining RMB slow cooldown in seconds (counts from activation). */
   stopCooldown: number;
+  /** 1-based current place among all alive snakes (humans + bots). */
+  rank: number;
+  /** Total alive snakes in the arena, including bots. */
+  total: number;
   /** All previously known pellets are stale; clear them before adding. */
   foodReset: boolean;
   snakes: SnakeState[];
   foodAdds: FoodState[];
   foodRemoves: number[];
+  foodUpdates: FoodUpdate[];
 }
 
 export interface LeaderboardEntry {
@@ -284,6 +299,8 @@ export function decodeServerMessage(
       const playRadius = r.f32();
       const stopRemaining = r.f32();
       const stopCooldown = r.f32();
+      const rank = r.u16();
+      const total = r.u16();
       const headerFlags = r.u8();
       const snakeCount = r.u16();
       const snakes: SnakeState[] = [];
@@ -299,6 +316,7 @@ export function decodeServerMessage(
         }
         const skin = identity?.skin ?? 0;
         const name = identity?.name ?? '';
+        const emote = (flags & FlagEmote) !== 0 ? r.u8() : null;
         const mass = r.f32();
         const hx = r.u16();
         const hy = r.u16();
@@ -322,6 +340,7 @@ export function decodeServerMessage(
           head: { x: dequantize(hx, arenaRadius), y: dequantize(hy, arenaRadius) },
           angle,
           name,
+          emote,
           points,
         });
       }
@@ -342,6 +361,11 @@ export function decodeServerMessage(
       for (let i = 0; i < removeCount; i++) {
         foodRemoves.push(r.u32());
       }
+      const updateCount = r.u16();
+      const foodUpdates: FoodUpdate[] = [];
+      for (let i = 0; i < updateCount; i++) {
+        foodUpdates.push({ id: r.u32(), value: r.u16() / 10 });
+      }
       return {
         type: 'snapshot',
         tick,
@@ -349,10 +373,13 @@ export function decodeServerMessage(
         playRadius,
         stopRemaining,
         stopCooldown,
+        rank,
+        total,
         foodReset: (headerFlags & SnapFoodReset) !== 0,
         snakes,
         foodAdds,
         foodRemoves,
+        foodUpdates,
       };
     }
     case Msg.Leaderboard: {
@@ -449,4 +476,9 @@ export function encodeEat(foodID: number): Uint8Array {
 
 export function encodeStop(): Uint8Array {
   return new Uint8Array([Msg.Stop]);
+}
+
+/** Reaction id 0..9 (keys 1..9,0). */
+export function encodeEmote(emote: number): Uint8Array {
+  return new Uint8Array([Msg.Emote, emote & 0xff]);
 }

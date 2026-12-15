@@ -16,7 +16,31 @@ func (a *Arena) handleEvent(e Event) {
 		a.handleEat(e)
 	case EventStop:
 		a.handleStop(e)
+	case EventEmote:
+		a.handleEmote(e)
 	}
+}
+
+const (
+	emoteDurationSeconds = 2.0
+	emoteCooldownSeconds = 0.8
+)
+
+func (a *Arena) handleEmote(e Event) {
+	p := a.players[e.ID]
+	if p == nil || !p.Alive || p.Conn == nil {
+		return
+	}
+	s := a.snakes[p.ID]
+	if s == nil || e.Emote > 9 {
+		return
+	}
+	if a.tick < p.emoteReadyAt {
+		return
+	}
+	p.emoteReadyAt = a.tick + a.cfg.secondsToTicks(emoteCooldownSeconds)
+	s.Emote = e.Emote
+	s.EmoteUntil = a.tick + a.cfg.secondsToTicks(emoteDurationSeconds)
 }
 
 func (a *Arena) handleStop(e Event) {
@@ -150,6 +174,7 @@ func (a *Arena) handleJoin(e Event) {
 	}
 	a.lastHumanTick = a.tick
 	a.joins++
+	a.updateRanks()
 	a.greet(p, s)
 }
 
@@ -284,6 +309,7 @@ func (a *Arena) handleRespawn(e Event) {
 	p.LastRespawnTick = a.tick
 	a.addSnake(s)
 	a.lastHumanTick = a.tick
+	a.updateRanks()
 	if !a.sendSnapshot(p) {
 		conn := p.Conn
 		a.disconnectPlayer(p)

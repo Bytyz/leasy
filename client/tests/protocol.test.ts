@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import {
   PROTOCOL_VERSION,
   decodeServerMessage,
+  encodeEmote,
   encodeHello,
   encodeInput,
   quantizeInputAngle,
@@ -17,7 +18,13 @@ interface FixtureSnake {
   id: number;
   name: string;
   self: boolean;
+  emote?: number;
   points: number;
+}
+
+interface FixtureFoodUpdate {
+  id: number;
+  value: number;
 }
 
 interface FixtureMsg {
@@ -25,10 +32,13 @@ interface FixtureMsg {
   data: string;
   playerId?: number;
   protocolVersion?: number;
+  rank?: number;
+  total?: number;
   foodReset?: boolean;
   snakes?: FixtureSnake[];
   adds?: number[];
   removes?: number[];
+  updates?: FixtureFoodUpdate[];
 }
 
 const fixtures = JSON.parse(
@@ -58,13 +68,20 @@ test('client decoder matches server fixtures', () => {
     assert.equal(msg.type, 'snapshot');
     if (msg.type !== 'snapshot') continue;
     assert.equal(msg.foodReset, fx.foodReset ?? false, `fixture ${i} foodReset`);
+    assert.equal(msg.rank, fx.rank ?? 0, `fixture ${i} rank`);
+    assert.equal(msg.total, fx.total ?? 0, `fixture ${i} total`);
     assert.deepEqual(
-      msg.snakes.map((s) => ({ id: s.id, name: s.name, self: s.self, points: s.points.length })),
-      fx.snakes ?? [],
+      msg.snakes.map((s) => ({ id: s.id, name: s.name, self: s.self, emote: s.emote, points: s.points.length })),
+      (fx.snakes ?? []).map((s) => ({ id: s.id, name: s.name, self: s.self, emote: s.emote ?? null, points: s.points })),
       `fixture ${i} snakes`,
     );
     assert.deepEqual(msg.foodAdds.map((f) => f.id), fx.adds ?? [], `fixture ${i} adds`);
     assert.deepEqual(msg.foodRemoves, fx.removes ?? [], `fixture ${i} removes`);
+    assert.deepEqual(
+      msg.foodUpdates.map((u) => ({ id: u.id, value: Math.round(u.value * 10) })),
+      fx.updates ?? [],
+      `fixture ${i} food updates`,
+    );
   }
 });
 
@@ -84,4 +101,9 @@ test('input and hello frames have the server layout', () => {
   assert.equal(hv.getUint8(1), PROTOCOL_VERSION);
   assert.equal(hv.getUint16(2, true), 7);
   assert.equal(new TextDecoder().decode(hello.subarray(4)), 'tok.sig');
+
+  const emote = encodeEmote(9);
+  assert.equal(emote.length, 2);
+  assert.equal(emote[0], 0x07);
+  assert.equal(emote[1], 9);
 });

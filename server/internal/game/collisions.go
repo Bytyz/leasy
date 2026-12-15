@@ -315,29 +315,77 @@ func (a *Arena) applyDeaths() {
 }
 
 func (a *Arena) spawnCorpseFood(s *Snake) {
-	if len(s.Segments) == 0 {
+	n := len(s.Segments)
+	if n == 0 {
 		return
 	}
-	count := len(s.Segments)
+	count := n
 	if count > 220 {
 		count = 220
 	}
-	step := (len(s.Segments) + count - 1) / count
-	if step < 1 {
-		step = 1
-	}
-	// Almost all mass becomes a dense pile along the body. Values are large,
-	// so the client renders noticeably bigger pellets than boost crumbs.
+	// Almost all mass becomes a pile along the body, with every pellet capped
+	// at corpseFoodMaxValue so corpse food never grows into oversized blobs.
 	value := s.Mass * 0.85 / float64(count)
-	if value < 0.5 {
-		value = 0.5
+	if value < corpseFoodMinValue {
+		value = corpseFoodMinValue
+	} else if value > corpseFoodMaxValue {
+		value = corpseFoodMaxValue
 	}
-	color := uint8(s.Skin) % foodColorCount
-	jitter := s.Radius(a.cfg) * 1.25
-	for i := 0; i < len(s.Segments); i += step {
-		seg := s.Segments[i]
-		ox := (a.rng.Float64() - 0.5) * jitter
-		oy := (a.rng.Float64() - 0.5) * jitter
-		a.spawnFood(Vec2{X: seg.X + ox, Y: seg.Y + oy}, value, color, FoodCorpse)
+	if n == 1 {
+		a.spawnFood(s.Segments[0], value, a.randomSkinFoodColor(s.Skin), FoodCorpse)
+		return
+	}
+	// Make room up front; otherwise a full food cap drops the tail end of the
+	// trail (spawnFood returns nil) and everything appears bunched near the
+	// head.
+	a.reserveFoodSlots(count)
+	// Distribute drops evenly by arc length along the whole body (including a
+	// half-step inset at both ends), instead of random jitter that can clump
+	// pellets or leave gaps.
+	cum := make([]float64, n)
+	for i := 1; i < n; i++ {
+		cum[i] = cum[i-1] + math.Hypot(s.Segments[i].X-s.Segments[i-1].X, s.Segments[i].Y-s.Segments[i-1].Y)
+	}
+	total := cum[n-1]
+	radius := s.Radius(a.cfg)
+	if total < 1e-6 {
+		for i := 0; i < count; i++ {
+			a.spawnFood(s.Segments[0], value, a.randomSkinFoodColor(s.Skin), FoodCorpse)
+		}
+		return
+	}
+	seg := 0
+	for i := 0; i < count; i++ {
+		target := total * (float64(i) + 0.5) / float64(count)
+		for seg < n-2 && cum[seg+1] < target {
+			seg++
+		}
+		p0, p1 := s.Segments[seg], s.Segments[seg+1]
+		dx, dy := p1.X-p0.X, p1.Y-p0.Y
+		segLen := cum[seg+1] - cum[seg]
+		f := 0.0
+		if segLen > 1e-9 {
+			f = (target - cum[seg]) / segLen
+		}
+		if f < 0 {
+			f = 0
+		} else if f > 1 {
+			f = 1
+		}
+		x := p0.X + dx*f
+		y := p0.Y + dy*f
+		// Small alternating lateral offset keeps neighboring drops visually
+		// distinct without breaking the even spacing along the body.
+		if segLen > 1e-9 {
+			side := radius * 0.16
+			if i%2 == 1 {
+				side = -side
+			}
+			x += (-dy / segLen) * side
+			y += (dx / segLen) * side
+		}
+		// Pick randomly from the snake's bright skin colours so multi-colour
+		// skins leave a matching mix of pellets (dark accents are excluded).
+		a.spawnFood(Vec2{X: x, Y: y}, value, a.randomSkinFoodColor(s.Skin), FoodCorpse)
 	}
 }

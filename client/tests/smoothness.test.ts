@@ -29,6 +29,7 @@ function snakeAt(x: number): SnakeState {
     head: { x, y: 0 },
     angle: 0,
     name: 'test',
+    emote: null,
     points: [
       { x: x - 10, y: 0 },
       { x: x - 20, y: 0 },
@@ -62,6 +63,45 @@ test('remote snake uses a 3-frame buffer on the server tick timeline', () => {
   sample = remote.sample(200);
   assert.ok(sample);
   assert.ok(Math.abs(sample.head.x - 360) < 1e-6);
+});
+
+test('remote interpolation keeps curved motion C1-smooth across snapshots', () => {
+  const at = (x: number, y: number): SnakeState => ({
+    ...snakeAt(x),
+    head: { x, y },
+    points: [
+      { x: x - 20, y },
+      { x: x - 40, y },
+    ],
+  });
+  const remote = new RemoteSnake(cfg, at(100, 0), 1000, 0);
+  remote.push(at(100 * Math.cos(0.4), 100 * Math.sin(0.4)), 1100, 100);
+  remote.push(at(100 * Math.cos(0.8), 100 * Math.sin(0.8)), 1200, 200);
+  const p99 = { ...remote.sample(99)!.head };
+  const p100 = { ...remote.sample(100)!.head };
+  const p101 = { ...remote.sample(101)!.head };
+  const before = Math.atan2(p100.y - p99.y, p100.x - p99.x);
+  const after = Math.atan2(p101.y - p100.y, p101.x - p100.x);
+  let diff = Math.abs(after - before);
+  if (diff > Math.PI) diff = Math.PI * 2 - diff;
+  assert.ok(diff < 0.08, `velocity direction jumped by ${diff} rad at snapshot boundary`);
+});
+
+test('remote render smoothing eases path and body motion', () => {
+  const remote = new RemoteSnake(cfg, snakeAt(0), 1000, 0);
+  remote.push(snakeAt(180), 1100, 100);
+  remote.push(snakeAt(360), 1200, 200);
+  const first = remote.render(100, 1000 / 60);
+  assert.ok(first);
+  assert.equal(first.path.length, 128);
+  assert.ok(Math.abs(first.head.x - 180) < 1e-6);
+
+  // Raw target at 116.67 ms is 210; the render filter must lag smoothly behind
+  // rather than jumping straight to the raw target.
+  const second = remote.render(100 + 1000 / 60, 1000 / 60);
+  assert.ok(second);
+  assert.ok(second.head.x > 180 && second.head.x < 210, `smoothed head = ${second.head.x}`);
+  assert.equal(second.path.length, 128);
 });
 
 test('snapshot clock smooths a latency drop without jumping the timeline', () => {
@@ -139,6 +179,40 @@ test('predicted tail pins to the oldest trail point instead of reversing', () =>
   const tail = body[body.length - 1];
   assert.ok(Math.abs(tail.x - oldest.x) < 1e-6, 'tail stays pinned at the oldest known trail point');
   for (const p of body) assert.ok(p.x >= oldest.x - 1e-6, 'no body point extrapolates past trail history');
+});
+
+test('predicted turning has delay and inertia on reversals', () => {
+  const p = new PredictedSnake(cfg, 0, 0, 0, 100, 0, 'self');
+  p.update(1 / 60, 0.25, false, false);
+  assert.ok(p.angle > 0 && p.angle < 0.015, `first delayed turn = ${p.angle}`);
+
+  const q = new PredictedSnake(cfg, 0, 0, 0, 100, 0, 'self');
+  for (let i = 0; i < 6; i++) q.update(1 / 60, Math.PI / 2, false, false);
+  const before = q.angle;
+  q.update(1 / 60, -Math.PI / 2, false, false);
+  assert.ok(q.angle > before, 'reversal keeps momentum instead of flipping instantly');
+});
+
+test('predicted speed eases in on boost and out on release', () => {
+  const predicted = new PredictedSnake(cfg, 0, 0, 0, 100, 0, 'self');
+  const dt = 1 / 60;
+  const x0 = predicted.x;
+  predicted.update(dt, 0, true, false);
+  const firstBoost = (predicted.x - x0) / dt;
+  assert.ok(firstBoost > cfg.baseSpeed, 'boost starts accelerating immediately');
+  assert.ok(firstBoost < cfg.boostSpeed * 0.9, `boost speed jumped to ${firstBoost}`);
+
+  for (let i = 0; i < 90; i++) predicted.update(dt, 0, true, false);
+  const beforeRelease = predicted.x;
+  predicted.update(dt, 0, false, false);
+  const firstRelease = (predicted.x - beforeRelease) / dt;
+  assert.ok(firstRelease < cfg.boostSpeed, 'release starts slowing immediately');
+  assert.ok(firstRelease > cfg.baseSpeed * 1.2, `release snapped to base speed ${firstRelease}`);
+
+  for (let i = 0; i < 120; i++) predicted.update(dt, 0, false, false);
+  const settled = predicted.x;
+  predicted.update(dt, 0, false, false);
+  assert.ok(Math.abs((predicted.x - settled) / dt - cfg.baseSpeed) < 1, 'settles back to base speed');
 });
 
 test('boost mass drain does not teleport the body when segments drop', () => {

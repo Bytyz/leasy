@@ -86,6 +86,7 @@ async function loadRecords(): Promise<void> {
 const audio = new AudioManager();
 const game = new Game(gameRoot, minimap, {
   onScore: (score, mass) => ui?.setScore(score, mass),
+  onRank: (rank, total) => ui?.setRank(rank, total),
   onEat: () => audio.eat(),
   onEatRequest: (foodId) => client?.eat(foodId),
   onStopState: (stopRemaining, cooldownRemaining) => ui?.setStopState(stopRemaining, cooldownRemaining),
@@ -124,7 +125,31 @@ function resetInputState(): void {
   }
 }
 
-const KEYBOARD_TURN_RATE = 4.6; // radians per second
+const KEYBOARD_TURN_RATE = 2.944; // radians per second (two 20% reductions)
+
+// Digits 1..9 then 0 map to reaction ids 0..9.
+const EMOTE_KEYS: Record<string, number> = {
+  Digit1: 0,
+  Digit2: 1,
+  Digit3: 2,
+  Digit4: 3,
+  Digit5: 4,
+  Digit6: 5,
+  Digit7: 6,
+  Digit8: 7,
+  Digit9: 8,
+  Digit0: 9,
+  Numpad1: 0,
+  Numpad2: 1,
+  Numpad3: 2,
+  Numpad4: 3,
+  Numpad5: 4,
+  Numpad6: 5,
+  Numpad7: 6,
+  Numpad8: 7,
+  Numpad9: 8,
+  Numpad0: 9,
+};
 
 function stepKeyboardSteer(now: number): void {
   steerFrame = 0;
@@ -389,6 +414,12 @@ window.addEventListener('pointercancel', (event) => {
 
 window.addEventListener('keydown', (event) => {
   if (!ui?.isInGame || game.isDead || isTextInput(event.target)) return;
+  const emoteId = EMOTE_KEYS[event.code];
+  if (emoteId !== undefined) {
+    event.preventDefault();
+    if (!event.repeat) client?.emote(emoteId);
+    return;
+  }
   switch (event.code) {
     case 'Space':
     case 'ArrowUp':
@@ -451,6 +482,35 @@ window.addEventListener('blur', () => {
 window.addEventListener('contextmenu', (event) => {
   if (ui?.isInGame) event.preventDefault();
 });
+
+// Disable browser/page zoom from mouse wheel + Ctrl, trackpad pinch, keyboard
+// shortcuts and touch pinches; in-game zoom is automatic only.
+window.addEventListener(
+  'wheel',
+  (event) => {
+    if (event.ctrlKey || event.metaKey) event.preventDefault();
+  },
+  { passive: false },
+);
+gameRoot.addEventListener('wheel', (event) => event.preventDefault(), { passive: false });
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (!(event.ctrlKey || event.metaKey)) return;
+    if (['+', '-', '=', '_', '0'].includes(event.key)) event.preventDefault();
+  },
+  { capture: true, passive: false },
+);
+for (const gesture of ['gesturestart', 'gesturechange', 'gestureend']) {
+  window.addEventListener(gesture, (event) => event.preventDefault(), { passive: false });
+}
+window.addEventListener(
+  'touchmove',
+  (event) => {
+    if (event.touches.length > 1) event.preventDefault();
+  },
+  { passive: false },
+);
 
 async function boot(): Promise<void> {
   ui = new UI({
