@@ -32,6 +32,12 @@ interface PopEffect {
 interface FoodVisual {
   id: number;
   sprite: Sprite;
+  glint: Sprite;
+  glintBaseScale: number;
+  glintSpeed: number;
+  glintPhase: number;
+  glintSpin: number;
+  glintSpinPhase: number;
   baseX: number;
   baseY: number;
   baseScale: number;
@@ -77,6 +83,7 @@ function foodCoreRadius(value: number): number {
 }
 
 const FOOD_TEXTURE_SIZE = 128;
+const FOOD_GLINT_TEXTURE_SIZE = 64;
 
 function seed01(id: number, salt: number): number {
   let h = (Math.imul(id, 0x9e3779b1) ^ Math.imul(salt + 1, 0x85ebca6b)) >>> 0;
@@ -130,6 +137,10 @@ export class Game {
   private arenaRadarMask = new Graphics();
   private radarRadius = 0;
   private foodLayer = new Container();
+  // Additive glints live on their own layer so all normal-blended pellets stay
+  // in one batch and all additive sparkles in another (no per-food batch
+  // switches).
+  private foodGlintLayer = new Container();
   private snakeLayer = new Container();
   private fxLayer = new Container();
   private fxGfx = new Graphics();
@@ -163,6 +174,7 @@ export class Game {
   private headHistory: { t: number; x: number; y: number }[] = [];
   private roundTripMs = 0;
   private foodTexture: Texture | null = null;
+  private foodGlintTexture: Texture | null = null;
   private foodSprites = new Map<number, Sprite>();
   private foodVisuals = new Map<number, FoodVisual>();
   private foodInfo = new Map<number, FoodState>();
@@ -207,7 +219,16 @@ export class Game {
     this.root.appendChild(this.app.canvas);
     this.eyeTexture = createEyeTexture();
 
-    this.world.addChild(this.arenaLayer, this.arenaDecor, this.foodLayer, this.snakeLayer, this.fxLayer, this.borderLayer, this.nameLayer);
+    this.world.addChild(
+      this.arenaLayer,
+      this.arenaDecor,
+      this.foodLayer,
+      this.foodGlintLayer,
+      this.snakeLayer,
+      this.fxLayer,
+      this.borderLayer,
+      this.nameLayer,
+    );
     this.fxLayer.addChild(this.fxGfx);
     this.arenaDecor.addChild(this.arenaRadar, this.arenaSweep, this.arenaRadarMask);
     this.arenaDecor.mask = this.arenaRadarMask;
@@ -220,6 +241,7 @@ export class Game {
     this.world.visible = false;
 
     this.foodTexture = this.createFoodTexture();
+    this.foodGlintTexture = this.createFoodGlintTexture();
     this.app.ticker.add(() => this.frame(Math.min(this.app.ticker.deltaMS / 1000, 0.25)));
     this.initialized = true;
   }
@@ -232,17 +254,17 @@ export class Game {
     const ctx = canvas.getContext('2d');
     if (ctx) {
       const half = size / 2;
-      // Opaque, unblurred core; the outer rim keeps a soft blurred transition
-      // plus a visible glow halo that fades to transparent.
+      // Opaque, unblurred core; the outer rim keeps a wide soft blurred
+      // transition plus a visible glow halo that fades to transparent.
       const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
       halo.addColorStop(0, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.62, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.68, 'rgba(255,255,255,0.98)');
-      halo.addColorStop(0.75, 'rgba(255,255,255,0.88)');
-      halo.addColorStop(0.82, 'rgba(255,255,255,0.66)');
-      halo.addColorStop(0.88, 'rgba(255,255,255,0.42)');
-      halo.addColorStop(0.93, 'rgba(255,255,255,0.22)');
-      halo.addColorStop(0.97, 'rgba(255,255,255,0.08)');
+      halo.addColorStop(0.56, 'rgba(255,255,255,1)');
+      halo.addColorStop(0.63, 'rgba(255,255,255,0.97)');
+      halo.addColorStop(0.71, 'rgba(255,255,255,0.86)');
+      halo.addColorStop(0.79, 'rgba(255,255,255,0.65)');
+      halo.addColorStop(0.86, 'rgba(255,255,255,0.42)');
+      halo.addColorStop(0.92, 'rgba(255,255,255,0.22)');
+      halo.addColorStop(0.96, 'rgba(255,255,255,0.09)');
       halo.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = halo;
       ctx.fillRect(0, 0, size, size);
@@ -264,6 +286,59 @@ export class Game {
       glint2.addColorStop(0, 'rgba(255,255,255,0.16)');
       glint2.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = glint2;
+      ctx.fillRect(0, 0, size, size);
+    }
+    return Texture.from(canvas);
+  }
+
+  /** Additive sparkle (four-point glint + soft halo) drawn over each pellet. */
+  private createFoodGlintTexture(): Texture {
+    const size = FOOD_GLINT_TEXTURE_SIZE;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const half = size / 2;
+      const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
+      halo.addColorStop(0, 'rgba(255,255,255,0.5)');
+      halo.addColorStop(0.35, 'rgba(255,255,255,0.2)');
+      halo.addColorStop(0.7, 'rgba(255,255,255,0.06)');
+      halo.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, size, size);
+
+      ctx.save();
+      ctx.translate(half, half);
+      ctx.globalCompositeOperation = 'lighter';
+      const star = (long: number, short: number) => {
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const rr = i % 2 === 0 ? long : short;
+          const x = Math.cos(a) * rr;
+          const y = Math.sin(a) * rr;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, long);
+        g.addColorStop(0, 'rgba(255,255,255,0.98)');
+        g.addColorStop(0.45, 'rgba(255,255,255,0.55)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.fill();
+      };
+      star(30, 4.5);
+      ctx.rotate(Math.PI / 4);
+      star(18, 3.5);
+      ctx.restore();
+
+      const core = ctx.createRadialGradient(half, half, 0, half, half, size * 0.16);
+      core.addColorStop(0, 'rgba(255,255,255,0.95)');
+      core.addColorStop(0.5, 'rgba(255,255,255,0.35)');
+      core.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = core;
       ctx.fillRect(0, 0, size, size);
     }
     return Texture.from(canvas);
@@ -360,14 +435,27 @@ export class Game {
       if (this.foodSprites.has(food.id)) continue;
       const sprite = new Sprite(this.foodTexture!);
       sprite.anchor.set(0.5);
+      const glint = new Sprite(this.foodGlintTexture!);
+      glint.anchor.set(0.5);
+      glint.blendMode = 'add';
       const baseColor = FOOD_COLORS[food.color % FOOD_COLORS.length];
       sprite.tint = baseColor;
       const baseSize = foodVisualDiameter(food);
       const baseScale = baseSize / FOOD_TEXTURE_SIZE;
       const kindBrightness = food.kind === 1 ? 0.88 : 1;
+      const gr = Math.round(((baseColor >> 16) & 0xff) * 0.42 + 255 * 0.58);
+      const gg = Math.round(((baseColor >> 8) & 0xff) * 0.42 + 255 * 0.58);
+      const gb = Math.round((baseColor & 0xff) * 0.42 + 255 * 0.58);
+      glint.tint = (gr << 16) | (gg << 8) | gb;
       const visual: FoodVisual = {
         id: food.id,
         sprite,
+        glint,
+        glintBaseScale: baseScale * (FOOD_TEXTURE_SIZE / FOOD_GLINT_TEXTURE_SIZE) * 1.4,
+        glintSpeed: 1.4 + seed01(food.id, 12) * 1.8,
+        glintPhase: seed01(food.id, 13) * Math.PI * 2,
+        glintSpin: (0.5 + seed01(food.id, 14) * 1.2) * (seed01(food.id, 15) < 0.5 ? -1 : 1),
+        glintSpinPhase: seed01(food.id, 16) * Math.PI * 2,
         baseX: food.x,
         baseY: food.y,
         baseScale,
@@ -398,10 +486,15 @@ export class Game {
       sprite.alpha = 1;
       sprite.blendMode = 'normal';
       sprite.rotation = visual.spinPhase;
+      glint.position.set(food.x, food.y);
+      glint.scale.set(visual.glintBaseScale);
+      glint.alpha = 0;
+      glint.rotation = visual.glintSpinPhase;
       this.foodSprites.set(food.id, sprite);
       this.foodInfo.set(food.id, food);
       this.foodVisuals.set(food.id, visual);
       this.foodLayer.addChild(sprite);
+      this.foodGlintLayer.addChild(glint);
       this.animateFoodVisual(visual, now);
     }
     for (const id of snapshot.foodRemoves) {
@@ -417,7 +510,10 @@ export class Game {
           sprite.destroy();
           this.foodSprites.delete(id);
         }
-        this.foodVisuals.delete(id);
+        if (visual) {
+          visual.glint.destroy();
+          this.foodVisuals.delete(id);
+        }
       }
     }
 
@@ -891,6 +987,7 @@ export class Game {
 
   private disposeFoodVisual(visual: FoodVisual): void {
     visual.sprite.destroy();
+    visual.glint.destroy();
     this.foodSprites.delete(visual.id);
     this.foodVisuals.delete(visual.id);
     this.foodInfo.delete(visual.id);
@@ -899,8 +996,15 @@ export class Game {
 
   private animateFoodVisual(visual: FoodVisual, now: number): void {
     const sprite = visual.sprite;
-    if (!sprite.visible) return;
+    const glint = visual.glint;
+    if (!sprite.visible) {
+      glint.alpha = 0;
+      return;
+    }
     const t = now * 0.001;
+    // Sparkle wave: a sharp periodic flash so pellets visibly twinkle/glint.
+    const flashWave = 0.5 + 0.5 * Math.sin(t * visual.glintSpeed + visual.glintPhase);
+    const flash = flashWave * flashWave * flashWave;
 
     if (visual.collecting) {
       const u = Math.min(1, Math.max(0, (now - visual.collectStart) / visual.collectDuration));
@@ -908,20 +1012,27 @@ export class Game {
       const targetX = target?.x ?? visual.collectFromX;
       const targetY = target?.y ?? visual.collectFromY;
       const pull = u * u;
+      const shrink = 1 - 0.8 * u;
       sprite.x = visual.collectFromX + (targetX - visual.collectFromX) * pull;
       sprite.y = visual.collectFromY + (targetY - visual.collectFromY) * pull;
-      sprite.scale.set(visual.collectScale * (1 - 0.8 * u));
+      sprite.scale.set(visual.collectScale * shrink);
       const twinkle = 0.5 + 0.5 * Math.sin(t * visual.twinkleSpeed + visual.twinklePhase);
-      const brightness = Math.min(1, 0.84 + 0.16 * twinkle + 0.14 * u);
+      const brightness = Math.min(1, 0.82 + 0.18 * twinkle + 0.14 * u);
       sprite.tint =
         (Math.round(visual.tintR * brightness) << 16) |
         (Math.round(visual.tintG * brightness) << 8) |
         Math.round(visual.tintB * brightness);
       sprite.alpha = u < 0.72 ? 1 : Math.max(0, 1 - (u - 0.72) / 0.28);
       sprite.rotation = visual.spinPhase + t * visual.spinSpeed * (1 + u * 2);
+      glint.x = sprite.x;
+      glint.y = sprite.y;
+      glint.scale.set(visual.glintBaseScale * shrink * (0.85 + 0.65 * flash));
+      glint.alpha = (0.35 + 0.65 * flash) * (1 - u * u);
+      glint.rotation = visual.glintSpinPhase + t * visual.glintSpin * (1 + u * 2);
       if (u >= 1) {
         visual.collecting = false;
         sprite.visible = false;
+        glint.alpha = 0;
         if (visual.removed) this.disposeFoodVisual(visual);
       }
       return;
@@ -930,18 +1041,23 @@ export class Game {
     const orbit = t * visual.orbitSpeed + visual.orbitPhase;
     sprite.x = visual.baseX + Math.cos(orbit) * visual.orbitRadius;
     sprite.y = visual.baseY + Math.sin(orbit) * visual.orbitRadius * 0.9;
-    const pulse = 1 + Math.sin(t * visual.wobbleSpeed + visual.wobblePhase) * 0.075;
+    const pulse = 1 + Math.sin(t * visual.wobbleSpeed + visual.wobblePhase) * 0.085;
     sprite.scale.set(visual.baseScale * pulse);
     // Flicker via brightness only: alpha stays 1 so the pellet center never
     // becomes translucent.
     const twinkle = 0.5 + 0.5 * Math.sin(t * visual.twinkleSpeed + visual.twinklePhase);
-    const brightness = 0.84 + 0.16 * twinkle;
+    const brightness = 0.8 + 0.2 * twinkle;
     const r = Math.round(visual.tintR * brightness);
     const g = Math.round(visual.tintG * brightness);
     const b = Math.round(visual.tintB * brightness);
     sprite.tint = (r << 16) | (g << 8) | b;
     sprite.alpha = 1;
     sprite.rotation = visual.spinPhase + t * visual.spinSpeed;
+    glint.x = sprite.x;
+    glint.y = sprite.y;
+    glint.scale.set(visual.glintBaseScale * (0.72 + 0.55 * flash));
+    glint.alpha = 0.08 + 0.92 * flash;
+    glint.rotation = visual.glintSpinPhase + t * visual.glintSpin;
   }
 
   /** Ask the server to eat pellets that touch the visible predicted head. */
@@ -1111,6 +1227,7 @@ export class Game {
   }
 
   private clearFood(): void {
+    for (const visual of this.foodVisuals.values()) visual.glint.destroy();
     for (const sprite of this.foodSprites.values()) sprite.destroy();
     this.foodSprites.clear();
     this.foodVisuals.clear();
