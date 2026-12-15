@@ -71,6 +71,17 @@ func (a *Arena) encodeSnapshot(p *Player) []byte {
 	self := a.snakes[p.ID]
 	alive := p.Alive && self != nil
 
+	// Own stop ability state for prediction and HUD.
+	var stopRemaining, stopCooldown float64
+	if self != nil {
+		if a.snakeStopped(self) {
+			stopRemaining = float64(self.StopUntil-a.tick+1) / float64(a.cfg.TickRate)
+		}
+		if self.StopReadyAt > a.tick {
+			stopCooldown = float64(self.StopReadyAt-a.tick) / float64(a.cfg.TickRate)
+		}
+	}
+
 	// Food diff. The player only receives newly visible pellets and removals;
 	// steady state costs almost nothing.
 	removes := a.foodRemoves[:0]
@@ -137,6 +148,8 @@ func (a *Arena) encodeSnapshot(p *Player) []byte {
 	w.U32(uint32(tick))
 	w.U32(p.LastSeq)
 	w.F32(float32(a.arenaRadius))
+	w.F32(float32(stopRemaining))
+	w.F32(float32(stopCooldown))
 	w.U16(uint16(len(visible)))
 	for _, item := range visible {
 		s := item.snake
@@ -149,6 +162,9 @@ func (a *Arena) encodeSnapshot(p *Player) []byte {
 		}
 		if s.ID == p.ID {
 			flags |= protocol.FlagSelf
+		}
+		if a.snakeStopped(s) {
+			flags |= protocol.FlagStopped
 		}
 		w.U32(s.ID)
 		w.U8(flags)

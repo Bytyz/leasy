@@ -332,6 +332,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				ID:     payload.PlayerID,
 				FoodID: foodID,
 			})
+		case protocol.MsgStop:
+			s.arena.Post(game.Event{
+				Type: game.EventStop,
+				ID:   payload.PlayerID,
+			})
 		}
 	}
 }

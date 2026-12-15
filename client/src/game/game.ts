@@ -8,6 +8,7 @@ export interface GameCallbacks {
   onScore(score: number, mass: number): void;
   onEat(): void;
   onEatRequest(foodId: number): void;
+  onStopState(stopRemaining: number, cooldownRemaining: number): void;
 }
 
 interface RemoteEntry {
@@ -59,6 +60,16 @@ export class Game {
   private playRadius = 8000;
   private drawnArenaRadius = 8000;
   private dead = false;
+
+  // RMB stop ability (server-driven): freeze remaining, cooldown remaining,
+  // last snapshot values for local countdown between snapshots (10 Hz).
+  private stopRemaining = 0;
+  private stopCooldownRemaining = 0;
+  private stopSnapshotRemaining = 0;
+  private stopSnapshotCooldown = 0;
+  private stopSnapshotAt = 0;
+  private stopGateUntil = 0;
+  private lastStopState = '';
 
   private predicted: PredictedSnake | null = null;
   private ownGfx = new Graphics();
@@ -142,6 +153,13 @@ export class Game {
     this.playerId = welcome.playerId;
     this.playRadius = welcome.playRadius;
     this.dead = false;
+    this.stopRemaining = 0;
+    this.stopCooldownRemaining = 0;
+    this.stopSnapshotRemaining = 0;
+    this.stopSnapshotCooldown = 0;
+    this.stopSnapshotAt = performance.now();
+    this.stopGateUntil = 0;
+    this.lastStopState = '';
     this.predicted = null;
     this.cameraInitialized = false;
     this.impact = null;
@@ -177,6 +195,9 @@ export class Game {
     if (!this.cfg) return;
     this.setPlayRadius(snapshot.playRadius);
     const now = performance.now();
+    this.stopSnapshotRemaining = snapshot.stopRemaining;
+    this.stopSnapshotCooldown = snapshot.stopCooldown;
+    this.stopSnapshotAt = now;
     const seen = new Set<number>();
     const selfSnap = snapshot.snakes.find((s) => s.self || s.id === this.playerId) ?? null;
 
@@ -306,10 +327,40 @@ export class Game {
     this.predicted = null;
     this.cameraInitialized = false;
     this.impact = null;
+    // A fresh snake has its stop ability ready.
+    this.stopRemaining = 0;
+    this.stopCooldownRemaining = 0;
+    this.stopSnapshotRemaining = 0;
+    this.stopSnapshotCooldown = 0;
+    this.stopSnapshotAt = performance.now();
+    this.stopGateUntil = 0;
+    this.lastStopState = '';
     this.fxGfx.clear();
     this.ownGfx.clear();
     this.ownGfx.visible = false;
     this.ownName.visible = false;
+  }
+
+  /** Local gate for RMB: true when the ability can be requested now. */
+  requestStop(): boolean {
+    const now = performance.now();
+    if (this.dead || now < this.stopGateUntil) return false;
+    if (this.stopRemaining > 0.05 || this.stopCooldownRemaining > 0.05) return false;
+    // Avoid duplicate requests while the first one waits for a snapshot.
+    this.stopGateUntil = now + 250;
+    return true;
+  }
+
+  private emitStopState(): void {
+    const key =
+      this.stopRemaining > 0.05
+        ? `s${this.stopRemaining.toFixed(1)}`
+        : this.stopCooldownRemaining > 0.05
+          ? `c${this.stopCooldownRemaining.toFixed(1)}`
+          : 'ready';
+    if (key === this.lastStopState) return;
+    this.lastStopState = key;
+    this.callbacks.onStopState(this.stopRemaining, this.stopCooldownRemaining);
   }
 
   /** Shows a short collision burst and outlines the snake that got us. */
@@ -399,9 +450,15 @@ export class Game {
 
   private frame(dt: number): void {
     if (!this.cfg || !this.welcome) return;
+    const now = performance.now();
+    const stopElapsed = Math.max(0, (now - this.stopSnapshotAt) / 1000);
+    this.stopRemaining = Math.max(0, this.stopSnapshotRemaining - stopElapsed);
+    this.stopCooldownRemaining = Math.max(0, this.stopSnapshotCooldown - stopElapsed);
+    this.emitStopState();
+    const stopped = this.stopRemaining > 0;
     if (this.predicted && !this.dead) {
-      this.predicted.update(dt, this.controlAngle, this.controlBoost);
-      this.scanFood(performance.now());
+      this.predicted.update(dt, this.controlAngle, this.controlBoost, stopped);
+      this.scanFood(now);
     }
 
     const screenW = this.app.screen.width;
@@ -435,7 +492,7 @@ export class Game {
         body,
         radius,
         SKIN_COLORS[Math.abs(this.predicted.skin) % SKIN_COLORS.length],
-        this.controlBoost && this.predicted.mass > this.cfg.minBoostMass,
+        !stopped && this.controlBoost && this.predicted.mass > this.cfg.minBoostMass,
         this.predicted.angle,
       );
       this.ownGfx.visible = true;
@@ -444,7 +501,6 @@ export class Game {
       this.ownName.visible = true;
     }
 
-    const now = performance.now();
     const renderTime = now - INTERP_DELAY_MS;
     for (const entry of this.remotes.values()) {
       const highlighted = entry.entity.id === this.highlightId && now < this.highlightUntil;

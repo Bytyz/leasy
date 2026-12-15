@@ -76,6 +76,7 @@ const game = new Game(gameRoot, minimap, {
   onScore: (score, mass) => ui?.setScore(score, mass),
   onEat: () => audio.eat(),
   onEatRequest: (foodId) => client?.eat(foodId),
+  onStopState: (stopRemaining, cooldownRemaining) => ui?.setStopState(stopRemaining, cooldownRemaining),
 });
 
 function clearDeathUiTimer(): void {
@@ -90,6 +91,12 @@ function applyControl(): void {
   client?.setInput(pointerAngle, boost);
   game.setControl(pointerAngle, boost);
   audio.setBoosting(boost && !!client && ui?.isInGame && !game.isDead);
+}
+
+function requestStop(): void {
+  if (!ui?.isInGame || game.isDead) return;
+  if (!game.requestStop()) return;
+  client?.stop();
 }
 
 function updateAngle(event: PointerEvent): void {
@@ -113,7 +120,7 @@ function makeClient(): GameClient {
       audio.click();
       if (!readStored('leasy.tutorialSeen')) {
         writeStored('leasy.tutorialSeen', '1');
-        ui.tip('Eat glowing pellets. Your head hitting another snake is death. Hold LMB to boost.');
+        ui.tip('Eat glowing pellets. Your head hitting another snake is death. Hold LMB to boost. RMB stops you for 1s (6s cooldown).');
       }
       applyControl();
     },
@@ -235,7 +242,18 @@ window.addEventListener('pointermove', (event) => {
   }
 });
 
+window.addEventListener('pointerdown', (event) => {
+  // RMB triggers the 1s stop ability (6s cooldown) while in a match.
+  if (event.pointerType === 'mouse' && event.button === 2) {
+    if (ui?.isInGame && !isTextInput(event.target)) {
+      event.preventDefault();
+      requestStop();
+    }
+  }
+});
+
 gameRoot.addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
   updateAngle(event);
   if (event.pointerType === 'mouse') {
     mouseBoost = true;
@@ -246,7 +264,9 @@ gameRoot.addEventListener('pointerdown', (event) => {
 });
 
 window.addEventListener('pointerup', (event) => {
-  if (event.pointerType === 'mouse') mouseBoost = false;
+  if (event.pointerType === 'mouse') {
+    if (event.button === 0) mouseBoost = false;
+  }
   if (event.pointerId === activeTouch) activeTouch = null;
   applyControl();
 });
@@ -280,7 +300,9 @@ window.addEventListener('blur', () => {
   applyControl();
 });
 
-gameRoot.addEventListener('contextmenu', (event) => event.preventDefault());
+window.addEventListener('contextmenu', (event) => {
+  if (ui?.isInGame) event.preventDefault();
+});
 
 async function boot(): Promise<void> {
   ui = new UI({

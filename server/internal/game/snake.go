@@ -27,6 +27,15 @@ type Snake struct {
 	// BestRank is the best leaderboard position (1..10) reached while this
 	// snake was alive. 0 means it never entered the top 10.
 	BestRank uint8
+
+	// RMB stop ability: movement is frozen through tick StopUntil, and the
+	// ability can be used again starting at tick StopReadyAt.
+	StopUntil   uint64
+	StopReadyAt uint64
+}
+
+func (a *Arena) snakeStopped(s *Snake) bool {
+	return s != nil && s.StopUntil > 0 && a.tick <= s.StopUntil
 }
 
 func (s *Snake) Radius(cfg Config) float64 {
@@ -41,6 +50,13 @@ func (s *Snake) Score() uint32 {
 // head's travelled path at a fixed spacing: this avoids the classic "tail
 // stuck then snapped" artifact of a segment-follows-segment chain.
 func (a *Arena) moveSnake(s *Snake, dt float64) {
+	if a.snakeStopped(s) {
+		// Frozen in place: no movement, boost or mass drain, but the player
+		// may still aim the head while waiting.
+		s.Angle = turnToward(s.Angle, s.TargetAngle, a.cfg.TurnRate*dt)
+		s.Boosting = false
+		return
+	}
 	s.Angle = turnToward(s.Angle, s.TargetAngle, a.cfg.TurnRate*dt)
 
 	s.Boosting = s.Boost && s.Mass > a.cfg.MinBoostMass

@@ -32,6 +32,9 @@ type Config struct {
 	SegmentsPerMass float64
 	MaxSegments     int
 
+	StopDuration float64 // RMB freeze duration in seconds
+	StopCooldown float64 // seconds until the stop ability can be used again
+
 	FoodDensity float64 // world units^2 per food pellet
 	ViewRadius  float64
 }
@@ -58,6 +61,9 @@ func DefaultConfig() Config {
 		BaseSegments:    14,
 		SegmentsPerMass: 0.275,
 		MaxSegments:     160,
+
+		StopDuration: 1,
+		StopCooldown: 6,
 
 		FoodDensity: 28000,
 		ViewRadius:  2200,
@@ -98,7 +104,28 @@ func (c Config) Validate() error {
 	if c.FoodDensity <= 0 || c.ViewRadius <= 0 {
 		return fmt.Errorf("invalid food/view settings")
 	}
+	if c.StopDuration < 0 || c.StopCooldown < 0 {
+		return fmt.Errorf("invalid stop settings")
+	}
 	return nil
+}
+
+// StopTicks is how many simulation ticks the RMB stop lasts.
+func (c Config) StopTicks() uint64 {
+	n := int(math.Round(c.StopDuration * float64(c.TickRate)))
+	if n < 1 {
+		n = 1
+	}
+	return uint64(n)
+}
+
+// StopCooldownTicks is the number of ticks between stop activations.
+func (c Config) StopCooldownTicks() uint64 {
+	n := int(math.Round(c.StopCooldown * float64(c.TickRate)))
+	if n < 1 {
+		n = 1
+	}
+	return uint64(n)
 }
 
 func (c Config) TickDuration() time.Duration {

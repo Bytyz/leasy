@@ -16,6 +16,7 @@ const (
 	MsgPing    = 0x02
 	MsgRespawn = 0x03
 	MsgEat     = 0x04
+	MsgStop    = 0x05
 )
 
 // Server -> client message types.
@@ -37,8 +38,9 @@ const (
 
 // Snake flags in a snapshot.
 const (
-	FlagBoost = 1 << 0
-	FlagSelf  = 1 << 1
+	FlagBoost   = 1 << 0
+	FlagSelf    = 1 << 1
+	FlagStopped = 1 << 2
 )
 
 // Writer is a small helper for building binary messages.

@@ -241,6 +241,39 @@ body {
   border-color: rgba(255, 90, 90, 0.45);
 }
 
+.stop-indicator {
+  pointer-events: none;
+  min-width: 86px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border);
+  background: rgba(8, 14, 26, 0.66);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.stop-indicator.ready {
+  color: #cfe1ff;
+  border-color: rgba(126, 170, 255, 0.45);
+}
+
+.stop-indicator.active {
+  color: #ffe8ad;
+  border-color: rgba(255, 209, 102, 0.75);
+  background: rgba(48, 34, 10, 0.75);
+  box-shadow: 0 0 18px rgba(255, 209, 102, 0.22);
+}
+
+.stop-indicator.cooldown {
+  color: var(--muted);
+  opacity: 0.85;
+}
+
 .boost-btn {
   pointer-events: auto;
   width: 78px;

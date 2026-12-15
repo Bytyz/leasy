@@ -23,6 +23,7 @@ const (
 	EventInput
 	EventRespawn
 	EventEat
+	EventStop
 )
 
 type Event struct {
@@ -279,7 +280,7 @@ func (a *Arena) Run(ctx context.Context) {
 // Post queues an event. Input events are dropped if the queue is full; other
 // events are queued with a short timeout.
 func (a *Arena) Post(e Event) bool {
-	if e.Type == EventInput || e.Type == EventEat {
+	if e.Type == EventInput || e.Type == EventEat || e.Type == EventStop {
 		select {
 		case a.events <- e:
 			return true
@@ -370,7 +371,23 @@ func (a *Arena) handleEvent(e Event) {
 		a.handleRespawn(e)
 	case EventEat:
 		a.handleEat(e)
+	case EventStop:
+		a.handleStop(e)
 	}
+}
+
+func (a *Arena) handleStop(e Event) {
+	p := a.players[e.ID]
+	if p == nil || !p.Alive {
+		return
+	}
+	s := a.snakes[p.ID]
+	if s == nil || a.snakeStopped(s) || a.tick < s.StopReadyAt {
+		return
+	}
+	// Cooldown is measured from activation: 1s stop, reusable after 6s.
+	s.StopUntil = a.tick + a.cfg.StopTicks()
+	s.StopReadyAt = a.tick + a.cfg.StopCooldownTicks()
 }
 
 func (a *Arena) handleEat(e Event) {

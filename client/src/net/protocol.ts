@@ -6,6 +6,7 @@ export const Msg = {
   Ping: 0x02,
   Respawn: 0x03,
   Eat: 0x04,
+  Stop: 0x05,
   Welcome: 0x81,
   Snapshot: 0x82,
   Leaderboard: 0x83,
@@ -16,6 +17,7 @@ export const Msg = {
 
 export const FlagBoost = 1 << 0;
 export const FlagSelf = 1 << 1;
+export const FlagStopped = 1 << 2;
 
 export interface Point {
   x: number;
@@ -52,6 +54,7 @@ export interface SnakeState {
   flags: number;
   boost: boolean;
   self: boolean;
+  stopped: boolean;
   skin: number;
   mass: number;
   head: Point;
@@ -74,6 +77,10 @@ export interface Snapshot {
   tick: number;
   ackSeq: number;
   playRadius: number;
+  /** Remaining RMB-stop freeze time in seconds for the viewing player. */
+  stopRemaining: number;
+  /** Remaining RMB-stop cooldown in seconds (counts from activation). */
+  stopCooldown: number;
   snakes: SnakeState[];
   foodAdds: FoodState[];
   foodRemoves: number[];
@@ -243,6 +250,8 @@ export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): S
       const tick = r.u32();
       const ackSeq = r.u32();
       const playRadius = r.f32();
+      const stopRemaining = r.f32();
+      const stopCooldown = r.f32();
       const snakeCount = r.u16();
       const snakes: SnakeState[] = [];
       for (let i = 0; i < snakeCount; i++) {
@@ -267,6 +276,7 @@ export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): S
           flags,
           boost: (flags & FlagBoost) !== 0,
           self: (flags & FlagSelf) !== 0,
+          stopped: (flags & FlagStopped) !== 0,
           skin,
           mass,
           head: { x: dequantize(hx, arenaRadius), y: dequantize(hy, arenaRadius) },
@@ -292,7 +302,7 @@ export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): S
       for (let i = 0; i < removeCount; i++) {
         foodRemoves.push(r.u32());
       }
-      return { type: 'snapshot', tick, ackSeq, playRadius, snakes, foodAdds, foodRemoves };
+      return { type: 'snapshot', tick, ackSeq, playRadius, stopRemaining, stopCooldown, snakes, foodAdds, foodRemoves };
     }
     case Msg.Leaderboard: {
       const count = r.u8();
@@ -363,4 +373,8 @@ export function encodeEat(foodID: number): Uint8Array {
   view.setUint8(0, Msg.Eat);
   view.setUint32(1, foodID, true);
   return new Uint8Array(buf);
+}
+
+export function encodeStop(): Uint8Array {
+  return new Uint8Array([Msg.Stop]);
 }

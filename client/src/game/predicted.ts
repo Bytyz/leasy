@@ -90,11 +90,14 @@ export class PredictedSnake {
     return Math.max(8, Math.min(this.cfg.maxSegments, Math.floor(n)));
   }
 
-  update(dt: number, targetAngle: number, wantBoost: boolean): void {
+  update(dt: number, targetAngle: number, wantBoost: boolean, stopped = false): void {
     const step = Math.min(dt, 0.05);
     // Smooth visual mass so growth/shrink does not snap the tail length.
     this.visualMass += (this.mass - this.visualMass) * Math.min(1, step * 6);
     this.angle = turnToward(this.angle, targetAngle, this.cfg.turnRate * step);
+    // RMB stop: the server freezes the snake in place; mirror that here.
+    // The head may still turn toward the pointer while the body stays put.
+    if (stopped) return;
     const boosting = wantBoost && this.mass > this.cfg.minBoostMass;
     const speed = boosting ? this.cfg.boostSpeed : this.cfg.baseSpeed;
     this.x += Math.cos(this.angle) * speed * step;

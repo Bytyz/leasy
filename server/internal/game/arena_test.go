@@ -126,6 +126,66 @@ func TestArenaRadiusScaling(t *testing.T) {
 	}
 }
 
+func TestStopAbility(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	a.handleJoin(Event{Type: EventJoin, ID: 1, Name: "stopper", Conn: &fakeConn{}})
+	s := a.snakes[1]
+	if s == nil {
+		t.Fatal("snake missing")
+	}
+	a.tick = 10
+	s.TargetAngle = s.Angle
+	s.Boost = true
+	start := s.Head
+	massBefore := s.Mass
+
+	a.handleStop(Event{Type: EventStop, ID: 1})
+	if s.StopUntil != 40 || s.StopReadyAt != 190 {
+		t.Fatalf("stop ticks = %d/%d, want 40/190", s.StopUntil, s.StopReadyAt)
+	}
+	if !a.snakeStopped(s) {
+		t.Fatal("snake should be stopped")
+	}
+
+	// 30 stopped ticks = 1 second: no movement, boost or mass drain.
+	for i := 0; i < 30; i++ {
+		a.tick++
+		a.moveSnake(s, 1.0/30.0)
+	}
+	if d := math.Hypot(s.Head.X-start.X, s.Head.Y-start.Y); d > 1e-9 {
+		t.Fatalf("stopped snake moved by %v", d)
+	}
+	if s.Boosting || s.Mass != massBefore {
+		t.Fatalf("stopped snake boosted=%v mass=%v, want %v", s.Boosting, s.Mass, massBefore)
+	}
+
+	// Still frozen at tick 40; ability cannot be reused during cooldown.
+	a.handleStop(Event{Type: EventStop, ID: 1})
+	if s.StopUntil != 40 {
+		t.Fatalf("reactivated while stopped: StopUntil=%d", s.StopUntil)
+	}
+
+	// Tick 41 moves again.
+	a.tick = 41
+	prev := s.Head
+	a.moveSnake(s, 1.0/30.0)
+	if d := math.Hypot(s.Head.X-prev.X, s.Head.Y-prev.Y); d <= 0 {
+		t.Fatal("snake did not resume after stop ended")
+	}
+
+	// Cooldown ends 6 seconds after activation (tick 190).
+	a.tick = 189
+	a.handleStop(Event{Type: EventStop, ID: 1})
+	if s.StopUntil != 40 {
+		t.Fatalf("reactivated before cooldown: StopUntil=%d", s.StopUntil)
+	}
+	a.tick = 190
+	a.handleStop(Event{Type: EventStop, ID: 1})
+	if s.StopUntil != 220 || s.StopReadyAt != 370 {
+		t.Fatalf("second stop ticks = %d/%d, want 220/370", s.StopUntil, s.StopReadyAt)
+	}
+}
+
 func TestBotRoster(t *testing.T) {
 	c := testConfig()
 	c.Bots = 150

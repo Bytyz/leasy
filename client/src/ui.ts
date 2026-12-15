@@ -66,6 +66,7 @@ export class UI {
   private toastEl = byId<HTMLDivElement>('toast');
   private damageEl = byId<HTMLDivElement>('damage');
   private boostButton = byId<HTMLButtonElement>('boost-btn');
+  private stopIndicator = byId<HTMLDivElement>('stop-indicator');
   private soundButton = byId<HTMLButtonElement>('sound-btn');
   private menuSoundButton = byId<HTMLButtonElement>('menu-sound');
   private bestScoreEl = byId<HTMLElement>('best-score');
@@ -279,6 +280,21 @@ export class UI {
   setPing(ms: number): void {
     this.pingEl.textContent = `${Math.round(ms)} ms`;
     this.pingEl.classList.toggle('bad', ms > 150);
+  }
+
+  setStopState(stopRemaining: number, cooldownRemaining: number): void {
+    let state: 'ready' | 'active' | 'cooldown' = 'ready';
+    let text = 'RMB · STOP';
+    if (stopRemaining > 0.05) {
+      state = 'active';
+      text = `STOPPED ${stopRemaining.toFixed(1)}s`;
+    } else if (cooldownRemaining > 0.05) {
+      state = 'cooldown';
+      text = `STOP ${cooldownRemaining.toFixed(1)}s`;
+    }
+    this.stopIndicator.textContent = text;
+    this.stopIndicator.classList.remove('ready', 'active', 'cooldown');
+    this.stopIndicator.classList.add(state);
   }
 
   setMuted(muted: boolean): void {

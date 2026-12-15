@@ -4,6 +4,7 @@ import {
   encodeInput,
   encodePing,
   encodeRespawn,
+  encodeStop,
   type Death,
   type Leaderboard,
   type Snapshot,
@@ -129,6 +130,10 @@ export class GameClient {
 
   eat(foodID: number): void {
     this.send(encodeEat(foodID));
+  }
+
+  stop(): void {
+    this.send(encodeStop());
   }
 
   close(): void {
