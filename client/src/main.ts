@@ -158,7 +158,7 @@ function makeClient(): GameClient {
       deathUiTimer = window.setTimeout(() => {
         deathUiTimer = null;
         ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName, death.rank);
-      }, 550);
+      }, 720);
     },
     onRemoteDeath(id) {
       game.playRemoteDeath(id);

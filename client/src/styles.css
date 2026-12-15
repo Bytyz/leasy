@@ -58,19 +58,19 @@ body {
   pointer-events: none;
   z-index: 7;
   opacity: 0;
-  background: radial-gradient(circle at 50% 50%, transparent 28%, rgba(255, 40, 70, 0.42) 100%);
+  background: radial-gradient(circle at 50% 50%, transparent 32%, rgba(255, 45, 75, 0.34) 100%);
 }
 
 #damage.active {
-  animation: damage-flash 0.55s ease-out;
+  animation: damage-flash 0.9s ease-out;
 }
 
 @keyframes damage-flash {
   0% {
     opacity: 0;
   }
-  12% {
-    opacity: 1;
+  20% {
+    opacity: 0.65;
   }
   100% {
     opacity: 0;
@@ -767,6 +767,34 @@ h1 span {
 
 .death-card {
   padding-top: 26px;
+}
+
+#death:not(.hidden) {
+  animation: death-overlay-in 0.55s ease-out both;
+}
+
+#death:not(.hidden) .death-card {
+  animation: death-card-in 0.65s cubic-bezier(0.22, 0.8, 0.25, 1) both;
+}
+
+@keyframes death-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes death-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .death-kicker {
