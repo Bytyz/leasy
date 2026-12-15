@@ -1,4 +1,4 @@
-import { SKIN_COLORS, SKIN_NAMES, cssColor } from './game/config';
+import { SKINS, cssColor, skinIndexAt } from './game/config';
 import type { LeaderboardEntry } from './net/protocol';
 
 export interface UIHandlers {
@@ -86,10 +86,11 @@ export class UI {
     // default nickname (leasy.fun) when the field is left empty.
     if (storedName && storedName !== 'Змея' && storedName !== 'Snake') this.nameInput.value = storedName;
     const storedSkin = Number(storageGet('leasy.skin') ?? '0');
-    this.skin = Number.isFinite(storedSkin) ? ((storedSkin % SKIN_COLORS.length) + SKIN_COLORS.length) % SKIN_COLORS.length : 0;
+    this.skin = Number.isFinite(storedSkin) ? skinIndexAt(storedSkin) : 0;
 
     this.buildSkins(this.skinsRoot);
     this.buildSkins(this.deathSkinsRoot);
+    this.setupSkinSliders();
 
     this.playButton.addEventListener('click', () => this.startGame());
     this.nameInput.addEventListener('keydown', (event) => {
@@ -118,6 +119,7 @@ export class UI {
     this.boostButton.addEventListener('pointerleave', release);
 
     this.updateSkinSelection();
+    this.revealSelectedSkin(this.skinsRoot);
   }
 
   get name(): string {
@@ -142,14 +144,18 @@ export class UI {
   }
 
   private buildSkins(container: HTMLElement): void {
-    SKIN_COLORS.forEach((color, index) => {
+    SKINS.forEach((skinDef, index) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'skin';
-      button.style.setProperty('--skin', cssColor(color));
-      button.title = SKIN_NAMES[index] ?? `Skin ${index + 1}`;
+      button.style.setProperty('--skin', cssColor(skinDef.color));
+      if (skinDef.accent !== undefined) {
+        button.classList.add('striped');
+        button.style.setProperty('--skin2', cssColor(skinDef.accent));
+      }
+      button.title = skinDef.name;
       button.setAttribute('role', 'radio');
-      button.setAttribute('aria-label', SKIN_NAMES[index] ?? `Skin ${index + 1}`);
+      button.setAttribute('aria-label', skinDef.name);
       button.dataset.skin = String(index);
       button.addEventListener('click', () => {
         this.skin = index;
@@ -160,12 +166,42 @@ export class UI {
     });
   }
 
+  private setupSkinSliders(): void {
+    for (const slider of document.querySelectorAll<HTMLElement>('.skin-slider')) {
+      const track = slider.querySelector<HTMLElement>('.skins');
+      if (!track) continue;
+      for (const arrow of slider.querySelectorAll<HTMLButtonElement>('.skin-arrow')) {
+        arrow.addEventListener('click', () => {
+          const dir = Number(arrow.dataset.skinDir) || 1;
+          const amount = Math.max(96, track.clientWidth * 0.7);
+          track.scrollBy({ left: dir * amount, behavior: 'smooth' });
+        });
+      }
+      track.addEventListener(
+        'wheel',
+        (event) => {
+          if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+          track.scrollLeft += event.deltaY;
+          event.preventDefault();
+        },
+        { passive: false },
+      );
+    }
+  }
+
   private updateSkinSelection(): void {
     for (const button of document.querySelectorAll<HTMLButtonElement>('.skin')) {
       const selected = Number(button.dataset.skin) === this.skin;
       button.classList.toggle('selected', selected);
       button.setAttribute('aria-checked', selected ? 'true' : 'false');
     }
+  }
+
+  private revealSelectedSkin(container: HTMLElement): void {
+    const selected = container.querySelector<HTMLButtonElement>('.skin.selected');
+    if (!selected || container.clientWidth <= 0) return;
+    const target = selected.offsetLeft - (container.clientWidth - selected.offsetWidth) / 2;
+    container.scrollLeft = Math.max(0, target);
   }
 
   setReady(ready: boolean): void {
@@ -320,6 +356,7 @@ export class UI {
       this.deathRank.classList.add('hidden');
     }
     this.death.classList.remove('hidden');
+    this.revealSelectedSkin(this.deathSkinsRoot);
   }
 
   hideDeath(): void {

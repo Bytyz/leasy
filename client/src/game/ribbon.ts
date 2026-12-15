@@ -11,6 +11,7 @@ import {
   UniformGroup,
 } from 'pixi.js';
 import type { Point } from '../net/protocol';
+import type { SkinDef } from './config';
 
 // One dynamic ribbon per snake. The server and prediction give us a
 // centerline (head -> tail); this class turns it into a triangle strip with
@@ -71,6 +72,8 @@ out vec4 finalColor;
 uniform vec4 uColor;
 uniform vec4 uWorldColorAlpha;
 uniform vec4 uSnakeColor;
+uniform vec4 uSnakeColor2;
+uniform vec2 uStripe;
 uniform float uRadius;
 uniform float uHalfWidth;
 uniform float uBoost;
@@ -87,11 +90,20 @@ void over(inout vec4 dst, vec3 rgb, float alpha) {
   dst.a = alpha + dst.a * (1.0 - alpha);
 }
 
+vec3 snakeBaseColor(float u) {
+  if (uStripe.x <= 0.0001) return uSnakeColor.rgb;
+  float cycle = u / (2.0 * uStripe.x) + uStripe.y;
+  float aa = clamp(fwidth(cycle) * 0.75, 0.0005, 0.45);
+  float c = fract(cycle);
+  float band = smoothstep(0.5 - aa, 0.5 + aa, c);
+  return mix(uSnakeColor.rgb, uSnakeColor2.rgb, band);
+}
+
 void main() {
   float r = uRadius;
   float d = abs(vUV.y) * uHalfWidth;
   float aa = max(fwidth(d), 0.0005);
-  vec3 body = uSnakeColor.rgb;
+  vec3 body = snakeBaseColor(vUV.x);
   vec3 dark = vec3(5.0 / 255.0, 8.0 / 255.0, 16.0 / 255.0);
   vec3 white = vec3(1.0);
 
@@ -150,6 +162,8 @@ out vec4 finalColor;
 uniform vec4 uColor;
 uniform vec4 uWorldColorAlpha;
 uniform vec4 uSnakeColor;
+uniform vec4 uSnakeColor2;
+uniform vec2 uStripe;
 uniform vec2 uBeadState;
 
 void main() {
@@ -160,6 +174,10 @@ void main() {
   if (mask <= 0.001) discard;
 
   vec3 base = uSnakeColor.rgb;
+  if (uStripe.x > 0.0001) {
+    float c = fract(vData.y / (2.0 * uStripe.x) + uStripe.y);
+    base = c < 0.5 ? uSnakeColor.rgb : uSnakeColor2.rgb;
+  }
   float tone = vData.x;
   vec3 beadTone = mix(base * 0.86, min(base * 1.12 + 0.05, vec3(1.0)), tone);
 
@@ -219,11 +237,15 @@ export class SnakeRibbon extends Container {
   private readonly beadParams: UniformGroup;
   private readonly beadGeometry: Geometry;
   private readonly color = new Float32Array([1, 1, 1, 1]);
+  private readonly color2 = new Float32Array([1, 1, 1, 1]);
+  private readonly stripe = new Float32Array([0, 0]);
   private readonly beadState = new Float32Array([0, 0]);
   private readonly eyeL: Sprite;
   private readonly eyeR: Sprite;
   private disposed = false;
   private lastColorHex = -1;
+  private lastAccentHex = -1;
+  private lastBand = -1;
 
   // Scratch buffers reused every frame.
   private readonly sx = new Float32Array(MAX_POINTS);
@@ -275,6 +297,8 @@ export class SnakeRibbon extends Container {
     const makeParams = (mode: number): UniformGroup =>
       new UniformGroup({
         uSnakeColor: { value: this.color, type: 'vec4<f32>' },
+        uSnakeColor2: { value: this.color2, type: 'vec4<f32>' },
+        uStripe: { value: this.stripe, type: 'vec2<f32>' },
         uRadius: { value: 10, type: 'f32' },
         uHalfWidth: { value: 14, type: 'f32' },
         uBoost: { value: 0, type: 'f32' },
@@ -341,6 +365,8 @@ export class SnakeRibbon extends Container {
     this.beadGeometry.indexCount = 0;
     this.beadParams = new UniformGroup({
       uSnakeColor: { value: this.color, type: 'vec4<f32>' },
+      uSnakeColor2: { value: this.color2, type: 'vec4<f32>' },
+      uStripe: { value: this.stripe, type: 'vec2<f32>' },
       uBeadState: { value: this.beadState, type: 'vec2<f32>' },
     });
     this.beadShader = Shader.from({
@@ -361,7 +387,7 @@ export class SnakeRibbon extends Container {
   render(
     path: Point[],
     radius: number,
-    colorHex: number,
+    skin: SkinDef,
     boost: boolean,
     highlighted: boolean,
     angle: number,
@@ -374,13 +400,22 @@ export class SnakeRibbon extends Container {
     }
     const r = Math.max(radius, 2.5);
     const W = r + (highlighted ? PAD_HIGHLIGHT : boost ? PAD_BOOST : PAD_BASE);
-
-    if (colorHex !== this.lastColorHex) {
-      this.lastColorHex = colorHex;
-      this.color[0] = ((colorHex >> 16) & 0xff) / 255;
-      this.color[1] = ((colorHex >> 8) & 0xff) / 255;
-      this.color[2] = (colorHex & 0xff) / 255;
+    const accent = skin.accent ?? skin.color;
+    const band = skin.accent !== undefined ? (skin.bandWidth ?? 2.4) : 0;
+    if (skin.color !== this.lastColorHex || accent !== this.lastAccentHex || band !== this.lastBand) {
+      this.lastColorHex = skin.color;
+      this.lastAccentHex = accent;
+      this.lastBand = band;
+      this.color[0] = ((skin.color >> 16) & 0xff) / 255;
+      this.color[1] = ((skin.color >> 8) & 0xff) / 255;
+      this.color[2] = (skin.color & 0xff) / 255;
       this.color[3] = 1;
+      this.color2[0] = ((accent >> 16) & 0xff) / 255;
+      this.color2[1] = ((accent >> 8) & 0xff) / 255;
+      this.color2[2] = (accent & 0xff) / 255;
+      this.color2[3] = 1;
+      this.stripe[0] = band;
+      this.stripe[1] = 0;
     }
 
     const n = this.buildSpine(path);
@@ -581,6 +616,7 @@ export class SnakeRibbon extends Container {
     const total = this.totalArc;
     const beadR = r * BEAD_RADIUS_FACTOR;
     const step = Math.max(1.5, r * BEAD_STEP_FACTOR);
+    const ref = Math.max(1, r);
     if (n <= 1 || total < 1e-3) {
       const cx = sx[0];
       const cy = sy[0];
@@ -627,6 +663,7 @@ export class SnakeRibbon extends Container {
       const t = a1 - a0 > 1e-6 ? Math.max(0, Math.min(1, (s - a0) / (a1 - a0))) : 0;
       const cx = sx[seg] + (sx[seg + 1] - sx[seg]) * t;
       const cy = sy[seg] + (sy[seg + 1] - sy[seg]) * t;
+      const u = s / ref;
       const base = q * 4;
       for (let c = 0; c < 4; c++) {
         const ux = c === 1 || c === 2 ? 1 : -1;
@@ -637,7 +674,7 @@ export class SnakeRibbon extends Container {
         uv[o] = ux;
         uv[o + 1] = uy;
         data[o] = tone;
-        data[o + 1] = 0;
+        data[o + 1] = u;
       }
     }
     return count;

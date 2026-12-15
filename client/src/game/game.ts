@@ -3,7 +3,7 @@
 import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import type { FoodState, LeaderboardEntry, Point, Snapshot, Welcome } from '../net/protocol';
-import { FOOD_COLORS, SKIN_COLORS } from './config';
+import { FOOD_COLORS, skinAt } from './config';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
 import { RemoteSnake, SnapshotClock } from './remote';
 import { createEyeTexture, SnakeRibbon } from './ribbon';
@@ -535,7 +535,7 @@ export class Game {
         path,
         center: { x: cx, y: cy },
         radius: sample.radius,
-        color: SKIN_COLORS[Math.abs(sample.skin) % SKIN_COLORS.length],
+        color: skinAt(sample.skin).color,
         start: now,
       });
       if (this.pops.length > 24) this.pops.splice(0, this.pops.length - 24);
@@ -726,7 +726,7 @@ export class Game {
       this.ownView.render(
         body,
         radius,
-        SKIN_COLORS[Math.abs(this.predicted.skin) % SKIN_COLORS.length],
+        skinAt(this.predicted.skin),
         this.controlBoost && this.predicted.mass > this.cfg.minBoostMass,
         false,
         this.predicted.angle,
@@ -753,7 +753,7 @@ export class Game {
       entry.view.render(
         sample.path,
         sample.radius,
-        SKIN_COLORS[Math.abs(sample.skin) % SKIN_COLORS.length],
+        skinAt(sample.skin),
         sample.boost,
         highlighted,
         sample.angle,

@@ -55,7 +55,11 @@
           <input id="name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="leasy.fun" />
 
           <div class="field-label">SKIN</div>
-          <div id="skins" class="skins" role="radiogroup" aria-label="Choose a skin"></div>
+          <div class="skin-slider">
+            <button class="skin-arrow" type="button" data-skin-dir="-1" aria-label="Previous skins">&#8249;</button>
+            <div id="skins" class="skins" role="radiogroup" aria-label="Choose a skin"></div>
+            <button class="skin-arrow" type="button" data-skin-dir="1" aria-label="Next skins">&#8250;</button>
+          </div>
 
           <button id="play" class="play-btn" type="button" disabled>PLAY</button>
           <div id="menu-status" class="menu-status">Loading…</div>
@@ -78,7 +82,11 @@
           <div id="death-record" class="death-record"></div>
           <p id="death-reason" class="subtitle">You crashed</p>
           <div id="death-rank" class="death-rank hidden"></div>
-          <div id="death-skins" class="skins death-skins" role="radiogroup" aria-label="Skin for respawn"></div>
+          <div class="skin-slider death-slider">
+            <button class="skin-arrow" type="button" data-skin-dir="-1" aria-label="Previous skins">&#8249;</button>
+            <div id="death-skins" class="skins death-skins" role="radiogroup" aria-label="Skin for respawn"></div>
+            <button class="skin-arrow" type="button" data-skin-dir="1" aria-label="Next skins">&#8250;</button>
+          </div>
           <button id="respawn" class="play-btn" type="button">RESPAWN</button>
           <button id="death-menu" class="ghost-btn" type="button">MENU</button>
           <div class="controls">A new spawn is a new snake · you can change the skin above</div>

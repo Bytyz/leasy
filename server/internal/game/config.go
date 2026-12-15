@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const SkinCount = 12
+const SkinCount = 20
 
 // Config contains the simulation tunables. The same values are sent to the
 // client in the Welcome message so that prediction matches the server.

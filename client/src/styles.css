@@ -423,14 +423,73 @@ h1 span {
   box-shadow: 0 0 0 3px rgba(255, 95, 124, 0.1);
 }
 
-.skins {
+.skin-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.skin-arrow {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
   display: grid;
-  grid-template-columns: repeat(12, 1fr);
-  gap: 6px;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(134, 165, 215, 0.24);
+  background: rgba(154, 190, 255, 0.055);
+  color: #dfe9ff;
+  font: inherit;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.skin-arrow:hover {
+  background: rgba(154, 190, 255, 0.14);
+  border-color: rgba(191, 216, 255, 0.55);
+  color: #fff;
+}
+
+.skin-arrow:active {
+  transform: translateY(1px);
+}
+
+.skins {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  position: relative;
+  gap: 8px;
+  padding: 3px 2px 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(125, 165, 235, 0.42) transparent;
+}
+
+.skins::-webkit-scrollbar {
+  height: 4px;
+}
+
+.skins::-webkit-scrollbar-thumb {
+  background: rgba(125, 165, 235, 0.42);
+  border-radius: 999px;
+}
+
+.skins::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .skin {
-  aspect-ratio: 1;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  scroll-snap-align: center;
   border-radius: 50%;
   border: 2px solid transparent;
   padding: 0;
@@ -448,9 +507,19 @@ h1 span {
   box-shadow: 0 0 10px color-mix(in srgb, var(--skin) 45%, transparent);
 }
 
+.skin.striped::after {
+  background: repeating-linear-gradient(135deg, var(--skin) 0 26%, var(--skin2) 26% 52%);
+}
+
 .skin.selected {
   border-color: #fff;
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.14);
+}
+
+.skin:focus-visible,
+.skin-arrow:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.75);
+  outline-offset: 2px;
 }
 
 .play-btn {
@@ -612,10 +681,13 @@ h1 span {
   padding: 8px 0;
 }
 
-.death-skins {
-  max-width: 280px;
+.death-slider {
+  max-width: 340px;
   margin: 8px auto 0;
-  grid-template-columns: repeat(12, 1fr);
+}
+
+.death-skins {
+  margin: 0;
 }
 
 .death-skins .skin::after {
@@ -740,8 +812,19 @@ h1 span {
   }
 
   .skins {
-    grid-template-columns: repeat(6, 1fr);
-    gap: 8px;
+    gap: 6px;
+  }
+
+  .skin {
+    flex-basis: 26px;
+    width: 26px;
+    height: 26px;
+  }
+
+  .skin-arrow {
+    flex-basis: 28px;
+    width: 28px;
+    height: 28px;
   }
 
   .menu-card {
