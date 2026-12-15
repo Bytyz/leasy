@@ -6,7 +6,7 @@ import type { FoodState, LeaderboardEntry, Point, Snapshot, Welcome } from '../n
 import { FOOD_COLORS, skinAt } from './config';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
 import { RemoteSnake, SnapshotClock } from './remote';
-import { createEyeTexture, SnakeRibbon } from './ribbon';
+import { createEyeTexture, EYE_FORWARD_FACTOR, SnakeRibbon } from './ribbon';
 
 export interface GameCallbacks {
   onScore(score: number, mass: number): void;
@@ -861,11 +861,23 @@ export class Game {
     }
   }
 
+  /** Point midway between the snake's eyes, where eaten food is pulled. */
+  private foodPullTarget(): { x: number; y: number } | null {
+    const snake = this.predicted;
+    if (!snake) return null;
+    const forward = snake.radius * EYE_FORWARD_FACTOR;
+    return {
+      x: snake.renderX + Math.cos(snake.angle) * forward,
+      y: snake.renderY + Math.sin(snake.angle) * forward,
+    };
+  }
+
   private startFoodPull(visual: FoodVisual, now: number): void {
     if (visual.collecting) return;
     const sprite = visual.sprite;
-    const headX = this.predicted?.renderX ?? visual.baseX;
-    const headY = this.predicted?.renderY ?? visual.baseY;
+    const target = this.foodPullTarget();
+    const headX = target?.x ?? visual.baseX;
+    const headY = target?.y ?? visual.baseY;
     const dist = Math.hypot(sprite.x - headX, sprite.y - headY);
     visual.collecting = true;
     visual.removed = false;
@@ -892,8 +904,9 @@ export class Game {
 
     if (visual.collecting) {
       const u = Math.min(1, Math.max(0, (now - visual.collectStart) / visual.collectDuration));
-      const targetX = this.predicted ? this.predicted.renderX : visual.collectFromX;
-      const targetY = this.predicted ? this.predicted.renderY : visual.collectFromY;
+      const target = this.foodPullTarget();
+      const targetX = target?.x ?? visual.collectFromX;
+      const targetY = target?.y ?? visual.collectFromY;
       const pull = u * u;
       sprite.x = visual.collectFromX + (targetX - visual.collectFromX) * pull;
       sprite.y = visual.collectFromY + (targetY - visual.collectFromY) * pull;

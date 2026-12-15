@@ -37,6 +37,10 @@ const TOTAL_INDICES = CAP_INDICES + (MAX_POINTS - 1) * 6;
 // Geometry must extend past the last painted layer by at least the screen
 // space anti-alias margin, otherwise the outline/glow would be cut by the
 // mesh edge at very low zoom.
+// Forward offset of the eye pair from the head centre, as a fraction of body
+// radius. Also used as the magnet target for eaten food.
+export const EYE_FORWARD_FACTOR = 0.32;
+
 const PAD_BASE = 4.5;
 const PAD_BOOST = 11;
 const PAD_HIGHLIGHT = 13;
@@ -456,7 +460,7 @@ export class SnakeRibbon extends Container {
     const dirY = Math.sin(angle);
     const perpX = -dirY;
     const perpY = dirX;
-    const forward = r * 0.32;
+    const forward = r * EYE_FORWARD_FACTOR;
     const side = r * 0.42;
     const eyeSize = Math.max(1.8, r * 0.3) * (64 / 30);
     const cx = headX + dirX * forward;
