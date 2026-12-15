@@ -21,6 +21,8 @@ interface Frame {
   skin: number;
   name: string;
   boost: boolean;
+  sampled: Point[] | null;
+  sampledCount: number;
 }
 
 function copyPoint(p: Point): Point {
@@ -90,7 +92,6 @@ export class RemoteSnake {
     this.id = snake.id;
     this.cfg = cfg;
     this.push(snake, now);
-    this.prev = this.curr;
   }
 
   updateMeta(snake: SnakeState): void {
@@ -111,6 +112,8 @@ export class RemoteSnake {
       skin: snake.skin,
       name: snake.name,
       boost: snake.boost,
+      sampled: null,
+      sampledCount: 0,
     };
     if (this.curr) {
       this.prev = this.curr;
@@ -120,6 +123,27 @@ export class RemoteSnake {
       this.prev = frame;
     }
     this.lastSeen = now;
+    this.refreshSampled();
+  }
+
+  // The server sends an adaptive outline (more points at bends). Resample the
+  // two newest outlines with at least twice as many points as the richest
+  // control polygon, so interpolation and the client-side spline keep every
+  // bend instead of cutting it with a fixed 64-point resample.
+  private refreshSampled(): void {
+    const a = this.prev;
+    const b = this.curr;
+    if (!a || !b) return;
+    const controls = Math.max(1 + a.points.length, 1 + b.points.length);
+    const count = Math.max(64, Math.min(256, controls * 2));
+    if (!a.sampled || a.sampledCount !== count) {
+      a.sampled = resamplePath([a.head, ...a.points], count);
+      a.sampledCount = count;
+    }
+    if (!b.sampled || b.sampledCount !== count) {
+      b.sampled = resamplePath([b.head, ...b.points], count);
+      b.sampledCount = count;
+    }
   }
 
   sample(renderTime: number): RemoteSample | null {
@@ -127,23 +151,28 @@ export class RemoteSnake {
     const b = this.curr;
     if (!a || !b) return null;
     const span = b.time - a.time;
+    // Allow a tiny forward extrapolation (<= 20 ms of motion) at the end of a
+    // snapshot interval. Body indices move almost linearly over that window,
+    // which keeps the drawn contour closer to the authoritative server pose.
+    const maxT = span > 1 ? 1 + Math.min(0.35, 20 / span) : 1;
     let t = span > 1 ? (renderTime - a.time) / span : 1;
     if (t < 0) t = 0;
-    if (t > 1) t = 1;
+    if (t > maxT) t = maxT;
 
-    const pathA = [a.head, ...a.points];
-    const pathB = [b.head, ...b.points];
-    const ra = resamplePath(pathA, 64);
-    const rb = resamplePath(pathB, 64);
-    const path: Point[] = [];
-    for (let i = 0; i < ra.length; i++) {
-      path.push({
-        x: lerp(ra[i].x, rb[i].x, t),
-        y: lerp(ra[i].y, rb[i].y, t),
-      });
+    const pathA = a.sampled ?? resamplePath([a.head, ...a.points], 64);
+    const pathB = b.sampled ?? resamplePath([b.head, ...b.points], 64);
+    const n = Math.min(pathA.length, pathB.length);
+    const path: Point[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      path[i] = {
+        x: lerp(pathA[i].x, pathB[i].x, t),
+        y: lerp(pathA[i].y, pathB[i].y, t),
+      };
     }
     const mass = lerp(a.mass, b.mass, t);
-    const radius = this.cfg.radiusBase + this.cfg.radiusScale * Math.sqrt(Math.max(0, mass));
+    // Use the newest snapshot's mass for the drawn thickness so it matches the
+    // authoritative collision radius instead of lagging behind growth.
+    const radius = this.cfg.radiusBase + this.cfg.radiusScale * Math.sqrt(Math.max(0, b.mass));
     return {
       head: path[0],
       path,

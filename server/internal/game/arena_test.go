@@ -127,6 +127,57 @@ func TestArenaRadiusScaling(t *testing.T) {
 	}
 }
 
+func TestSimplifyBodyPreservesBends(t *testing.T) {
+	straight := make([]Vec2, 100)
+	for i := range straight {
+		straight[i] = Vec2{X: float64(i) * 10, Y: 0}
+	}
+	_, idx := simplifyBodyIndices(straight, 88, 1.0, nil, nil)
+	if len(idx) != 1 || idx[0] != len(straight)-1 {
+		t.Fatalf("straight body indices = %v, want only the tail", idx)
+	}
+
+	curve := make([]Vec2, 100)
+	for i := range curve {
+		ang := float64(i) / float64(len(curve)-1) * 1.5
+		curve[i] = Vec2{X: 500 * math.Cos(ang), Y: 500 * math.Sin(ang)}
+	}
+	_, idx = simplifyBodyIndices(curve, 88, 1.0, nil, nil)
+	if len(idx) <= 2 || len(idx) > 88 {
+		t.Fatalf("curved body indices = %d, want 3..88", len(idx))
+	}
+	if idx[len(idx)-1] != len(curve)-1 {
+		t.Fatalf("tail index = %d, want %d", idx[len(idx)-1], len(curve)-1)
+	}
+	// Every dense spine point must stay within tolerance of the simplified
+	// polyline (head + selected indices).
+	pts := []Vec2{curve[0]}
+	for _, id := range idx {
+		pts = append(pts, curve[id])
+	}
+	for _, p := range curve {
+		minDist := math.MaxFloat64
+		for j := 1; j < len(pts); j++ {
+			d := pointSegmentDistance(p.X, p.Y, pts[j-1].X, pts[j-1].Y, pts[j].X, pts[j].Y)
+			if d < minDist {
+				minDist = d
+			}
+		}
+		if minDist > 1.0+1e-6 {
+			t.Fatalf("simplified outline deviates by %v, tolerance 1.0", minDist)
+		}
+	}
+
+	// A tight point cap must still be respected.
+	_, idx = simplifyBodyIndices(curve, 8, 0.01, nil, nil)
+	if len(idx) == 0 || len(idx) > 8 {
+		t.Fatalf("capped curved body indices = %d, want 1..8", len(idx))
+	}
+	if idx[len(idx)-1] != len(curve)-1 {
+		t.Fatalf("capped tail index = %d, want %d", idx[len(idx)-1], len(curve)-1)
+	}
+}
+
 func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 	cases := []struct {
 		name     string

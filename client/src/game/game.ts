@@ -25,7 +25,11 @@ interface PopEffect {
   start: number;
 }
 
-const INTERP_DELAY_MS = 120;
+// Slightly under one snapshot interval (100 ms at 10 Hz). Render time still
+// falls between the two newest frames; near the end of an interval the remote
+// path is extrapolated forward by up to EXTRAPOLATION_MS, which cuts the
+// visible lag at the remote's head without visible stepping.
+const INTERP_DELAY_MS = 90;
 const POP_DURATION_MS = 650;
 
 // Must match the server: the bright solid core of a food pellet.

@@ -135,6 +135,8 @@ type Arena struct {
 	segScratch     []segEntry
 	botFoodScratch []*Food
 	botSegScratch  []segEntry
+	bodyKept       []bool
+	bodyIdx        []int
 
 	statsMu sync.Mutex
 	stats   Stats

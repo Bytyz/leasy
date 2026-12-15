@@ -1,6 +1,7 @@
 package game
 
 import (
+	"math"
 	"sort"
 
 	"leasy/server/internal/protocol"
@@ -13,15 +14,121 @@ type renderSnake struct {
 	dist  float64 // squared distance from the viewer to the nearest body point
 }
 
-func snapshotPointBudget(dist2 float64) int {
+// snapshotBodyBudget returns the point cap and geometric tolerance for the
+// adaptive body outline sent to a viewer. Close snakes get a tight tolerance
+// (10% of body radius) so bends match the authoritative collision capsules;
+// more distant snakes need fewer points because their pixels are smaller.
+func snapshotBodyBudget(dist2, radius float64) (maxPoints int, tolerance float64) {
 	switch {
 	case dist2 < 750*750:
-		return 40
+		return 112, math.Max(0.8, radius*0.10)
 	case dist2 < 1400*1400:
-		return 28
+		return 64, math.Max(1.2, radius*0.22)
 	default:
-		return 18
+		return 28, math.Max(1.6, radius*0.42)
 	}
+}
+
+type rdpSpan struct{ a, b int }
+
+// rdpMark marks vertices kept by Ramer-Douglas-Peucker and returns how many
+// vertices after the head (index 0) were kept.
+func rdpMark(segments []Vec2, tolerance float64, kept []bool) int {
+	n := len(segments)
+	for i := range kept {
+		kept[i] = false
+	}
+	kept[0] = true
+	kept[n-1] = true
+	var stackBuf [256]rdpSpan
+	stack := stackBuf[:0]
+	stack = append(stack, rdpSpan{0, n - 1})
+	for len(stack) > 0 {
+		sp := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if sp.b <= sp.a+1 {
+			continue
+		}
+		a, b := segments[sp.a], segments[sp.b]
+		maxDist := -1.0
+		maxIdx := -1
+		for i := sp.a + 1; i < sp.b; i++ {
+			d := pointSegmentDistance(segments[i].X, segments[i].Y, a.X, a.Y, b.X, b.Y)
+			if d > maxDist {
+				maxDist = d
+				maxIdx = i
+			}
+		}
+		if maxDist > tolerance {
+			kept[maxIdx] = true
+			stack = append(stack, rdpSpan{sp.a, maxIdx}, rdpSpan{maxIdx, sp.b})
+		}
+	}
+	count := 0
+	for i := 1; i < n; i++ {
+		if kept[i] {
+			count++
+		}
+	}
+	return count
+}
+
+// simplifyBodyIndices selects spine indices (neck..tail, excluding the head
+// which is encoded separately) so the outline stays within tolerance of the
+// dense spine used for collisions. If the tolerance needs more than maxPoints
+// points, it is relaxed just enough to fit the cap.
+func simplifyBodyIndices(segments []Vec2, maxPoints int, tolerance float64, kept []bool, dst []int) ([]bool, []int) {
+	n := len(segments)
+	if dst == nil {
+		dst = make([]int, 0, 32)
+	}
+	dst = dst[:0]
+	if n <= 1 || maxPoints <= 0 {
+		return kept, dst
+	}
+	if len(kept) < n {
+		kept = make([]bool, n)
+	} else {
+		kept = kept[:n]
+	}
+	if maxPoints > n-1 {
+		maxPoints = n - 1
+	}
+	tol := tolerance
+	if tol < 0.5 {
+		tol = 0.5
+	}
+	count := rdpMark(segments, tol, kept)
+	if count > maxPoints {
+		lo := tol
+		hi := math.Max(tol*2, 1)
+		for {
+			c := rdpMark(segments, hi, kept)
+			if c <= maxPoints {
+				break
+			}
+			lo = hi
+			hi *= 2
+			if hi > 1e9 {
+				break
+			}
+		}
+		for iter := 0; iter < 8; iter++ {
+			mid := (lo + hi) / 2
+			if rdpMark(segments, mid, kept) <= maxPoints {
+				hi = mid
+			} else {
+				lo = mid
+			}
+		}
+		rdpMark(segments, hi, kept)
+	}
+	for i := 1; i < n; i++ {
+		if kept[i] {
+			dst = append(dst, i)
+		}
+	}
+	return kept, dst
 }
 
 func (a *Arena) encodeWelcome(p *Player, s *Snake) []byte {
@@ -179,32 +286,11 @@ func (a *Arena) encodeSnapshot(p *Player) []byte {
 			w.U16(0)
 			continue
 		}
-		maxPts := snapshotPointBudget(item.dist)
-		bodyN := len(s.Segments) - 1
-		if bodyN < 0 {
-			bodyN = 0
-		}
-		step := 1
-		if bodyN > maxPts {
-			step = (bodyN + maxPts - 1) / maxPts
-		}
-		count := 0
-		last := -1
-		for i := 1; i < len(s.Segments); i += step {
-			count++
-			last = i
-		}
-		if len(s.Segments) > 1 && last != len(s.Segments)-1 {
-			count++
-		}
-		w.U16(uint16(count))
-		for i := 1; i < len(s.Segments); i += step {
-			seg := s.Segments[i]
-			w.U16(protocol.Quantize(seg.X, radius))
-			w.U16(protocol.Quantize(seg.Y, radius))
-		}
-		if len(s.Segments) > 1 && last != len(s.Segments)-1 {
-			seg := s.Segments[len(s.Segments)-1]
+		maxPts, tolerance := snapshotBodyBudget(item.dist, s.Radius(a.cfg))
+		a.bodyKept, a.bodyIdx = simplifyBodyIndices(s.Segments, maxPts, tolerance, a.bodyKept, a.bodyIdx)
+		w.U16(uint16(len(a.bodyIdx)))
+		for _, idx := range a.bodyIdx {
+			seg := s.Segments[idx]
 			w.U16(protocol.Quantize(seg.X, radius))
 			w.U16(protocol.Quantize(seg.Y, radius))
 		}

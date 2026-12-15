@@ -78,7 +78,10 @@ export class PredictedSnake {
   }
 
   get radius(): number {
-    return this.cfg.radiusBase + this.cfg.radiusScale * Math.sqrt(Math.max(0, this.visualMass));
+    // Use the actual current mass for the drawn head/body thickness so the
+    // visible contour matches the server's collision radius immediately after
+    // eating. visualMass below only smooths tail-length growth.
+    return this.cfg.radiusBase + this.cfg.radiusScale * Math.sqrt(Math.max(0, this.mass));
   }
 
   spacing(): number {
