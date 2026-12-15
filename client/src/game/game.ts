@@ -645,6 +645,10 @@ export class Game {
     return this.predicted?.mass ?? 0;
   }
 
+  get ownAngle(): number | null {
+    return this.predicted?.angle ?? null;
+  }
+
   get isDead(): boolean {
     return this.dead;
   }

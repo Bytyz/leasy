@@ -15,9 +15,14 @@ let client: GameClient | null = null;
 let connecting = false;
 let pointerAngle = 0;
 let mouseBoost = false;
-let keyBoost = false;
+let spaceBoost = false;
+let arrowUpBoost = false;
 let touchBoost = false;
 let activeTouch: number | null = null;
+let steerLeft = false;
+let steerRight = false;
+let steerFrame = 0;
+let steerLast = 0;
 let profileStats: ProfileStats = { bestScore: 0, games: 0, kills: 0 };
 let deathUiTimer: number | null = null;
 // Last identity used to play, for automatic reconnects after a dropped socket
@@ -94,10 +99,55 @@ function clearDeathUiTimer(): void {
 }
 
 function applyControl(): void {
-  const boost = mouseBoost || keyBoost || touchBoost;
+  const boost = mouseBoost || spaceBoost || arrowUpBoost || touchBoost;
   client?.setInput(pointerAngle, boost);
   game.setControl(pointerAngle, boost);
   audio.setBoosting(boost && !!client && ui?.isInGame && !game.isDead);
+}
+
+function normalizeAngle(angle: number): number {
+  const twoPi = Math.PI * 2;
+  return ((angle % twoPi) + twoPi) % twoPi;
+}
+
+function resetInputState(): void {
+  mouseBoost = false;
+  spaceBoost = false;
+  arrowUpBoost = false;
+  touchBoost = false;
+  activeTouch = null;
+  steerLeft = false;
+  steerRight = false;
+  if (steerFrame !== 0) {
+    window.cancelAnimationFrame(steerFrame);
+    steerFrame = 0;
+  }
+}
+
+const KEYBOARD_TURN_RATE = 4.6; // radians per second
+
+function stepKeyboardSteer(now: number): void {
+  steerFrame = 0;
+  if (game.isDead || (!steerLeft && !steerRight)) {
+    steerLeft = false;
+    steerRight = false;
+    return;
+  }
+  const dt = Math.min(0.05, Math.max(0, (now - steerLast) / 1000));
+  steerLast = now;
+  const dir = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
+  if (dir !== 0) {
+    pointerAngle = normalizeAngle(pointerAngle + dir * KEYBOARD_TURN_RATE * dt);
+    applyControl();
+  }
+  steerFrame = window.requestAnimationFrame(stepKeyboardSteer);
+}
+
+function startKeyboardSteer(): void {
+  if (steerFrame === 0) {
+    steerLast = performance.now();
+    steerFrame = window.requestAnimationFrame(stepKeyboardSteer);
+  }
 }
 
 function requestStop(): void {
@@ -107,6 +157,8 @@ function requestStop(): void {
 }
 
 function updateAngle(event: PointerEvent): void {
+  // Arrow steering takes priority while held; release arrows to aim with mouse.
+  if (steerLeft || steerRight) return;
   const dx = event.clientX - window.innerWidth / 2;
   const dy = event.clientY - window.innerHeight / 2;
   if (Math.abs(dx) + Math.abs(dy) > 2) {
@@ -127,7 +179,7 @@ function makeClient(): GameClient {
       audio.click();
       if (!readStored('leasy.tutorialSeen')) {
         writeStored('leasy.tutorialSeen', '1');
-        ui.tip('Eat glowing pellets. Your head hitting another snake is death. Hold LMB to boost. RMB slows you 2x for 1s (6s cooldown).');
+        ui.tip('Eat glowing pellets. Your head hitting another snake is death. Hold LMB / Up to boost. RMB / Down slows you 2x for 1s (6s cooldown). Use Left / Right arrows to steer.');
       }
       applyControl();
     },
@@ -263,9 +315,7 @@ function respawn(): void {
   audio.click();
   ui.hideDeath();
   game.markRespawning();
-  mouseBoost = false;
-  keyBoost = false;
-  touchBoost = false;
+  resetInputState();
   applyControl();
   client?.respawn(ui.selectedSkin);
 }
@@ -337,25 +387,63 @@ window.addEventListener('pointercancel', (event) => {
 });
 
 window.addEventListener('keydown', (event) => {
-  if (event.code === 'Space' && ui?.isInGame && !isTextInput(event.target)) {
-    event.preventDefault();
-    keyBoost = true;
-    applyControl();
+  if (!ui?.isInGame || game.isDead || isTextInput(event.target)) return;
+  switch (event.code) {
+    case 'Space':
+    case 'ArrowUp':
+      event.preventDefault();
+      if (event.code === 'Space') spaceBoost = true;
+      else arrowUpBoost = true;
+      applyControl();
+      break;
+    case 'ArrowDown':
+      event.preventDefault();
+      if (!event.repeat) requestStop();
+      break;
+    case 'ArrowLeft':
+    case 'ArrowRight':
+      event.preventDefault();
+      if (!steerLeft && !steerRight) {
+        pointerAngle = game.ownAngle ?? pointerAngle;
+      }
+      if (event.code === 'ArrowLeft') steerLeft = true;
+      else steerRight = true;
+      applyControl();
+      startKeyboardSteer();
+      break;
   }
 });
 
 window.addEventListener('keyup', (event) => {
-  if (event.code === 'Space') {
-    keyBoost = false;
-    applyControl();
+  switch (event.code) {
+    case 'Space':
+      if (!spaceBoost) return;
+      spaceBoost = false;
+      applyControl();
+      break;
+    case 'ArrowUp':
+      if (!arrowUpBoost) return;
+      arrowUpBoost = false;
+      applyControl();
+      break;
+    case 'ArrowLeft':
+    case 'ArrowRight':
+      if (ui?.isInGame && !isTextInput(event.target)) event.preventDefault();
+      if (event.code === 'ArrowLeft') steerLeft = false;
+      else steerRight = false;
+      if (!steerLeft && !steerRight) {
+        if (steerFrame !== 0) {
+          window.cancelAnimationFrame(steerFrame);
+          steerFrame = 0;
+        }
+        applyControl();
+      }
+      break;
   }
 });
 
 window.addEventListener('blur', () => {
-  mouseBoost = false;
-  keyBoost = false;
-  touchBoost = false;
-  activeTouch = null;
+  resetInputState();
   applyControl();
 });
 
