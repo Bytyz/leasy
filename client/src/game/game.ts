@@ -1,3 +1,6 @@
+// Pixi's eval-free polyfill (the export name is historical: it replaces
+// generated sync functions with non-eval equivalents so a strict CSP works).
+import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import type { FoodState, LeaderboardEntry, Point, Snapshot, Welcome } from '../net/protocol';
 import { FOOD_COLORS, SKIN_COLORS } from './config';
