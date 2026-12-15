@@ -14,7 +14,7 @@
 
 Сейчас production работает на VPS `5.175.201.87` (Ubuntu 26.04 LTS):
 `http://5.175.201.87` — запасной вход по IP, `https://leasy.fun` — основной
-домен (после настройки DNS, см. ниже).
+домен (DNS и SSL в Cloudflare, origin — Caddy с Let's Encrypt — см. ниже).
 
 ### Что лежит на сервере
 
@@ -88,46 +88,60 @@ systemctl restart leasy-game
 Workflow хранит 5 последних релизов. Арена при рестарте теряется, игроки
 переподключаются через меню; профили и рекорды сохраняются.
 
-## Домен `leasy.fun`: Timeweb → Cloudflare → VPS
+## Домен `leasy.fun`: Timeweb (регистратор) → Cloudflare → VPS
 
-Домен регистрируется/продлевается в панели Timeweb, DNS обслуживает Cloudflare
-(NS-записи меняются в панели Timeweb), SSL — Cloudflare **Full (strict)** поверх
-сертификатов Let's Encrypt, которые Caddy получает и продлевает сам.
+Домен зарегистрирован в Timeweb, NS делегированы Cloudflare:
 
-> На момент настройки реестр `.fun` (whois.nic.fun / RDAP) показывал
-> `leasy.fun` как свободный для регистрации, а DNS отвечал NXDOMAIN. Перед
-> шагами ниже убедитесь, что домен куплен и активен в аккаунте Timeweb.
+```text
+eve.ns.cloudflare.com
+maciej.ns.cloudflare.com
+```
 
-1. **Cloudflare:** добавьте сайт `leasy.fun` (план Free). Cloudflare выдаст
-   пару NS-серверов вида `xxx.ns.cloudflare.com` / `yyy.ns.cloudflare.com`.
-2. **Timeweb:** в панели управления доменом `leasy.fun` замените NS-серверы на
-   выданные Cloudflare. Подождите обновления делегирования (обычно от
-   нескольких минут до 24 часов; проверка: `dig NS leasy.fun @1.1.1.1`).
-3. **Cloudflare DNS:** создайте записи (сначала **DNS only**, серое облако):
-   - `A` `@` → `5.175.201.87`
-   - `CNAME` `www` → `leasy.fun`
-4. Дождитесь, пока `dig +short A leasy.fun @1.1.1.1` вернёт `5.175.201.87`.
-   Перезапустите Caddy, чтобы сбросить паузу после неудачных ACME-попыток:
-   ```bash
-   systemctl restart caddy
-   journalctl -u caddy -f   # Caddy получит сертификаты для leasy.fun и www.leasy.fun
-   curl -fsS https://leasy.fun/api/health
-   ```
-5. **Cloudflare → SSL/TLS:**
-   - режим шифрования — **Full (strict)**;
-   - переключите записи `A @` и `CNAME www` в **Proxied** (оранжевое облако);
-   - включите **Always Use HTTPS** и **Automatic HTTPS Rewrites**, минимум TLS 1.2.
-   WebSocket (`/ws`) Cloudflare проксирует автоматически. Caddy продолжает
-   продлевать сертификаты: HTTP-01 challenge он обрабатывает до маршрутов
-   сайта и по HTTP, и по HTTPS, поэтому прокси Cloudflare продлению не мешает.
+Зона `leasy.fun` в Cloudflare активна (Free). DNS-записи:
 
-Опционально: если не хочется зависеть от Let's Encrypt, в Cloudflare можно
-выпустить **Origin Certificate** (`SSL/TLS → Origin Server → Create
-Certificate`, имена `leasy.fun`, `*.leasy.fun`), положить его в
-`/etc/caddy/origin.pem` и ключ в `/etc/caddy/origin.key` (`chmod 600`) и
-добавить в блок `leasy.fun, www.leasy.fun` директиву
-`tls /etc/caddy/origin.pem /etc/caddy/origin.key`. Режим Cloudflare остаётся
-**Full (strict)**.
+| Тип | Имя | Значение | Proxy |
+|---|---|---|---|
+| `A` | `@` (`leasy.fun`) | `5.175.201.87` | **Proxied** |
+| `CNAME` | `www` | `leasy.fun` | **Proxied** |
+| `MX` | `@` | `mx1.timeweb.ru` (10), `mx2.timeweb.ru` (20) | DNS only |
+| `TXT` | `@` | `v=spf1 include:_spf.timeweb.ru ~all` | DNS only |
+| `TXT` | `_acme-challenge` | значения DCV для Universal SSL | DNS only |
+
+Настройки SSL/TLS в Cloudflare:
+
+- режим **Full (strict)** — Cloudflare проверяет сертификат origin;
+- **Always Use HTTPS** и **Automatic HTTPS Rewrites** включены;
+- минимум **TLS 1.2**, TLS 1.3 включён;
+- WebSockets включены (игровой `/ws` работает через прокси);
+- **Universal SSL активен** для `leasy.fun` и `*.leasy.fun`.
+
+Origin — Caddy на VPS: он получает и продлевает сертификаты Let's Encrypt для
+`leasy.fun` и `www.leasy.fun`. Cloudflare работает с origin по Full (strict), а
+HTTP-01 challenge Caddy обрабатывает до маршрутов сайта, поэтому продление
+сертификатов через прокси не ломается.
+
+На стороне Timeweb после смены NS ничего делать не нужно: DNS теперь полностью
+управляется в Cloudflare, в Timeweb остаются только регистрация/продление
+домена. `MX` и SPF перенесены в Cloudflare, почта Timeweb продолжает работать.
+
+### Обслуживание SSL
+
+- Origin-сертификаты Caddy обновляет сам; проверить можно так:
+  ```bash
+  journalctl -u caddy -f        # "certificate obtained"
+  curl -fsS https://leasy.fun/api/health
+  ```
+- Universal SSL в Cloudflare продлевается автоматически. Если сертификат
+  застрял в `pending_validation`, возьмите TXT-значения из
+  `GET /zones/<zone>/ssl/verification`, добавьте их в DNS как
+  `TXT _acme-challenge` и запросите повторную проверку:
+  `PATCH /zones/<zone>/ssl/verification/<pack>` с `{"validation_method":"txt"}`.
+
+### Если нужно уйти с Cloudflare
+
+В «Редакторе DNS» Timeweb вернуть `A @` и `A www` → `5.175.201.87`, удалить
+`AAAA`-записи и добавить обратно `MX`/`TXT`. Caddy продолжит работать с
+Let's Encrypt напрямую.
 
 ## Альтернатива: docker-compose (локально / на своём хосте)
 

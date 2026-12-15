@@ -166,8 +166,12 @@ Linux-бинарника в GitHub Actions → загрузка релиза п�
 `/opt/leasy/current` → рестарт `leasy-game` → health-check с автооткатом.
 
 - запасной вход по IP: `http://5.175.201.87`;
-- основной домен: `https://leasy.fun` (Timeweb → NS Cloudflare → VPS, SSL
-  Full strict; пошаговая инструкция — в [deploy/README.md](deploy/README.md));
+- основной домен: `https://leasy.fun` и `https://www.leasy.fun` — NS
+  делегированы Cloudflare (`eve` / `maciej.ns.cloudflare.com`), DNS и Universal
+  SSL в Cloudflare, режим **Full (strict)**; origin — Caddy с сертификатами
+  Let's Encrypt, которые продлеваются автоматически;
+- `MX` и SPF Timeweb перенесены в Cloudflare — почта продолжает работать;
+- подробности и обслуживание SSL — в [deploy/README.md](deploy/README.md);
 - провижининг чистого сервера: `deploy/vps/setup.sh`, конфиги Caddy/systemd —
   в `deploy/vps/`.
 
