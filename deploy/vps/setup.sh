@@ -88,6 +88,10 @@ install -o root -g root -m 0644 "$SCRIPT_DIR/leasy-game.service" /etc/systemd/sy
 systemctl daemon-reload
 systemctl enable leasy-game
 
+# Zone-level Authenticated Origin Pulls: CA certificate used by Caddy to verify
+# the client certificate Cloudflare presents for the leasy.fun zone.
+install -d -o root -g root -m 0755 /etc/caddy
+install -o root -g root -m 0644 "$SCRIPT_DIR/cloudflare-origin-pull-ca.pem" /etc/caddy/cloudflare-origin-pull-ca.pem
 install -o root -g root -m 0644 "$SCRIPT_DIR/Caddyfile" /etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile
 systemctl enable caddy

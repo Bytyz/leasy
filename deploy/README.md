@@ -184,15 +184,21 @@ Workflow хранит 5 последних релизов. Арена при р�
    github.com/caddy-dns/cloudflare`) и указать в сайте
    `tls { dns cloudflare {env.CF_API_TOKEN} }` с токеном `Zone.DNS:Edit`.
    Ещё вариант — Cloudflare Origin CA сертификат (15 лет) вместо Let's Encrypt.
-4. **Authenticated Origin Pulls (рекомендуется).** Даже с firewall любой
-   аккаунт Cloudflare может направить свой домен на ваш IP и пройти через
-   правила ufw. mTLS это закрывает: origin принимает TLS только с клиентским
-   сертификатом Cloudflare.
-   - В Cloudflare: `SSL/TLS → Origin Server → Authenticated Origin Pulls` → On.
-   - Скачать CA Cloudflare для AOP
-     (`https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem`)
-     в `/etc/caddy/cloudflare-origin-pull-ca.pem`.
-   - В сайт `leasy.fun, www.leasy.fun` добавить:
+4. **Authenticated Origin Pulls (zone-level, свой сертификат).** Даже с firewall
+   любой аккаунт Cloudflare может направить свой домен на ваш IP и пройти через
+   правила ufw. Global AOP использует общий сертификат Cloudflare и не отличает
+   нашу зону от чужой, поэтому настроен **zone-level AOP с собственным CA**:
+   - Корневой CA-сертификат лежит в репозитории
+     (`deploy/vps/cloudflare-origin-pull-ca.pem`) и при провижининге
+     устанавливается в `/etc/caddy/cloudflare-origin-pull-ca.pem`. Приватный
+     ключ CA в репозитории и на VPS не хранится — держите его офлайн.
+   - Выпущенный этим CA клиентский leaf-сертификат (`CN=leasy.fun`,
+     `clientAuth`, срок до 2031-12-14) и его приватный ключ загружены только в
+     Cloudflare: `POST /zones/<zone>/origin_tls_client_auth` (zone-level
+     сертификат), затем зона включает
+     `PUT /zones/<zone>/origin_tls_client_auth/settings {"enabled":true}`.
+     Глобальный `tls_client_auth` выключен.
+   - В сайте `leasy.fun, www.leasy.fun` Caddy требует клиентский сертификат:
      ```caddyfile
      tls {
          client_auth {
@@ -201,7 +207,13 @@ Workflow хранит 5 последних релизов. Арена при р�
          }
      }
      ```
-   - Порядок: сначала включить AOP в Cloudflare, потом `caddy reload`.
+   - Cloudflare при подключении к origin предъявляет этот сертификат; чужие
+     зоны, direct-подключения и сканеры получают отказ TLS. HTTP-01 для
+     Let's Encrypt продолжает работать через Cloudflare.
+   - Продление: до 2031-12-14 выпустить новый leaf-сертификат тем же CA
+     (`basicConstraints=CA:FALSE`, `extendedKeyUsage=clientAuth`), загрузить его
+     в Cloudflare zone-level AOP и дождаться статуса `active`; CA-сертификат на
+     origin при этом менять не нужно.
 5. **Сменить IP сервера.** Старый IP origin уже есть в истории git (README,
    Caddyfile, DNS-таблицы до этого изменения), удаление из текущих файлов его
    не скрывает. План: заказать новый IP у хостера (или новый VPS),

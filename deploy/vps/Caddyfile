@@ -68,6 +68,14 @@
 
 # Public domain. Caddy obtains and renews Let's Encrypt certificates
 # automatically (HTTP-01 on port 80, which Cloudflare forwards to the origin).
+# Zone-level Authenticated Origin Pulls: only Cloudflare edge connections that
+# present the client certificate uploaded for this zone are accepted.
 leasy.fun, www.leasy.fun {
 	import leasy
+	tls {
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/caddy/cloudflare-origin-pull-ca.pem
+		}
+	}
 }
