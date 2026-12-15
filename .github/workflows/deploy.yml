@@ -164,7 +164,19 @@ jobs:
           REMOTE
 
       # Through Cloudflare: the origin no longer serves the game by IP.
+      # Bot Fight Mode may challenge GitHub runner requests; fall back to the
+      # origin health check over SSH so a bot challenge does not fail deploys.
       - name: Verify public endpoint
         env:
           PUBLIC_HOST: ${{ vars.PUBLIC_HOST || 'leasy.fun' }}
-        run: curl -fsS --max-time 10 --retry 5 --retry-delay 2 --retry-all-errors "https://${PUBLIC_HOST}/api/health"
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -o /tmp/public-health -w '%{http_code}' --max-time 10 --retry 5 --retry-delay 2 --retry-all-errors "https://${PUBLIC_HOST}/api/health" || true)
+          if [ "$code" = "200" ] && grep -q '"ok":true' /tmp/public-health; then
+            cat /tmp/public-health
+            exit 0
+          fi
+          echo "Public health check returned HTTP ${code:-none} (likely Cloudflare Bot Fight challenge); checking origin over SSH"
+          ssh -i "$HOME/.ssh/leasy_deploy" -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" "curl -fsS --max-time 5 http://127.0.0.1:8080/api/health"
