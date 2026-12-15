@@ -45,6 +45,31 @@ function turnToward(current: number, target: number, maxStep: number): number {
 // high tick rate does not multiply trail memory/scan cost.
 const MIN_TRAIL_STEP = 1.2;
 const OFFSET_DECAY_RATE = 14;
+// Tail length smoothing: keep in sync with server/internal/game/util.go
+// (tailGrowRate / tailShrinkRate / tailGrowMaxSpeed).
+const TAIL_GROW_RATE = 8;
+const TAIL_SHRINK_RATE = 12;
+const TAIL_GROW_MAX_SPEED = 600;
+
+function smoothBodyLength(current: number, target: number, dt: number): number {
+  if (current <= 0) return target;
+  const diff = target - current;
+  if (diff > 0) {
+    let step = diff * (1 - Math.exp(-dt * TAIL_GROW_RATE));
+    const maxStep = TAIL_GROW_MAX_SPEED * dt;
+    if (step > maxStep) step = maxStep;
+    if (step > diff) step = diff;
+    return current + step;
+  }
+  if (diff < 0) {
+    let step = -diff * (1 - Math.exp(-dt * TAIL_SHRINK_RATE));
+    const maxStep = TAIL_GROW_MAX_SPEED * dt;
+    if (step > maxStep) step = maxStep;
+    if (step > -diff) step = -diff;
+    return current - step;
+  }
+  return current;
+}
 
 export class PredictedSnake {
   x = 0;
@@ -56,7 +81,8 @@ export class PredictedSnake {
 
   private cfg: PredictionConfig;
   private trail: Point[] = [];
-  private visualMass = 20;
+  private trailLen = 0;
+  private bodyLen = 0;
   // Render-only reconciliation offset: snapshots reconcile the simulation
   // (x/y + trail) exactly, while this offset decays to zero so the visible
   // snake glides to the corrected pose instead of jumping.
@@ -73,7 +99,6 @@ export class PredictedSnake {
     this.y = y;
     this.angle = angle;
     this.mass = mass;
-    this.visualMass = mass;
     this.skin = skin;
     this.name = name;
     this.offX = 0;
@@ -87,6 +112,8 @@ export class PredictedSnake {
     for (let i = segments - 1; i >= 0; i--) {
       this.trail.push({ x: x - dirX * spacing * i, y: y - dirY * spacing * i });
     }
+    this.bodyLen = segments > 1 ? spacing * (segments - 1) : 0;
+    this.trailLen = this.bodyLen;
   }
 
   get radius(): number {
@@ -110,14 +137,19 @@ export class PredictedSnake {
   }
 
   targetSegments(): number {
-    const n = this.cfg.baseSegments + this.visualMass * this.cfg.segmentsPerMass;
+    const n = this.cfg.baseSegments + this.mass * this.cfg.segmentsPerMass;
     return Math.max(8, Math.min(this.cfg.maxSegments, Math.floor(n)));
+  }
+
+  private targetBodyLength(): number {
+    const n = this.targetSegments();
+    return n > 1 ? this.spacing() * (n - 1) : 0;
   }
 
   /** One fixed simulation step. */
   update(dt: number, targetAngle: number, wantBoost: boolean, slowed = false): void {
-    // Smooth visual mass so growth/shrink does not snap the tail length.
-    this.visualMass += (this.mass - this.visualMass) * (1 - Math.exp(-dt * 6));
+    const targetLen = this.targetBodyLength();
+    this.bodyLen = smoothBodyLength(this.bodyLen, targetLen, dt);
     this.angle = turnToward(this.angle, targetAngle, this.cfg.turnRate * dt);
     const boosting = wantBoost && this.mass > this.cfg.minBoostMass;
     // RMB slow: movement (base or boost) is halved for 1 second on the server.
@@ -126,9 +158,25 @@ export class PredictedSnake {
     this.y += Math.sin(this.angle) * speed * dt;
 
     const last = this.trail[this.trail.length - 1];
-    if (!last || Math.hypot(this.x - last.x, this.y - last.y) >= MIN_TRAIL_STEP) {
+    const stepDist = last ? Math.hypot(this.x - last.x, this.y - last.y) : 0;
+    if (!last || stepDist >= MIN_TRAIL_STEP) {
       this.trail.push({ x: this.x, y: this.y });
-      if (this.trail.length > 8000) this.trail.splice(0, 4000);
+      if (last) this.trailLen += stepDist;
+      const maxKeep = Math.max(this.bodyLen, targetLen) * 1.25 + 100;
+      if (this.trailLen > maxKeep + 16 && this.trail.length > 2) {
+        let remove = 0;
+        let removedLen = 0;
+        while (this.trailLen - removedLen > maxKeep && remove < this.trail.length - 2) {
+          const a = this.trail[remove];
+          const b = this.trail[remove + 1];
+          removedLen += Math.hypot(b.x - a.x, b.y - a.y);
+          remove++;
+        }
+        if (remove > 0) {
+          this.trail.splice(0, remove);
+          this.trailLen -= removedLen;
+        }
+      }
     }
 
     if (this.offX !== 0 || this.offY !== 0) {
@@ -168,24 +216,25 @@ export class PredictedSnake {
 
   /** Returns the body path from head to tail, sampled at body spacing. */
   sampleBody(): Point[] {
-    const spacing = this.spacing();
-    const maxPoints = this.targetSegments();
+    const segments = this.targetSegments();
     const ox = this.offX;
     const oy = this.offY;
     const out: Point[] = [{ x: this.x + ox, y: this.y + oy }];
-    if (maxPoints <= 1 || this.trail.length === 0) return out;
+    if (segments <= 1 || this.trail.length === 0) return out;
+    const spacing = this.bodyLen > 1e-6 ? this.bodyLen / (segments - 1) : this.spacing();
+    if (spacing <= 1e-6) return out;
 
     let prev = { x: this.x, y: this.y };
     let travelled = 0;
     let nextAt = spacing;
-    for (let i = this.trail.length - 1; i >= 0 && out.length < maxPoints; i--) {
+    for (let i = this.trail.length - 1; i >= 0 && out.length < segments; i--) {
       const p = this.trail[i];
       const segLen = Math.hypot(p.x - prev.x, p.y - prev.y);
       if (segLen < 1e-6) {
         prev = p;
         continue;
       }
-      while (travelled + segLen >= nextAt && out.length < maxPoints) {
+      while (travelled + segLen >= nextAt && out.length < segments) {
         const t = (nextAt - travelled) / segLen;
         out.push({
           x: prev.x + (p.x - prev.x) * t + ox,
@@ -195,6 +244,15 @@ export class PredictedSnake {
       }
       travelled += segLen;
       prev = p;
+    }
+    if (out.length < segments) {
+      const tail = this.trail[0];
+      const tx = tail.x + ox;
+      const ty = tail.y + oy;
+      const lastOut = out[out.length - 1];
+      if (Math.hypot(tx - lastOut.x, ty - lastOut.y) > 1e-6) {
+        out.push({ x: tx, y: ty });
+      }
     }
     return out;
   }

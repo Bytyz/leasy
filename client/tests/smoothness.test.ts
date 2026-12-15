@@ -101,3 +101,42 @@ test('predicted snake reconciles without a visible jump and glides to the server
   assert.ok(predicted.renderX > 20, 'offset decays toward the authoritative pose');
   assert.ok(Math.abs(predicted.sampleBody()[0].x - predicted.renderX) < 1e-6);
 });
+
+function bodyPathLength(path: { x: number; y: number }[]): number {
+  let d = 0;
+  for (let i = 1; i < path.length; i++) d += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+  return d;
+}
+
+test('predicted snake grows its tail smoothly after a mass jump', () => {
+  const predicted = new PredictedSnake(cfg, 0, 0, 0, 30, 0, 'self');
+  for (let i = 0; i < 480; i++) predicted.update(1 / 240, 0, false, false);
+  const before = bodyPathLength(predicted.sampleBody());
+
+  predicted.mass = 300;
+  predicted.update(1 / 240, 0, false, false);
+  const afterOneStep = bodyPathLength(predicted.sampleBody());
+  // The tail starts extending gently; it must not snap to the new target
+  // length in one frame.
+  assert.ok(afterOneStep > before, 'tail starts growing');
+  assert.ok(afterOneStep - before < 8, `tail jumped by ${afterOneStep - before} in one step`);
+
+  for (let i = 0; i < 120; i++) predicted.update(1 / 240, 0, false, false);
+  const later = bodyPathLength(predicted.sampleBody());
+  assert.ok(later > afterOneStep + 20, 'tail keeps growing over time');
+  assert.ok(later < 1100, 'large growth is spread over time, not teleported');
+  const body = predicted.sampleBody();
+  for (const p of body) assert.ok(p.x <= predicted.renderX + 1e-6, 'body stays behind the head');
+});
+
+test('predicted tail pins to the oldest trail point instead of reversing', () => {
+  const stillCfg = { ...cfg, baseSpeed: 0, boostSpeed: 0 };
+  const predicted = new PredictedSnake(stillCfg, 0, 0, 0, 30, 0, 'self');
+  const oldest = predicted.sampleBody()[predicted.sampleBody().length - 1];
+  predicted.mass = 500;
+  predicted.update(1 / 240, 0, false, false);
+  const body = predicted.sampleBody();
+  const tail = body[body.length - 1];
+  assert.ok(Math.abs(tail.x - oldest.x) < 1e-6, 'tail stays pinned at the oldest known trail point');
+  for (const p of body) assert.ok(p.x >= oldest.x - 1e-6, 'no body point extrapolates past trail history');
+});

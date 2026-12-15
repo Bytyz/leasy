@@ -14,6 +14,12 @@ type Snake struct {
 	Boost       bool
 	Boosting    bool
 	Segments    []Vec2
+	// BodyLen is the smoothed total spine length along Trail. It eases toward
+	// bodyLengthForMass(Mass) so sudden mass gains grow the tail gradually.
+	BodyLen float64
+	// TurnVel is the bot-only smoothed angular velocity (rad/s), limiting
+	// abrupt heading reversals while keeping human input direct.
+	TurnVel float64
 
 	// Trail is the head's travelled path, oldest -> newest (head). Body
 	// segments are sampled along it, so the tail never sticks or snaps.
@@ -62,7 +68,11 @@ func (s *Snake) Score() uint32 {
 // head's travelled path at a fixed spacing: this avoids the classic "tail
 // stuck then snapped" artifact of a segment-follows-segment chain.
 func (a *Arena) moveSnake(s *Snake, dt float64) {
-	s.Angle = turnToward(s.Angle, s.TargetAngle, a.cfg.TurnRate*dt)
+	if s.IsBot {
+		s.Angle = turnTowardBot(s.Angle, s.TargetAngle, &s.TurnVel, a.cfg.TurnRate, dt)
+	} else {
+		s.Angle = turnToward(s.Angle, s.TargetAngle, a.cfg.TurnRate*dt)
+	}
 
 	s.Boosting = s.Boost && s.Mass > a.cfg.MinBoostMass
 	speed := a.cfg.BaseSpeed
@@ -96,6 +106,12 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	s.Trail = append(s.Trail, s.Head)
 
 	target := a.segmentCountForMass(s.Mass)
+	targetLen := a.bodyLengthForMass(s.Mass)
+	if s.BodyLen <= 0 {
+		s.BodyLen = targetLen
+	} else {
+		s.BodyLen = smoothBodyLength(s.BodyLen, targetLen, dt)
+	}
 	if len(s.Segments) == 0 {
 		s.Segments = []Vec2{s.Head}
 	}
@@ -108,11 +124,19 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 		s.Segments = s.Segments[:target]
 	}
 
-	spacing := a.spacingForMass(s.Mass)
-	s.sampleBody(spacing)
+	// Spread the smoothed length over the target segment count. After a mass
+	// jump the spine is temporarily denser than spacingForMass; the tail tip
+	// then slides smoothly along real trail history instead of snapping back.
+	if n := len(s.Segments); n > 1 {
+		effSpacing := s.BodyLen / float64(n-1)
+		if effSpacing < 1e-6 {
+			effSpacing = 1e-6
+		}
+		s.sampleBody(effSpacing)
+	}
 
 	// Keep enough history for the current body plus a small margin.
-	maxKeep := spacing*float64(len(s.Segments)-1)*1.25 + 100
+	maxKeep := math.Max(s.BodyLen, targetLen)*1.25 + 100
 	s.trimTrail(maxKeep)
 }
 
@@ -122,7 +146,13 @@ func (s *Snake) sampleBody(spacing float64) {
 		return
 	}
 	s.Segments[0] = s.Head
-	if n == 1 || len(s.Trail) == 0 {
+	if n == 1 {
+		return
+	}
+	if len(s.Trail) == 0 {
+		for i := 1; i < n; i++ {
+			s.Segments[i] = s.Head
+		}
 		return
 	}
 
@@ -153,22 +183,13 @@ func (s *Snake) sampleBody(spacing float64) {
 			j--
 		}
 		if !placed {
-			// Not enough history (very fast growth). Continue straight behind
-			// the tail until the path catches up on following ticks.
-			dirX := -math.Cos(s.Angle)
-			dirY := -math.Sin(s.Angle)
-			if i >= 2 {
-				dx := s.Segments[i-1].X - s.Segments[i-2].X
-				dy := s.Segments[i-1].Y - s.Segments[i-2].Y
-				if d := math.Hypot(dx, dy); d > 1e-9 {
-					dirX = dx / d
-					dirY = dy / d
-				}
-			}
-			prev := s.Segments[i-1]
+			// Not enough trail history after a burst of growth: pin the
+			// remaining tail at the oldest known trail point. Never
+			// extrapolate a straight tail backwards; it just stays put until
+			// the snake has actually travelled enough path.
+			tail := s.Trail[0]
 			for k := i; k < n; k++ {
-				prev = Vec2{X: prev.X + dirX*spacing, Y: prev.Y + dirY*spacing}
-				s.Segments[k] = prev
+				s.Segments[k] = tail
 			}
 			return
 		}
@@ -189,6 +210,9 @@ func (a *Arena) newSnake(id uint32, name string, skin uint8, isBot bool, pos Vec
 	if mass < a.cfg.StartMass {
 		mass = a.cfg.StartMass
 	}
+	segments := a.segmentCountForMass(mass)
+	spacing := a.spacingForMass(mass)
+	bodyLen := a.bodyLengthForMass(mass)
 	s := &Snake{
 		ID:           id,
 		Name:         name,
@@ -202,9 +226,8 @@ func (a *Arena) newSnake(id uint32, name string, skin uint8, isBot bool, pos Vec
 		ProtectUntil: a.tick + uint64(a.cfg.TickRate*3), // 3 seconds of ghost spawn protection
 		slot:         -1,
 		ident:        a.nextIdent(),
+		BodyLen:      bodyLen,
 	}
-	segments := a.segmentCountForMass(mass)
-	spacing := a.spacingForMass(mass)
 	s.Segments = make([]Vec2, segments)
 	dirX := math.Cos(s.Angle)
 	dirY := math.Sin(s.Angle)
@@ -212,7 +235,7 @@ func (a *Arena) newSnake(id uint32, name string, skin uint8, isBot bool, pos Vec
 		s.Segments[i] = Vec2{X: pos.X - dirX*spacing*float64(i), Y: pos.Y - dirY*spacing*float64(i)}
 	}
 
-	bodyLen := spacing * float64(segments-1)
+	bodyLen = spacing * float64(segments-1)
 	step := math.Max(2, spacing*0.5)
 	s.Trail = make([]Vec2, 0, int(bodyLen/step)+2)
 	for d := bodyLen; d > 0; d -= step {

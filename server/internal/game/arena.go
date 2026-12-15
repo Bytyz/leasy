@@ -85,12 +85,16 @@ type Player struct {
 }
 
 type Bot struct {
-	ID         uint32
-	Name       string
-	Skin       uint8
-	Difficulty BotDifficulty
-	NextThink  uint64
-	RespawnAt  uint64
+	ID             uint32
+	Name           string
+	Skin           uint8
+	Difficulty     BotDifficulty
+	NextThink      uint64
+	RespawnAt      uint64
+	WantAngle      float64
+	HasWant        bool
+	WantBoost      bool
+	BoostLockUntil uint64
 }
 
 // PhaseStats are average milliseconds per tick phase over the last second.
@@ -579,6 +583,11 @@ func (a *Arena) spawnBotSnake(b *Bot) {
 		angle = a.rng.Float64() * 2 * math.Pi
 	}
 	s := a.newSnake(b.ID, b.Name, b.Skin, true, pos, angle, mass)
+	b.WantAngle = s.Angle
+	b.HasWant = true
+	b.WantBoost = false
+	b.BoostLockUntil = a.tick
+	b.NextThink = a.tick
 	// Index immediately so safeSpawn sees this body while the roster spawns.
 	a.addSnake(s)
 }
@@ -600,6 +609,7 @@ func (a *Arena) indexSnake(s *Snake) {
 }
 
 func (a *Arena) updateBots() {
+	dt := 1.0 / float64(a.cfg.TickRate)
 	for _, b := range a.botList {
 		s := a.snakes[b.ID]
 		if s == nil {
@@ -616,6 +626,7 @@ func (a *Arena) updateBots() {
 		default:
 			a.thinkMedium(b, s)
 		}
+		a.applyBotControl(b, s, dt)
 	}
 }
 

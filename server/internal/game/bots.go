@@ -147,10 +147,45 @@ func botDifficultyForIndex(i int) BotDifficulty {
 	return BotDifficulty(i % int(BotDifficultyCount))
 }
 
-func (a *Arena) turnToCenter(s *Snake, jitter float64) {
+// Bot steering is smoothed over time so frequent decisions (food hops,
+// danger checks) do not snap the target heading or flicker boost on/off.
+const (
+	botSteerTau     = 0.18 // seconds
+	botSteerMaxRate = 4.2  // rad/s target-heading slew cap
+)
+
+func (a *Arena) turnToCenter(b *Bot, s *Snake, jitter float64) {
 	toCenter := math.Atan2(-s.Head.Y, -s.Head.X)
-	s.TargetAngle = normalizeAngle(toCenter + (a.rng.Float64()-0.5)*jitter)
-	s.Boost = false
+	b.WantAngle = normalizeAngle(toCenter + (a.rng.Float64()-0.5)*jitter)
+	b.WantBoost = false
+	b.HasWant = true
+}
+
+func (a *Arena) applyBotControl(b *Bot, s *Snake, dt float64) {
+	if !b.HasWant {
+		b.WantAngle = s.TargetAngle
+		b.HasWant = true
+	}
+	diff := angleDelta(s.TargetAngle, b.WantAngle)
+	step := diff * (1 - math.Exp(-dt/botSteerTau))
+	maxStep := botSteerMaxRate * dt
+	if step > maxStep {
+		step = maxStep
+	} else if step < -maxStep {
+		step = -maxStep
+	}
+	s.TargetAngle = normalizeAngle(s.TargetAngle + step)
+
+	// Keep boost decisions stable for 0.5-1.5 s so speed never flickers every
+	// think tick; boost still turns off immediately below min mass.
+	if a.tick >= b.BoostLockUntil && b.WantBoost != s.Boost {
+		s.Boost = b.WantBoost
+		hold := a.cfg.TickRate/2 + a.rng.Intn(a.cfg.TickRate)
+		b.BoostLockUntil = a.tick + uint64(hold)
+	}
+	if s.Mass <= a.cfg.MinBoostMass {
+		s.Boost = false
+	}
 }
 
 // nearestDanger looks at a point ahead of the head and returns the closest
@@ -185,6 +220,7 @@ func (a *Arena) bestFood(s *Snake, radius float64, valueAware bool, maxCenterRad
 	var best *Food
 	bestScore := -math.MaxFloat64
 	maxCenter2 := maxCenterRadius * maxCenterRadius
+	cosA, sinA := math.Cos(s.Angle), math.Sin(s.Angle)
 	for _, f := range items {
 		if !f.Alive {
 			continue
@@ -192,10 +228,16 @@ func (a *Arena) bestFood(s *Snake, radius float64, valueAware bool, maxCenterRad
 		if maxCenterRadius > 0 && f.Pos.X*f.Pos.X+f.Pos.Y*f.Pos.Y > maxCenter2 {
 			continue
 		}
-		d2 := dist2(s.Head, f.Pos)
-		score := -d2
+		dx, dy := f.Pos.X-s.Head.X, f.Pos.Y-s.Head.Y
+		d2 := dx*dx + dy*dy
+		dist := math.Sqrt(d2)
+		align := 0.0
+		if dist > 1e-6 {
+			align = (dx*cosA + dy*sinA) / dist // -1..1, positive ahead
+		}
+		score := -d2 * (1 - 0.28*align)
 		if valueAware {
-			score = f.Value / (math.Sqrt(d2) + 24)
+			score = f.Value / (dist + 24) * (1 + 0.32*align)
 		}
 		if best == nil || score > bestScore {
 			best = f
@@ -252,34 +294,39 @@ func (a *Arena) thinkMedium(b *Bot, s *Snake) {
 	}
 	distFromCenter := math.Hypot(s.Head.X, s.Head.Y)
 	if distFromCenter > a.arenaRadius*0.86 {
-		a.turnToCenter(s, 0)
+		a.turnToCenter(b, s, 0)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/2)
 		return
 	}
 	if distFromCenter > a.arenaRadius*0.68 {
-		a.turnToCenter(s, 0.7)
+		a.turnToCenter(b, s, 0.7)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate))
 		return
 	}
 
 	if danger, ok := a.nearestDanger(s, 160, s.Radius(a.cfg)+115, 190); ok {
 		away := math.Atan2(s.Head.Y-danger.Y, s.Head.X-danger.X)
-		s.TargetAngle = normalizeAngle(away + (a.rng.Float64()-0.5)*0.55)
-		s.Boost = false
+		b.WantAngle = normalizeAngle(away + (a.rng.Float64()-0.5)*0.55)
+		b.WantBoost = false
+		b.HasWant = true
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/3)
 		return
 	}
 
 	// Every bot prefers food over wandering; medium picks the nearest pellet.
 	if food := a.bestFood(s, 1000, false, a.arenaRadius*0.95); food != nil {
-		s.TargetAngle = math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X)
-		s.Boost = a.rng.Float64() < 0.1 && s.Mass > a.cfg.MinBoostMass*2
+		b.WantAngle = normalizeAngle(math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X))
+		b.WantBoost = a.rng.Float64() < 0.1 && s.Mass > a.cfg.MinBoostMass*2
+		b.HasWant = true
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/3+a.rng.Intn(a.cfg.TickRate/2))
 		return
 	}
 
-	s.TargetAngle = a.rng.Float64() * 2 * math.Pi
-	s.Boost = a.rng.Float64() < 0.05 && s.Mass > a.cfg.MinBoostMass*2
+	// Wander relative to the current heading instead of jumping to a random
+	// absolute direction, so an idle bot keeps gliding along a gentle arc.
+	b.WantAngle = normalizeAngle(s.Angle + (a.rng.Float64()-0.5)*1.4)
+	b.WantBoost = a.rng.Float64() < 0.05 && s.Mass > a.cfg.MinBoostMass*2
+	b.HasWant = true
 	b.NextThink = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate*2))
 }
 
@@ -289,40 +336,44 @@ func (a *Arena) thinkSmart(b *Bot, s *Snake) {
 	}
 	distFromCenter := math.Hypot(s.Head.X, s.Head.Y)
 	if distFromCenter > a.arenaRadius*0.80 {
-		a.turnToCenter(s, 0.3)
+		a.turnToCenter(b, s, 0.3)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/3)
 		return
 	}
 	if distFromCenter > a.arenaRadius*0.70 {
-		a.turnToCenter(s, 0.5)
+		a.turnToCenter(b, s, 0.5)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/3)
 		return
 	}
 
 	radius := s.Radius(a.cfg)
 	if danger, ok := a.nearestDanger(s, 230, radius+160, 260); ok {
-		s.TargetAngle = a.bestEscapeAngle(s, danger, 220, 220, 0.82, smartEscapeOffsets[:])
-		s.Boost = s.Mass > a.cfg.MinBoostMass*2 && a.rng.Float64() < 0.5
+		b.WantAngle = a.bestEscapeAngle(s, danger, 220, 220, 0.82, smartEscapeOffsets[:])
+		b.WantBoost = s.Mass > a.cfg.MinBoostMass*2 && a.rng.Float64() < 0.5
+		b.HasWant = true
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/4+a.rng.Intn(a.cfg.TickRate/4))
 		return
 	}
 	if danger, ok := a.nearestDanger(s, 90, radius+90, 160); ok {
-		s.TargetAngle = a.bestEscapeAngle(s, danger, 220, 220, 0.82, smartEscapeOffsets[:])
-		s.Boost = s.Mass > a.cfg.MinBoostMass*1.5
+		b.WantAngle = a.bestEscapeAngle(s, danger, 220, 220, 0.82, smartEscapeOffsets[:])
+		b.WantBoost = s.Mass > a.cfg.MinBoostMass*1.5
+		b.HasWant = true
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/6)
 		return
 	}
 
 	if food := a.bestFood(s, 1500, true, a.arenaRadius*0.9); food != nil {
 		d := math.Sqrt(dist2(s.Head, food.Pos))
-		s.TargetAngle = math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X)
-		s.Boost = s.Mass > a.cfg.MinBoostMass*2.5 && d > 700 && a.rng.Float64() < 0.25
+		b.WantAngle = normalizeAngle(math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X))
+		b.WantBoost = s.Mass > a.cfg.MinBoostMass*2.5 && d > 700 && a.rng.Float64() < 0.25
+		b.HasWant = true
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/3+a.rng.Intn(a.cfg.TickRate/3))
 		return
 	}
 
-	s.TargetAngle = normalizeAngle(s.Angle + (a.rng.Float64()-0.5)*1.1)
-	s.Boost = false
+	b.WantAngle = normalizeAngle(s.Angle + (a.rng.Float64()-0.5)*1.1)
+	b.WantBoost = false
+	b.HasWant = true
 	b.NextThink = a.tick + uint64(a.cfg.TickRate/3+a.rng.Intn(a.cfg.TickRate/3))
 }
 
@@ -332,39 +383,43 @@ func (a *Arena) thinkPro(b *Bot, s *Snake) {
 	}
 	distFromCenter := math.Hypot(s.Head.X, s.Head.Y)
 	if distFromCenter > a.arenaRadius*0.78 {
-		a.turnToCenter(s, 0.25)
+		a.turnToCenter(b, s, 0.25)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/4)
 		return
 	}
 	if distFromCenter > a.arenaRadius*0.68 {
-		a.turnToCenter(s, 0.4)
+		a.turnToCenter(b, s, 0.4)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/4)
 		return
 	}
 
 	radius := s.Radius(a.cfg)
 	if danger, ok := a.nearestDanger(s, 320, radius+190, 340); ok {
-		s.TargetAngle = a.bestEscapeAngle(s, danger, 300, 280, 0.78, proEscapeOffsets[:])
-		s.Boost = s.Mass > a.cfg.MinBoostMass*2 && a.rng.Float64() < 0.65
+		b.WantAngle = a.bestEscapeAngle(s, danger, 300, 280, 0.78, proEscapeOffsets[:])
+		b.WantBoost = s.Mass > a.cfg.MinBoostMass*2 && a.rng.Float64() < 0.65
+		b.HasWant = true
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/5+a.rng.Intn(a.cfg.TickRate/5))
 		return
 	}
 	if danger, ok := a.nearestDanger(s, 110, radius+100, 190); ok {
-		s.TargetAngle = a.bestEscapeAngle(s, danger, 300, 280, 0.78, proEscapeOffsets[:])
-		s.Boost = s.Mass > a.cfg.MinBoostMass*1.5
+		b.WantAngle = a.bestEscapeAngle(s, danger, 300, 280, 0.78, proEscapeOffsets[:])
+		b.WantBoost = s.Mass > a.cfg.MinBoostMass*1.5
+		b.HasWant = true
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/6)
 		return
 	}
 
 	if food := a.bestFood(s, 1900, true, a.arenaRadius*0.88); food != nil {
 		d := math.Sqrt(dist2(s.Head, food.Pos))
-		s.TargetAngle = math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X)
-		s.Boost = s.Mass > a.cfg.MinBoostMass*2.5 && d > 600 && (food.Value >= 3 || a.rng.Float64() < 0.3)
+		b.WantAngle = normalizeAngle(math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X))
+		b.WantBoost = s.Mass > a.cfg.MinBoostMass*2.5 && d > 600 && (food.Value >= 3 || a.rng.Float64() < 0.3)
+		b.HasWant = true
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/4+a.rng.Intn(a.cfg.TickRate/5))
 		return
 	}
 
-	s.TargetAngle = normalizeAngle(s.Angle + (a.rng.Float64()-0.5)*0.9)
-	s.Boost = false
+	b.WantAngle = normalizeAngle(s.Angle + (a.rng.Float64()-0.5)*0.9)
+	b.WantBoost = false
+	b.HasWant = true
 	b.NextThink = a.tick + uint64(a.cfg.TickRate/4+a.rng.Intn(a.cfg.TickRate/4))
 }

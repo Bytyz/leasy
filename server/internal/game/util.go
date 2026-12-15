@@ -76,6 +76,20 @@ func turnToward(current, target, maxStep float64) float64 {
 	return normalizeAngle(current + d)
 }
 
+// turnTowardBot is the bot variant of turnToward: heading turn rate is eased
+// through an angular acceleration limit, so bots draw smooth arcs instead of
+// snapping between full-rate left/right turns whenever their target changes.
+func turnTowardBot(current, target float64, vel *float64, maxRate, dt float64) float64 {
+	const response = 7.0  // 1/s, heading convergence
+	const maxAccel = 26.0 // rad/s^2
+	diff := angleDelta(current, target)
+	desired := clamp(diff*response, -maxRate, maxRate)
+	maxDV := maxAccel * dt
+	dv := clamp(desired-*vel, -maxDV, maxDV)
+	*vel += dv
+	return normalizeAngle(current + *vel*dt)
+}
+
 func radiusForMass(cfg Config, mass float64) float64 {
 	if mass < 0 {
 		mass = 0
@@ -111,6 +125,52 @@ func (a *Arena) spacingForMass(mass float64) float64 {
 		s = 4
 	}
 	return s
+}
+
+// Tail growth is smoothed in world length so eating a big pellet / corpse
+// chunk never teleports the tail backwards. Keep these constants in sync with
+// client/src/game/predicted.ts. Beyond the stored trail history the tail is
+// pinned at the oldest trail point instead of being extrapolated.
+const (
+	tailGrowRate     = 8.0
+	tailShrinkRate   = 12.0
+	tailGrowMaxSpeed = 600.0 // world units per second
+)
+
+func (a *Arena) bodyLengthForMass(mass float64) float64 {
+	n := a.segmentCountForMass(mass)
+	if n <= 1 {
+		return 0
+	}
+	return a.spacingForMass(mass) * float64(n-1)
+}
+
+func smoothBodyLength(current, target, dt float64) float64 {
+	if current <= 0 {
+		return target
+	}
+	diff := target - current
+	if diff > 0 {
+		step := diff * (1 - math.Exp(-dt*tailGrowRate))
+		if maxStep := tailGrowMaxSpeed * dt; step > maxStep {
+			step = maxStep
+		}
+		if step > diff {
+			step = diff
+		}
+		return current + step
+	}
+	if diff < 0 {
+		step := -diff * (1 - math.Exp(-dt*tailShrinkRate))
+		if maxStep := tailGrowMaxSpeed * dt; step > maxStep {
+			step = maxStep
+		}
+		if step > -diff {
+			step = -diff
+		}
+		return current - step
+	}
+	return current
 }
 
 // viewRadiusForMass matches the client camera: a small snake sees a smaller
