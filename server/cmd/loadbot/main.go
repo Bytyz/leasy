@@ -18,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"leasy/server/internal/game"
 	"leasy/server/internal/protocol"
 )
 
@@ -59,7 +60,7 @@ func main() {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if err := runBot(ctx, httpClient, *baseURL, fmt.Sprintf("%s %d", *prefix, i+1), uint8(i), &c); err != nil {
+			if err := runBot(ctx, httpClient, *baseURL, i, fmt.Sprintf("%s %d", *prefix, i+1), uint8(i), &c); err != nil {
 				c.errors.Add(1)
 				if c.errors.Load() <= 5 {
 					log.Printf("bot %d: %v", i, err)
@@ -92,9 +93,29 @@ func main() {
 	}
 }
 
-func runBot(ctx context.Context, client *http.Client, baseURL, name string, skin uint8, c *counters) error {
+// fakeIP gives each bot its own address via X-Real-IP so per-IP limits do not
+// throttle a local load test. The server only honours the header from a
+// trusted proxy (loopback by default), i.e. when loadbot runs on the same
+// host as the game server; through Caddy the header is overwritten.
+var spoofIPs = flag.Bool("spoof-ips", true, "send a distinct X-Real-IP per bot (honoured only from loopback)")
+
+func fakeIP(i int) string {
+	return fmt.Sprintf("10.%d.%d.%d", (i>>16)&255, (i>>8)&255, i&255)
+}
+
+func runBot(ctx context.Context, client *http.Client, baseURL string, index int, name string, skin uint8, c *counters) error {
 	body, _ := json.Marshal(map[string]any{"name": name, "skin": int(skin % 12)})
-	resp, err := client.Post(baseURL+"/api/join", "application/json", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/join", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	ip := ""
+	if *spoofIPs {
+		ip = fakeIP(index + 1)
+		req.Header.Set("X-Real-IP", ip)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("join: %w", err)
 	}
@@ -109,13 +130,23 @@ func runBot(ctx context.Context, client *http.Client, baseURL, name string, skin
 
 	wsURL := strings.Replace(baseURL, "http://", "ws://", 1)
 	wsURL = strings.Replace(wsURL, "https://", "wss://", 1)
-	wsURL = strings.TrimRight(wsURL, "/") + join.WSPath + "?token=" + join.Token
+	wsURL = strings.TrimRight(wsURL, "/") + join.WSPath
 
 	dialCtx, dialCancel := context.WithTimeout(ctx, 10*time.Second)
-	conn, _, err := websocket.Dial(dialCtx, wsURL, nil)
+	hdr := http.Header{}
+	if ip != "" {
+		hdr.Set("X-Real-IP", ip)
+	}
+	conn, _, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{HTTPHeader: hdr})
 	dialCancel()
 	if err != nil {
 		return fmt.Errorf("dial: %w", err)
+	}
+	hello := protocol.New(protocol.MsgHello)
+	hello.U8(protocol.ProtocolVersion)
+	hello.Str16(join.Token)
+	if err := conn.Write(ctx, websocket.MessageBinary, hello.B); err != nil {
+		return fmt.Errorf("hello: %w", err)
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "done")
 	c.connected.Add(1)
@@ -165,7 +196,7 @@ func runBot(ctx context.Context, client *http.Client, baseURL, name string, skin
 				boost := int64(t)%7 < 1
 				w := protocol.New(protocol.MsgInput)
 				w.U32(seq)
-				w.F32(float32(angle))
+				w.U16(game.QuantizeInputAngle(angle))
 				if boost {
 					w.U8(1)
 				} else {

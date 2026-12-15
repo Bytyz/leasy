@@ -1,0 +1,9 @@
+[Unit]
+Description=Sync ufw HTTP/HTTPS allow-list with Cloudflare IP ranges
+Documentation=https://www.cloudflare.com/ips/
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/leasy-cf-firewall-sync

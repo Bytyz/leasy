@@ -1,0 +1,141 @@
+package game
+
+import (
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"leasy/server/internal/protocol"
+)
+
+// Wire fixtures shared with the TypeScript client test
+// (client/tests/protocol.test.ts). They are produced by the real server
+// encoders; both decoders must agree with fixture.json.
+//
+// Regenerate after a protocol change: UPDATE_FIXTURES=1 go test ./internal/game -run Fixtures
+
+type fixtureSnake struct {
+	ID     uint32 `json:"id"`
+	Name   string `json:"name"`
+	Self   bool   `json:"self"`
+	Points int    `json:"points"`
+}
+
+type fixtureMsg struct {
+	Kind      string         `json:"kind"`
+	Data      string         `json:"data"` // base64
+	PlayerID  uint32         `json:"playerId,omitempty"`
+	Version   uint8          `json:"protocolVersion,omitempty"`
+	FoodReset bool           `json:"foodReset,omitempty"`
+	Snakes    []fixtureSnake `json:"snakes,omitempty"`
+	Adds      []uint32       `json:"adds,omitempty"`
+	Removes   []uint32       `json:"removes,omitempty"`
+}
+
+func fixturePath() string {
+	return filepath.Join("..", "..", "..", "protocol", "fixtures", "fixture.json")
+}
+
+func buildFixtures(t *testing.T) []fixtureMsg {
+	a := NewArena(testConfig(), nil)
+	conn := &flakyConn{}
+	p := joinPlayer(a, 7, 0, conn)
+	self := a.snakes[7]
+	other := a.newSnake(300, "Ölaf", 4, true, Vec2{X: self.Head.X + 250, Y: self.Head.Y + 40}, 1, 90)
+	a.addSnake(other)
+	a.sendSnapshot(p) // identity for the other snake
+	a.sendSnapshot(p) // identity omitted
+	f := a.spawnFood(Vec2{X: self.Head.X + 30, Y: self.Head.Y}, 2, 3, FoodCorpse)
+	a.sendSnapshot(p) // one add
+	a.removeFood(f)
+	a.sendSnapshot(p) // one remove
+	conn.fail = 1
+	a.sendSnapshot(p) // dropped -> next one resets food
+	a.sendSnapshot(p)
+
+	identities := map[uint32]string{}
+	var out []fixtureMsg
+	for _, m := range conn.msgs {
+		fm := fixtureMsg{Data: base64.StdEncoding.EncodeToString(m)}
+		switch m[0] {
+		case protocol.MsgWelcome:
+			fm.Kind = "welcome"
+			fm.PlayerID = binary.LittleEndian.Uint32(m[1:5])
+			fm.Version = m[len(m)-1]
+		case protocol.MsgSnapshot:
+			fm.Kind = "snapshot"
+			d := decodeSnapshot(t, m)
+			fm.FoodReset = d.flags&protocol.SnapFoodReset != 0
+			for _, s := range d.snakes {
+				if s.identity {
+					identities[s.id] = s.name
+				}
+				fm.Snakes = append(fm.Snakes, fixtureSnake{ID: s.id, Name: identities[s.id], Self: s.flags&protocol.FlagSelf != 0, Points: s.points})
+			}
+			fm.Adds, fm.Removes = d.adds, d.removes
+		default:
+			continue
+		}
+		out = append(out, fm)
+	}
+	return out
+}
+
+func TestProtocolFixtures(t *testing.T) {
+	path := fixturePath()
+	if os.Getenv("UPDATE_FIXTURES") == "1" {
+		msgs := buildFixtures(t)
+		raw, _ := json.MarshalIndent(msgs, "", "  ")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("missing fixtures (run with UPDATE_FIXTURES=1): %v", err)
+	}
+	var committed []fixtureMsg
+	if err := json.Unmarshal(raw, &committed); err != nil {
+		t.Fatal(err)
+	}
+	// The committed bytes must decode to the committed expectations, and the
+	// current encoders must still produce the same message layout.
+	identities := map[uint32]string{}
+	for i, fm := range committed {
+		data, err := base64.StdEncoding.DecodeString(fm.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fm.Kind != "snapshot" {
+			continue
+		}
+		d := decodeSnapshot(t, data)
+		var snakes []fixtureSnake
+		for _, s := range d.snakes {
+			if s.identity {
+				identities[s.id] = s.name
+			}
+			snakes = append(snakes, fixtureSnake{ID: s.id, Name: identities[s.id], Self: s.flags&protocol.FlagSelf != 0, Points: s.points})
+		}
+		if !reflect.DeepEqual(snakes, fm.Snakes) || (d.flags&protocol.SnapFoodReset != 0) != fm.FoodReset {
+			t.Fatalf("fixture %d decodes differently: %+v vs %+v", i, snakes, fm.Snakes)
+		}
+	}
+	fresh := buildFixtures(t)
+	if len(fresh) != len(committed) {
+		t.Fatalf("encoder now produces %d messages, fixtures have %d: regenerate", len(fresh), len(committed))
+	}
+	for i := range fresh {
+		if fresh[i].Kind != committed[i].Kind || len(fresh[i].Snakes) != len(committed[i].Snakes) {
+			t.Fatalf("message %d layout changed: regenerate fixtures and update the client", i)
+		}
+	}
+}

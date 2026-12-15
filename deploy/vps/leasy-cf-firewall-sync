@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Restrict HTTP/HTTPS (tcp 80,443) on the origin to Cloudflare edge ranges.
+#
+# Installed by deploy/vps/setup.sh as /usr/local/sbin/leasy-cf-firewall-sync
+# and run weekly by leasy-cf-firewall-sync.timer. Idempotent:
+#   - fetches https://www.cloudflare.com/ips-v4 and ips-v6;
+#   - adds `ufw allow proto tcp from <cidr> to any port 80,443` (comment leasy-cf);
+#   - removes leasy-cf rules for ranges Cloudflare no longer publishes;
+#   - removes blanket `allow 80/tcp` / `allow 443/tcp` rules.
+# If the download fails or looks wrong, existing rules are left untouched.
+set -euo pipefail
+
+TAG="leasy-cf"
+PORTS="80,443"
+STATE_FILE="${LEASY_CF_STATE_FILE:-/etc/leasy/cloudflare-ips.txt}"
+CADDYFILE="${LEASY_CADDYFILE:-/etc/caddy/Caddyfile}"
+MIN_RANGES=10
+URLS=(
+	"https://www.cloudflare.com/ips-v4"
+	"https://www.cloudflare.com/ips-v6"
+)
+
+if [ "$(id -u)" -ne 0 ]; then
+	echo "run as root" >&2
+	exit 1
+fi
+
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
+
+: >"$tmpdir/raw"
+for url in "${URLS[@]}"; do
+	if ! curl -fsS --max-time 20 --retry 3 --retry-delay 5 "$url" >>"$tmpdir/raw"; then
+		echo "failed to fetch $url; keeping existing firewall rules" >&2
+		exit 1
+	fi
+	printf '\n' >>"$tmpdir/raw"
+done
+
+# Keep only well-formed IPv4/IPv6 CIDRs.
+tr -d '\r' <"$tmpdir/raw" |
+	grep -E '^(([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}|[0-9A-Fa-f:]*:[0-9A-Fa-f:]*/[0-9]{1,3})$' |
+	sort -u >"$tmpdir/want" || true
+
+count="$(wc -l <"$tmpdir/want")"
+if [ "$count" -lt "$MIN_RANGES" ]; then
+	echo "only $count Cloudflare ranges fetched (expected >= $MIN_RANGES); keeping existing firewall rules" >&2
+	exit 1
+fi
+
+# Source CIDRs of the rules this script manages.
+ufw show added |
+	awk -v tag="comment '$TAG'" 'index($0, tag) { for (i = 1; i < NF; i++) if ($i == "from") print $(i + 1) }' |
+	sort -u >"$tmpdir/have"
+
+added=0
+removed=0
+
+# Add first, then remove: the origin never loses Cloudflare reachability.
+while read -r cidr; do
+	if ! grep -qxF "$cidr" "$tmpdir/have"; then
+		ufw allow proto tcp from "$cidr" to any port "$PORTS" comment "$TAG" >/dev/null
+		added=$((added + 1))
+	fi
+done <"$tmpdir/want"
+
+while read -r cidr; do
+	if ! grep -qxF "$cidr" "$tmpdir/want"; then
+		ufw delete allow proto tcp from "$cidr" to any port "$PORTS" >/dev/null || true
+		removed=$((removed + 1))
+	fi
+done <"$tmpdir/have"
+
+# Blanket rules from older provisioning would let anyone bypass Cloudflare.
+added_rules="$(ufw show added)"
+for rule in 80/tcp 443/tcp 80 443 "Caddy" "WWW Full" "Nginx Full" "Apache Full"; do
+	if printf '%s\n' "$added_rules" | grep -xF "ufw allow $rule" >/dev/null; then
+		ufw delete allow "$rule" >/dev/null
+		echo "removed blanket rule: allow $rule"
+	fi
+done
+
+install -d -m 0755 "$(dirname "$STATE_FILE")"
+install -m 0644 "$tmpdir/want" "$STATE_FILE"
+
+# Caddy must trust the same ranges for CF-Connecting-IP (trusted_proxies).
+if [ -f "$CADDYFILE" ]; then
+	missing=()
+	while read -r cidr; do
+		grep -qF " $cidr" "$CADDYFILE" || missing+=("$cidr")
+	done <"$tmpdir/want"
+	if [ "${#missing[@]}" -gt 0 ]; then
+		echo "WARNING: $CADDYFILE trusted_proxies is missing Cloudflare ranges: ${missing[*]}" >&2
+		echo "WARNING: update deploy/vps/Caddyfile and reinstall it, otherwise real client IPs from those ranges are lost" >&2
+	fi
+fi
+
+echo "cloudflare firewall sync: $count ranges, $added added, $removed removed"

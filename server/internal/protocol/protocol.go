@@ -8,7 +8,38 @@ package protocol
 import (
 	"encoding/binary"
 	"math"
+	"sync"
 )
+
+// Snapshot buffers are recycled: the arena takes one per snapshot and the
+// connection writer returns it after the frame is on the wire. At 10 000
+// snapshots per second this removes most of the garbage the server makes.
+var bufPool = sync.Pool{New: func() any {
+	b := make([]byte, 0, 4096)
+	return &b
+}}
+
+// GetBuffer returns an empty pooled buffer.
+func GetBuffer() []byte { return (*bufPool.Get().(*[]byte))[:0] }
+
+// PutBuffer recycles b. The caller must not use b afterwards.
+func PutBuffer(b []byte) {
+	if cap(b) == 0 || cap(b) > 64<<10 {
+		return
+	}
+	b = b[:0]
+	bufPool.Put(&b)
+}
+
+// IsPooled reports whether a message type is built on a pooled buffer and
+// owned by exactly one receiver (snapshots only; broadcast messages are
+// shared between sessions and must never be recycled).
+func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
+
+// ProtocolVersion is bumped on every incompatible wire change. The client
+// sends it in Hello and the server announces it in Welcome; on mismatch the
+// server closes the socket asking the player to reload the page.
+const ProtocolVersion = 2
 
 // Client -> server message types.
 const (
@@ -17,6 +48,9 @@ const (
 	MsgRespawn = 0x03
 	MsgEat     = 0x04
 	MsgStop    = 0x05
+	// MsgHello must be the first frame on a new socket:
+	// [0x06][version u8][token length u16][token bytes].
+	MsgHello = 0x06
 )
 
 // Server -> client message types.
@@ -35,6 +69,9 @@ const (
 	ErrArenaFull  = 1
 	ErrBadToken   = 2
 	ErrBadMessage = 3
+	ErrIdle       = 4
+	ErrOutdated   = 5
+	ErrReplaced   = 6
 )
 
 // Snake flags in a snapshot.
@@ -42,6 +79,17 @@ const (
 	FlagBoost   = 1 << 0
 	FlagSelf    = 1 << 1
 	FlagStopped = 1 << 2
+	// FlagIdentity: the record carries skin and name. Otherwise the client
+	// reuses what it cached for this snake ID.
+	FlagIdentity = 1 << 3
+)
+
+// Snapshot header flags.
+const (
+	// SnapFoodReset: the client must drop all known pellets before applying
+	// this snapshot's food adds (sent after a snapshot was lost to
+	// backpressure, so diffs restart from a clean state).
+	SnapFoodReset = 1 << 0
 )
 
 // Writer is a small helper for building binary messages.
@@ -51,6 +99,12 @@ type Writer struct {
 
 func New(t byte) *Writer {
 	return &Writer{B: []byte{t}}
+}
+
+// NewPooled starts a message on a pooled buffer.
+func NewPooled(t byte) *Writer {
+	b := GetBuffer()
+	return &Writer{B: append(b, t)}
 }
 
 // NewCap preallocates the message buffer. Snapshots are large and frequent;
@@ -141,6 +195,28 @@ func (r *Reader) F64() float64 {
 	r.Off += 8
 	return math.Float64frombits(v)
 }
+
+// Str16 writes a string with a u16 length prefix.
+func (w *Writer) Str16(s string) {
+	if len(s) > 65535 {
+		s = s[:65535]
+	}
+	w.U16(uint16(len(s)))
+	w.B = append(w.B, s...)
+}
+
+func (r *Reader) Str16() string {
+	n := int(r.U16())
+	if r.Off+n > len(r.B) {
+		n = len(r.B) - r.Off
+	}
+	s := string(r.B[r.Off : r.Off+n])
+	r.Off += n
+	return s
+}
+
+// Remaining reports how many unread bytes are left.
+func (r *Reader) Remaining() int { return len(r.B) - r.Off }
 
 func (r *Reader) Str() string {
 	n := int(r.U8())

@@ -1,12 +1,16 @@
 // Binary wire format. Keep in sync with server/internal/protocol and
 // protocol/PROTOCOL.md.
 
+/** Must match server/internal/protocol.ProtocolVersion. */
+export const PROTOCOL_VERSION = 2;
+
 export const Msg = {
   Input: 0x01,
   Ping: 0x02,
   Respawn: 0x03,
   Eat: 0x04,
   Stop: 0x05,
+  Hello: 0x06,
   Welcome: 0x81,
   Snapshot: 0x82,
   Leaderboard: 0x83,
@@ -19,6 +23,19 @@ export const Msg = {
 export const FlagBoost = 1 << 0;
 export const FlagSelf = 1 << 1;
 export const FlagStopped = 1 << 2;
+/** The snake record carries skin + name; otherwise reuse the cached identity. */
+export const FlagIdentity = 1 << 3;
+/** Snapshot header flag: drop every known pellet before applying adds. */
+export const SnapFoodReset = 1 << 0;
+
+export interface SnakeIdentity {
+  name: string;
+  skin: number;
+}
+
+/** Per-connection cache of snake names/skins (sent once per identity). */
+export type IdentityCache = Map<number, SnakeIdentity>;
+const IDENTITY_CACHE_LIMIT = 4096;
 
 export interface Point {
   x: number;
@@ -48,6 +65,7 @@ export interface Welcome {
   maxSegments: number;
   /** Current playable circle radius; arenaRadius is the full quantization bound. */
   playRadius: number;
+  protocolVersion: number;
 }
 
 export interface SnakeState {
@@ -82,6 +100,8 @@ export interface Snapshot {
   stopRemaining: number;
   /** Remaining RMB-stop cooldown in seconds (counts from activation). */
   stopCooldown: number;
+  /** All previously known pellets are stale; clear them before adding. */
+  foodReset: boolean;
   snakes: SnakeState[];
   foodAdds: FoodState[];
   foodRemoves: number[];
@@ -217,7 +237,11 @@ function dequantizeAngle(q: number): number {
   return (q / 65535) * Math.PI * 2;
 }
 
-export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): ServerMessage | null {
+export function decodeServerMessage(
+  buffer: ArrayBuffer,
+  arenaRadius: number,
+  identities: IdentityCache = new Map(),
+): ServerMessage | null {
   const r = new Reader(buffer);
   const type = r.u8();
   switch (type) {
@@ -251,6 +275,7 @@ export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): S
         baseSegments: r.u16(),
         maxSegments: r.u16(),
         playRadius: r.f32(),
+        protocolVersion: r.u8(),
       };
     }
     case Msg.Snapshot: {
@@ -259,17 +284,25 @@ export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): S
       const playRadius = r.f32();
       const stopRemaining = r.f32();
       const stopCooldown = r.f32();
+      const headerFlags = r.u8();
       const snakeCount = r.u16();
       const snakes: SnakeState[] = [];
       for (let i = 0; i < snakeCount; i++) {
         const id = r.u32();
         const flags = r.u8();
-        const skin = r.u8();
+        let identity = identities.get(id);
+        if ((flags & FlagIdentity) !== 0) {
+          const skin = r.u8();
+          identity = { skin, name: r.str() };
+          if (identities.size >= IDENTITY_CACHE_LIMIT) identities.clear();
+          identities.set(id, identity);
+        }
+        const skin = identity?.skin ?? 0;
+        const name = identity?.name ?? '';
         const mass = r.f32();
         const hx = r.u16();
         const hy = r.u16();
         const angle = dequantizeAngle(r.u16());
-        const name = r.str();
         const pointCount = r.u16();
         const points: Point[] = [];
         for (let p = 0; p < pointCount; p++) {
@@ -309,7 +342,18 @@ export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): S
       for (let i = 0; i < removeCount; i++) {
         foodRemoves.push(r.u32());
       }
-      return { type: 'snapshot', tick, ackSeq, playRadius, stopRemaining, stopCooldown, snakes, foodAdds, foodRemoves };
+      return {
+        type: 'snapshot',
+        tick,
+        ackSeq,
+        playRadius,
+        stopRemaining,
+        stopCooldown,
+        foodReset: (headerFlags & SnapFoodReset) !== 0,
+        snakes,
+        foodAdds,
+        foodRemoves,
+      };
     }
     case Msg.Leaderboard: {
       const count = r.u8();
@@ -354,13 +398,32 @@ export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): S
   }
 }
 
+/** Angle in radians -> u16 (0..65535 = 0..2π), the input wire format. */
+export function quantizeInputAngle(angle: number): number {
+  const twoPi = Math.PI * 2;
+  const a = ((angle % twoPi) + twoPi) % twoPi;
+  return Math.round((a / twoPi) * 65536) & 0xffff;
+}
+
 export function encodeInput(seq: number, angle: number, boost: boolean): Uint8Array {
-  const buf = new ArrayBuffer(10);
+  const buf = new ArrayBuffer(8);
   const view = new DataView(buf);
   view.setUint8(0, Msg.Input);
-  view.setUint32(1, seq, true);
-  view.setFloat32(5, angle, true);
-  view.setUint8(9, boost ? 1 : 0);
+  view.setUint32(1, seq >>> 0, true);
+  view.setUint16(5, quantizeInputAngle(angle), true);
+  view.setUint8(7, boost ? 1 : 0);
+  return new Uint8Array(buf);
+}
+
+/** First frame on a socket: authenticates with the single-use join token. */
+export function encodeHello(token: string): Uint8Array {
+  const bytes = new TextEncoder().encode(token);
+  const buf = new ArrayBuffer(4 + bytes.length);
+  const view = new DataView(buf);
+  view.setUint8(0, Msg.Hello);
+  view.setUint8(1, PROTOCOL_VERSION);
+  view.setUint16(2, bytes.length, true);
+  new Uint8Array(buf, 4).set(bytes);
   return new Uint8Array(buf);
 }
 

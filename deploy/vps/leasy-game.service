@@ -9,17 +9,46 @@ Type=simple
 User=leasy
 Group=leasy
 WorkingDirectory=/var/lib/leasy
+# JOIN_SECRET (required) and optionally JOIN_SECRET_PREVIOUS during rotation.
 EnvironmentFile=/etc/leasy/game.env
-ExecStart=/opt/leasy/current/game -addr 127.0.0.1:8080 -max-players 1000 -bots 150 -arena-radius 16000 -view-radius 2400 -profiles /var/lib/leasy/profiles.json -secret-file /var/lib/leasy/join.secret
+# Go runtime: fewer GC cycles, soft heap limit below MemoryMax.
+Environment=GOGC=300
+Environment=GOMEMLIMIT=6GiB
+# X-Real-IP is trusted only from Caddy on loopback.
+ExecStart=/opt/leasy/current/game -addr 127.0.0.1:8080 -max-players 1000 -bots 150 -arena-radius 16000 -view-radius 2400 -profiles /var/lib/leasy/profiles.json -secret-file /var/lib/leasy/join.secret -trusted-proxy-cidrs 127.0.0.0/8,::1/128
 Restart=always
 RestartSec=2
 TimeoutStopSec=10
+
+# Resource limits.
 LimitNOFILE=65536
+MemoryMax=8G
+TasksMax=4096
+
+# Sandboxing.
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/leasy
+UMask=0077
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

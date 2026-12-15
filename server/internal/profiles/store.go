@@ -3,7 +3,11 @@
 // The default backing store is a small JSON file. It is deliberately simple:
 // one game node, at most a few thousand profiles, and a handful of writes per
 // second. For multi-node deployments swap this package for PostgreSQL/Redis;
-// the rest of the game only depends on PlayerDied/RecordKill.
+// the rest of the game only depends on game.PlayerStats.
+//
+// Profiles are created lazily: /api/join only hands out a signed profile ID,
+// and the profile is stored when its first game finishes. Spamming /api/join
+// therefore cannot grow the store.
 package profiles
 
 import (
@@ -19,6 +23,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"leasy/server/internal/game"
 )
 
 type Profile struct {
@@ -45,7 +51,21 @@ type Store struct {
 	profiles map[uint32]*Profile
 	dirty    bool
 	version  uint64
+
+	// Finished games arrive from the arena goroutine and are applied here, so
+	// the simulation never waits for the store mutex.
+	results chan game.GameResult
+	dropped uint64
+
+	topMu      sync.Mutex
+	topCache   []Profile
+	topN       int
+	topVersion uint64
+	topAt      time.Time
 }
+
+// topCacheTTL bounds how often /api/records sorts the whole store.
+const topCacheTTL = 5 * time.Second
 
 func (s *Store) markDirtyLocked() {
 	s.dirty = true
@@ -60,20 +80,28 @@ func New(path string, logger *slog.Logger) (*Store, error) {
 		path:     path,
 		logger:   logger,
 		profiles: make(map[uint32]*Profile),
+		results:  make(chan game.GameResult, 65536),
 	}
 	if path == "" {
 		return s, nil
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var file fileData
-	if err := json.Unmarshal(data, &file); err != nil {
-		return nil, fmt.Errorf("parse profiles: %w", err)
+	file, err := readFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		// A torn or corrupted file must not keep the server down: keep it for
+		// inspection and fall back to the previous good copy.
+		bad := fmt.Sprintf("%s.corrupt-%d", path, time.Now().Unix())
+		_ = os.Rename(path, bad)
+		logger.Error("profile store unreadable, trying backup", "err", err, "moved_to", bad)
+		file, err = readFile(path + ".bak")
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("profiles and backup unreadable: %w", err)
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		// A crash between the two renames in Flush leaves only the backup.
+		file, err = readFile(path + ".bak")
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("profile backup unreadable: %w", err)
+		}
 	}
 	for _, p := range file.Profiles {
 		if p != nil && p.ID != 0 {
@@ -81,6 +109,57 @@ func New(path string, logger *slog.Logger) (*Store, error) {
 		}
 	}
 	return s, nil
+}
+
+func readFile(path string) (fileData, error) {
+	var file fileData
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return file, err
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		return file, fmt.Errorf("parse %s: %w", path, err)
+	}
+	return file, nil
+}
+
+// NewID returns a fresh unused profile ID without storing anything.
+func (s *Store) NewID() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.newIDLocked()
+}
+
+// RecordGame implements game.PlayerStats. It never blocks the caller.
+func (s *Store) RecordGame(r game.GameResult) {
+	select {
+	case s.results <- r:
+	default:
+		s.mu.Lock()
+		s.dropped++
+		s.mu.Unlock()
+	}
+}
+
+func (s *Store) applyResult(r game.GameResult) {
+	s.mu.Lock()
+	if _, ok := s.profiles[r.ProfileID]; !ok && r.ProfileID != 0 {
+		s.profiles[r.ProfileID] = &Profile{ID: r.ProfileID, Name: r.Name, Skin: r.Skin, CreatedAt: now()}
+	}
+	s.mu.Unlock()
+	s.PlayerDied(r.ProfileID, r.Score, r.KillerProfileID)
+}
+
+// DrainResults applies every queued game result (used by Run and tests).
+func (s *Store) DrainResults() {
+	for {
+		select {
+		case r := <-s.results:
+			s.applyResult(r)
+		default:
+			return
+		}
+	}
 }
 
 func now() int64 { return time.Now().Unix() }
@@ -198,10 +277,36 @@ func (s *Store) PlayerDied(profileID uint32, score uint32, killerProfileID uint3
 	return p.BestScore, newRecord
 }
 
+// TopScores returns the n best profiles. Results are cached for a few
+// seconds so that an unauthenticated endpoint cannot make the server sort the
+// whole store on every request.
 func (s *Store) TopScores(n int) []Profile {
 	if n <= 0 {
 		return nil
 	}
+	s.mu.Lock()
+	ver := s.version
+	s.mu.Unlock()
+	s.topMu.Lock()
+	defer s.topMu.Unlock()
+	if s.topCache != nil && n <= s.topN &&
+		(ver == s.topVersion || time.Since(s.topAt) < topCacheTTL) {
+		out := s.topCache
+		if len(out) > n {
+			out = out[:n]
+		}
+		return append([]Profile(nil), out...)
+	}
+	s.topN = max(n, 10)
+	top := s.computeTop(s.topN)
+	s.topCache, s.topVersion, s.topAt = top, ver, time.Now()
+	if len(top) > n {
+		top = top[:n]
+	}
+	return append([]Profile(nil), top...)
+}
+
+func (s *Store) computeTop(n int) []Profile {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list := make([]Profile, 0, len(s.profiles))
@@ -228,8 +333,11 @@ func (s *Store) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			s.DrainResults()
 			_ = s.Flush()
 			return
+		case r := <-s.results:
+			s.applyResult(r)
 		case <-ticker.C:
 			if err := s.Flush(); err != nil {
 				s.logger.Error("profile flush failed", "err", err)
@@ -267,21 +375,56 @@ func (s *Store) Flush() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := writeDurable(s.path, data); err != nil {
 		return err
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		// Windows can refuse rename over an existing file.
-		_ = os.Remove(s.path)
-		if err2 := os.Rename(tmp, s.path); err2 != nil {
-			return err2
-		}
 	}
 	s.mu.Lock()
 	if s.version == ver {
 		s.dirty = false
 	}
 	s.mu.Unlock()
+	return nil
+}
+
+// writeDurable replaces path with data so that a crash at any point leaves
+// either the old or the new content: write + fsync a temp file, keep the
+// previous file as .bak, rename into place and fsync the directory.
+func writeDurable(path string, data []byte) error {
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if _, err := os.Stat(path); err == nil {
+		_ = os.Remove(path + ".bak")
+		if err := os.Link(path, path+".bak"); err != nil {
+			// Filesystems without hard links: fall back to a copy.
+			if old, rerr := os.ReadFile(path); rerr == nil {
+				_ = os.WriteFile(path+".bak", old, 0o600)
+			}
+		}
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		// Windows can refuse rename over an existing file.
+		_ = os.Remove(path)
+		if err2 := os.Rename(tmp, path); err2 != nil {
+			return err2
+		}
+	}
+	if dir, err := os.Open(filepath.Dir(path)); err == nil {
+		_ = dir.Sync()
+		dir.Close()
+	}
 	return nil
 }

@@ -18,10 +18,31 @@ services:
       - "2400"
       - -profiles
       - /data/profiles.json
+      # Trust X-Real-IP only from the `web` container (private docker networks).
+      - -trusted-proxy-cidrs
+      - "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
     environment:
-      JOIN_SECRET: ${JOIN_SECRET:-dev-secret-change-me}
+      # Required: compose refuses to start without it (no insecure default).
+      JOIN_SECRET: ${JOIN_SECRET:?set JOIN_SECRET in deploy/.env (openssl rand -hex 32)}
+      # Optional: previous secret, accepted for verification during rotation.
+      JOIN_SECRET_PREVIOUS: ${JOIN_SECRET_PREVIOUS:-}
+      GOGC: "300"
+      GOMEMLIMIT: ${GOMEMLIMIT:-3GiB}
     volumes:
       - profiles:/data
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 4g
+    pids_limit: 4096
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     expose:
       - "8080"
     restart: unless-stopped
@@ -33,6 +54,7 @@ services:
       - "${WEB_PORT:-8091}:80"
     depends_on:
       game:
+        # Uses the HEALTHCHECK from server/Dockerfile (GET /api/health).
         condition: service_healthy
     restart: unless-stopped
 

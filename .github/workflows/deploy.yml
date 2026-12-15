@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: production-deploy
   cancel-in-progress: false
@@ -13,9 +16,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -27,7 +31,7 @@ jobs:
           npm ci
           npm run build
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: server/go.mod
           cache: true
@@ -39,14 +43,14 @@ jobs:
           mkdir -p ../dist
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../dist/game ./cmd/game
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-dist
           path: client/dist
           if-no-files-found: error
           retention-days: 7
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-bin
           path: dist/game
@@ -56,13 +60,18 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    # Required reviewers / branch restrictions are configured in
+    # Settings -> Environments -> production (see deploy/README.md).
+    environment:
+      name: production
+      url: https://${{ vars.PUBLIC_HOST || 'leasy.fun' }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: client-dist
           path: artifacts/client
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-bin
           path: artifacts/server
@@ -153,7 +162,8 @@ jobs:
           echo "deployed $SHA"
           REMOTE
 
+      # Through Cloudflare: the origin no longer serves the game by IP.
       - name: Verify public endpoint
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-        run: curl -fsS --max-time 10 --retry 5 --retry-delay 2 "http://$VPS_HOST/api/health"
+          PUBLIC_HOST: ${{ vars.PUBLIC_HOST || 'leasy.fun' }}
+        run: curl -fsS --max-time 10 --retry 5 --retry-delay 2 --retry-all-errors "https://${PUBLIC_HOST}/api/health"

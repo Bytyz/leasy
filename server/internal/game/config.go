@@ -37,6 +37,27 @@ type Config struct {
 
 	FoodDensity float64 // world units^2 per food pellet
 	ViewRadius  float64
+
+	// Anti-cheat for client eat requests: the pellet must touch the server
+	// head path of the last EatHistoryTicks ticks or the next EatLeadTicks
+	// ticks of straight travel, plus EatSlack world units.
+	EatSlack        float64
+	EatHistoryTicks int
+	EatLeadTicks    int
+	EatRatePerSec   float64 // token bucket for MsgEat per player
+
+	// DisconnectGrace: a live snake whose connection dropped keeps moving
+	// straight for this many seconds. Reconnecting with the same profile
+	// resumes it; otherwise it dies like any other snake (corpse + stats).
+	DisconnectGrace float64
+	// IdleKick: dead players who stay in the menu longer than this many
+	// seconds are disconnected so they do not hold an arena slot.
+	IdleKick float64
+	// MaxVisibleSnakes caps remote snakes per snapshot; snakes closer than
+	// DangerRadius are always sent regardless of the byte budget.
+	MaxVisibleSnakes int
+	DangerRadius     float64
+	SnapshotBudget   int // soft byte budget per snapshot for snake bodies
 }
 
 func DefaultConfig() Config {
@@ -45,7 +66,7 @@ func DefaultConfig() Config {
 		TickRate:     30,
 		SnapshotRate: 10,
 
-		ArenaRadius: 10000,
+		ArenaRadius: 16000,
 		// Total AI snakes, split evenly between medium, smart and pro.
 		Bots: 150,
 
@@ -67,6 +88,18 @@ func DefaultConfig() Config {
 
 		FoodDensity: 28000,
 		ViewRadius:  2200,
+
+		EatSlack:        4,
+		EatHistoryTicks: 8,
+		EatLeadTicks:    3,
+		EatRatePerSec:   40,
+
+		DisconnectGrace: 5,
+		IdleKick:        120,
+
+		MaxVisibleSnakes: 48,
+		DangerRadius:     700,
+		SnapshotBudget:   4500,
 	}
 }
 
@@ -107,6 +140,15 @@ func (c Config) Validate() error {
 	if c.StopDuration < 0 || c.StopCooldown < 0 {
 		return fmt.Errorf("invalid stop settings")
 	}
+	if c.EatSlack < 0 || c.EatHistoryTicks < 1 || c.EatLeadTicks < 0 || c.EatRatePerSec <= 0 {
+		return fmt.Errorf("invalid eat validation settings")
+	}
+	if c.DisconnectGrace < 0 || c.IdleKick <= 0 {
+		return fmt.Errorf("invalid disconnect settings")
+	}
+	if c.MaxVisibleSnakes < 1 || c.DangerRadius <= 0 || c.SnapshotBudget < 512 {
+		return fmt.Errorf("invalid snapshot visibility settings")
+	}
 	return nil
 }
 
@@ -124,6 +166,14 @@ func (c Config) StopCooldownTicks() uint64 {
 	n := int(math.Round(c.StopCooldown * float64(c.TickRate)))
 	if n < 1 {
 		n = 1
+	}
+	return uint64(n)
+}
+
+func (c Config) secondsToTicks(sec float64) uint64 {
+	n := int(math.Round(sec * float64(c.TickRate)))
+	if n < 0 {
+		n = 0
 	}
 	return uint64(n)
 }

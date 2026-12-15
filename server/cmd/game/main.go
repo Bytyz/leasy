@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	_ "net/http/pprof"
@@ -33,6 +34,11 @@ func main() {
 	profilePath := flag.String("profiles", "data/profiles.json", "profile store path (empty = memory only)")
 	secretFile := flag.String("secret-file", "data/join.secret", "stable HMAC secret file when JOIN_SECRET is not set (empty = random per process)")
 	pprofAddr := flag.String("pprof-addr", "", "optional pprof listen address, e.g. 127.0.0.1:6060")
+	tOpts := transport.DefaultOptions()
+	trustedProxies := flag.String("trusted-proxy-cidrs", "127.0.0.0/8,::1/128", "peers allowed to set X-Real-IP (comma-separated CIDRs)")
+	allowedOrigins := flag.String("allowed-origins", "", "extra WebSocket Origin host patterns, comma-separated (same-origin is always allowed)")
+	flag.IntVar(&tOpts.MaxConnsPerIP, "max-conns-per-ip", tOpts.MaxConnsPerIP, "concurrent sockets per client IP (0 = unlimited)")
+	flag.IntVar(&tOpts.JoinsPerMinute, "joins-per-minute", tOpts.JoinsPerMinute, "join requests per client IP per minute (0 = unlimited)")
 	flag.Parse()
 
 	if err := cfg.Validate(); err != nil {
@@ -62,7 +68,7 @@ func main() {
 		}()
 	}
 
-	secret := []byte(os.Getenv("JOIN_SECRET"))
+	secret := []byte(strings.TrimSpace(os.Getenv("JOIN_SECRET")))
 	if len(secret) == 0 && *secretFile != "" {
 		var err error
 		secret, err = loadOrCreateSecret(*secretFile)
@@ -71,7 +77,31 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	api := transport.New(arena, logger, secret, profileStore)
+	if len(secret) > 0 {
+		if err := checkSecret(secret); err != nil {
+			logger.Error("refusing to start with a weak JOIN_SECRET", "err", err)
+			os.Exit(1)
+		}
+	}
+	tOpts.Secret = secret
+	if prev := strings.TrimSpace(os.Getenv("JOIN_SECRET_PREVIOUS")); prev != "" {
+		if err := checkSecret([]byte(prev)); err != nil {
+			logger.Error("refusing a weak JOIN_SECRET_PREVIOUS", "err", err)
+			os.Exit(1)
+		}
+		tOpts.PreviousSecret = []byte(prev)
+		logger.Info("secret rotation: tokens signed with JOIN_SECRET_PREVIOUS are still accepted")
+	}
+	if tOpts.TrustedProxies, err = transport.ParseCIDRs(*trustedProxies); err != nil {
+		logger.Error("bad -trusted-proxy-cidrs", "err", err)
+		os.Exit(1)
+	}
+	for _, o := range strings.Split(*allowedOrigins, ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			tOpts.AllowedOrigins = append(tOpts.AllowedOrigins, o)
+		}
+	}
+	api := transport.New(arena, logger, profileStore, tOpts)
 	httpServer := &http.Server{
 		Addr:              *addr,
 		Handler:           api.Handler(),
@@ -102,6 +132,20 @@ func main() {
 		logger.Error("final profile flush failed", "err", err)
 	}
 	logger.Info("server stopped")
+}
+
+// checkSecret rejects secrets that would let anyone forge join/profile tokens.
+func checkSecret(secret []byte) error {
+	if len(secret) < 32 {
+		return fmt.Errorf("secret is %d bytes, need at least 32 (openssl rand -hex 32)", len(secret))
+	}
+	lower := strings.ToLower(string(secret))
+	for _, weak := range []string{"change-me", "changeme", "dev-secret", "replace-with", "secret-here", "example"} {
+		if strings.Contains(lower, weak) {
+			return fmt.Errorf("secret looks like a placeholder (%q)", weak)
+		}
+	}
+	return nil
 }
 
 func loadOrCreateSecret(path string) ([]byte, error) {

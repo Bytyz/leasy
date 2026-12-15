@@ -1,7 +1,7 @@
 import './styles.css';
 import { AudioManager } from './game/audio';
 import { Game } from './game/game';
-import { GameClient } from './net/client';
+import { GameClient, OUTDATED_MESSAGE } from './net/client';
 import type { Welcome } from './net/protocol';
 import { UI, type ProfileStats, type RecordEntry } from './ui';
 
@@ -20,6 +20,13 @@ let touchBoost = false;
 let activeTouch: number | null = null;
 let profileStats: ProfileStats = { bestScore: 0, games: 0, kills: 0 };
 let deathUiTimer: number | null = null;
+// Last identity used to play, for automatic reconnects after a dropped socket
+// (Cloudflare restarts, network blips). The server keeps the snake alive for a
+// few seconds and resumes it when the same profile reconnects.
+let lastPlay: { name: string; skin: number } | null = null;
+let reconnectAttempt = 0;
+let reconnectTimer: number | null = null;
+const RECONNECT_DELAYS_MS = [300, 1000, 2500];
 
 function readStored(key: string): string | null {
   try {
@@ -168,12 +175,17 @@ function makeClient(): GameClient {
       ui.showMenu(message, true);
       void loadRecords();
     },
-    onClose(reason) {
+    onClose(reason, retryable) {
       if (client !== self) return;
       client = null;
       connecting = false;
-      clearDeathUiTimer();
       audio.setBoosting(false);
+      // Only a live snake is worth resuming; on the death screen show the menu.
+      if (retryable && lastPlay && !game.isDead && reconnectAttempt < RECONNECT_DELAYS_MS.length) {
+        scheduleReconnect();
+        return;
+      }
+      clearDeathUiTimer();
       game.markDead();
       ui.showMenu(reason || 'Connection lost', true);
       void loadRecords();
@@ -182,8 +194,47 @@ function makeClient(): GameClient {
   return self;
 }
 
+function scheduleReconnect(): void {
+  const delay = RECONNECT_DELAYS_MS[reconnectAttempt];
+  reconnectAttempt++;
+  ui.toast('Connection lost, reconnecting…');
+  if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = null;
+    if (!lastPlay || client) return;
+    void reconnect(lastPlay.name, lastPlay.skin);
+  }, delay);
+}
+
+async function reconnect(name: string, skin: number): Promise<void> {
+  if (connecting) return;
+  connecting = true;
+  const next = makeClient();
+  client = next;
+  try {
+    await next.connect(name, skin, readStored(PROFILE_TOKEN_KEY) ?? '');
+    saveProfile(next);
+    reconnectAttempt = 0;
+  } catch (error) {
+    if (client === next) client = null;
+    connecting = false;
+    next.close();
+    const message = error instanceof Error ? error.message : 'Could not connect';
+    if (message !== OUTDATED_MESSAGE && reconnectAttempt < RECONNECT_DELAYS_MS.length) {
+      scheduleReconnect();
+      return;
+    }
+    clearDeathUiTimer();
+    game.markDead();
+    ui.showMenu(message, true);
+    void loadRecords();
+  }
+}
+
 async function play(name: string, skin: number): Promise<void> {
   if (connecting) return;
+  lastPlay = { name, skin };
+  reconnectAttempt = 0;
   clearDeathUiTimer();
   ui.hideDeath();
   audio.ensure();
@@ -220,6 +271,11 @@ function respawn(): void {
 }
 
 function exitToMenu(): void {
+  lastPlay = null;
+  if (reconnectTimer !== null) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   clearDeathUiTimer();
   audio.ensure();
   audio.click();

@@ -241,6 +241,8 @@ export class Game {
       }
     }
 
+    // After a lost snapshot the server restarts the food diff from scratch.
+    if (snapshot.foodReset) this.clearFood();
     for (const food of snapshot.foodAdds) {
       if (this.foodSprites.has(food.id)) continue;
       const sprite = new Sprite(this.foodTexture!);

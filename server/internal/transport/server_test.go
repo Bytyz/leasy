@@ -1,0 +1,234 @@
+package transport
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"leasy/server/internal/game"
+	"leasy/server/internal/profiles"
+	"leasy/server/internal/protocol"
+)
+
+func testServer(t *testing.T, opts Options) (*httptest.Server, *Server) {
+	t.Helper()
+	cfg := game.DefaultConfig()
+	cfg.Bots = 0
+	cfg.ArenaRadius = 2000
+	cfg.Seed = 1
+	arena := game.NewArena(cfg, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go arena.Run(ctx)
+	store, _ := profiles.New("", nil)
+	if opts.Secret == nil {
+		opts.Secret = []byte("0123456789abcdef0123456789abcdef")
+	}
+	srv := New(arena, nil, store, opts)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts, srv
+}
+
+func postJoin(t *testing.T, url string) (joinResponse, int) {
+	t.Helper()
+	resp, err := http.Post(url+"/api/join", "application/json", strings.NewReader(`{"name":"T","skin":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out joinResponse
+	if resp.StatusCode == http.StatusOK {
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+	}
+	return out, resp.StatusCode
+}
+
+func hello(token string, version uint8) []byte {
+	w := protocol.New(protocol.MsgHello)
+	w.U8(version)
+	w.Str16(token)
+	return w.B
+}
+
+func dial(t *testing.T, url string) *websocket.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(url, "http")+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func readType(t *testing.T, c *websocket.Conn, want byte) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for {
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			t.Fatalf("waiting for 0x%x: %v", want, err)
+		}
+		if len(data) > 0 && data[0] == want {
+			return data
+		}
+	}
+}
+
+func TestHelloFlowAndSingleUseToken(t *testing.T) {
+	ts, _ := testServer(t, DefaultOptions())
+	join, code := postJoin(t, ts.URL)
+	if code != http.StatusOK || join.ProtocolVersion != protocol.ProtocolVersion {
+		t.Fatalf("join status %d, %+v", code, join)
+	}
+	c := dial(t, ts.URL)
+	defer c.CloseNow()
+	if err := c.Write(context.Background(), websocket.MessageBinary, hello(join.Token, protocol.ProtocolVersion)); err != nil {
+		t.Fatal(err)
+	}
+	welcome := readType(t, c, protocol.MsgWelcome)
+	if id := binary.LittleEndian.Uint32(welcome[1:5]); id != join.PlayerID {
+		t.Fatalf("welcome id %d, want %d", id, join.PlayerID)
+	}
+	if welcome[len(welcome)-1] != protocol.ProtocolVersion {
+		t.Fatal("welcome does not announce the protocol version")
+	}
+	readType(t, c, protocol.MsgSnapshot)
+
+	// Replaying the same token on a second socket must fail.
+	c2 := dial(t, ts.URL)
+	defer c2.CloseNow()
+	_ = c2.Write(context.Background(), websocket.MessageBinary, hello(join.Token, protocol.ProtocolVersion))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, _, err := c2.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("replayed token not rejected: %v", err)
+	}
+	// ... and the first session keeps receiving snapshots.
+	readType(t, c, protocol.MsgSnapshot)
+}
+
+func TestOutdatedClientGetsReloadMessage(t *testing.T) {
+	ts, _ := testServer(t, DefaultOptions())
+	join, _ := postJoin(t, ts.URL)
+	c := dial(t, ts.URL)
+	defer c.CloseNow()
+	// An old client sends an input frame first.
+	_ = c.Write(context.Background(), websocket.MessageBinary, []byte{protocol.MsgInput, 1, 0, 0, 0, 0, 0, 0, 0, 0})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, _, err := c.Read(ctx)
+	var ce websocket.CloseError
+	if !asCloseError(err, &ce) || ce.Code != websocket.StatusPolicyViolation || ce.Reason != outdatedText {
+		t.Fatalf("old client close = %v", err)
+	}
+	_ = join
+}
+
+func asCloseError(err error, ce *websocket.CloseError) bool {
+	return errors.As(err, ce)
+}
+
+func TestJoinRequiresJSONAndIsRateLimited(t *testing.T) {
+	opts := DefaultOptions()
+	opts.JoinsPerMinute = 6 // burst 5
+	ts, _ := testServer(t, opts)
+	resp, err := http.Post(ts.URL+"/api/join", "text/plain", bytes.NewReader([]byte(`{}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnsupportedMediaType {
+		t.Fatalf("text/plain join status = %d", resp.StatusCode)
+	}
+	limited := false
+	for i := 0; i < 10; i++ {
+		if _, code := postJoin(t, ts.URL); code == http.StatusTooManyRequests {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("join flood was not rate limited")
+	}
+}
+
+func TestConnectionCapPerIP(t *testing.T) {
+	opts := DefaultOptions()
+	opts.MaxConnsPerIP = 2
+	ts, _ := testServer(t, opts)
+	var conns []*websocket.Conn
+	for i := 0; i < 2; i++ {
+		conns = append(conns, dial(t, ts.URL))
+	}
+	defer func() {
+		for _, c := range conns {
+			c.CloseNow()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("third connection from one IP allowed: err=%v resp=%v", err, resp)
+	}
+}
+
+func TestCrossOriginSocketRejected(t *testing.T) {
+	ts, _ := testServer(t, DefaultOptions())
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	h := http.Header{}
+	h.Set("Origin", "https://evil.example")
+	_, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: h})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin socket accepted: err=%v", err)
+	}
+}
+
+func TestClientIPTrustsOnlyConfiguredProxies(t *testing.T) {
+	s := &Server{opts: DefaultOptions()}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("X-Real-IP", "203.0.113.7")
+	r.RemoteAddr = "127.0.0.1:5555"
+	if got := s.clientIP(r); got != netip.MustParseAddr("203.0.113.7") {
+		t.Fatalf("trusted proxy header ignored: %v", got)
+	}
+	r.RemoteAddr = "198.51.100.9:5555"
+	if got := s.clientIP(r); got != netip.MustParseAddr("198.51.100.9") {
+		t.Fatalf("spoofed X-Real-IP from untrusted peer honoured: %v", got)
+	}
+}
+
+func TestPreviousSecretAcceptedDuringRotation(t *testing.T) {
+	old := &Server{secret: []byte("old-secret-old-secret-old-secret")}
+	tok := old.issueProfileToken(77)
+	rotated := &Server{secret: []byte("new-secret-new-secret-new-secret"), prevSecret: old.secret}
+	if id, err := rotated.verifyProfileToken(tok); err != nil || id != 77 {
+		t.Fatalf("old token rejected during rotation: %v", err)
+	}
+	fresh := &Server{secret: rotated.secret}
+	if _, err := fresh.verifyProfileToken(tok); err == nil {
+		t.Fatal("old token accepted after rotation finished")
+	}
+}
+
+func TestNonceSingleUse(t *testing.T) {
+	var n nonceStore
+	exp := time.Now().Add(time.Minute).Unix()
+	if !n.consume("abc", exp) || n.consume("abc", exp) {
+		t.Fatal("nonce reuse not detected")
+	}
+}

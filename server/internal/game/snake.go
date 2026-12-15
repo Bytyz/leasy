@@ -32,6 +32,18 @@ type Snake struct {
 	// ability can be used again starting at tick StopReadyAt.
 	StopUntil   uint64
 	StopReadyAt uint64
+
+	// slot is the snake's index in Arena.order for the current tick; removed
+	// marks snakes deleted mid-tick so stale order/grid entries are skipped.
+	slot    int32
+	removed bool
+	// ident changes whenever the public identity (name/skin) of this ID may
+	// have changed, telling snapshot encoders to resend it.
+	ident uint32
+	// bbMin/bbMax bound the body spine; refreshed whenever it is indexed.
+	bbMin, bbMax Vec2
+	// lod caches the simplified body outline per detail level for one tick.
+	lod [lodLevels]bodyLOD
 }
 
 func (a *Arena) snakeStopped(s *Snake) bool {
@@ -190,6 +202,8 @@ func (a *Arena) newSnake(id uint32, name string, skin uint8, isBot bool, pos Vec
 		Mass:         mass,
 		SpawnTick:    a.tick,
 		ProtectUntil: a.tick + uint64(a.cfg.TickRate*3), // 3 seconds of ghost spawn protection
+		slot:         -1,
+		ident:        a.nextIdent(),
 	}
 	segments := a.segmentCountForMass(mass)
 	spacing := a.spacingForMass(mass)

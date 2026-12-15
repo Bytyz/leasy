@@ -1,0 +1,517 @@
+package game
+
+import (
+	"math"
+	"runtime"
+	"slices"
+	"sync"
+	"sync/atomic"
+
+	"leasy/server/internal/protocol"
+)
+
+// ---- per-viewer sync state ----
+
+// foodSub is what a viewer knows about one food cell.
+type foodSub struct {
+	version uint32
+	seen    uint32   // viewer snapshot counter when the cell was last in view
+	ids     []uint32 // sorted pellet IDs the viewer has
+}
+
+// knownSnake records which identity (name/skin) of a snake ID the viewer has.
+type knownSnake struct {
+	ident uint32
+	seen  uint32
+}
+
+// snapEncoder holds all scratch state for building snapshots. There is one per
+// worker goroutine; nothing in it is shared, which is what lets snapshots be
+// encoded in parallel.
+type snapEncoder struct {
+	cand    []renderSnake
+	pellets []*Food
+	adds    []*Food
+	removes []uint32
+	lod     lodScratch
+
+	sent, bytes, dropped, resyncs uint64
+}
+
+type renderSnake struct {
+	snake *Snake
+	dist  float64 // squared distance from the viewer to the nearest body point
+	level int
+	pts   []uint16
+}
+
+func newSnapEncoder() *snapEncoder {
+	return &snapEncoder{
+		cand:    make([]renderSnake, 0, 64),
+		pellets: make([]*Food, 0, 256),
+		adds:    make([]*Food, 0, 512),
+		removes: make([]uint32, 0, 512),
+	}
+}
+
+func (a *Arena) encoderCount() int {
+	n := runtime.GOMAXPROCS(0)
+	if n < 1 {
+		n = 1
+	}
+	if n > 64 {
+		n = 64
+	}
+	return n
+}
+
+// ---- dispatch ----
+
+// sendSnapshots encodes and queues snapshots for every player due this tick.
+// The world is read-only during this phase, so viewers are split across
+// workers; each player is touched by exactly one worker.
+func (a *Arena) sendSnapshots() {
+	every := uint64(a.snapshotEvery)
+	due := a.dueScratch[:0]
+	for _, p := range a.players {
+		if p.Conn != nil && a.tick%every == p.SnapshotOffset%every {
+			due = append(due, p)
+		}
+	}
+	a.dueScratch = due
+	if len(due) == 0 {
+		return
+	}
+	const chunk = 16
+	workers := (len(due) + chunk - 1) / chunk
+	if workers > len(a.encoders) {
+		workers = len(a.encoders)
+	}
+	if workers <= 1 {
+		enc := a.encoders[0]
+		for _, p := range due {
+			a.sendSnapshotWith(p, enc)
+		}
+	} else {
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			enc := a.encoders[w]
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					start := int(next.Add(chunk)) - chunk
+					if start >= len(due) {
+						return
+					}
+					end := min(start+chunk, len(due))
+					for _, p := range due[start:end] {
+						a.sendSnapshotWith(p, enc)
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	clear(a.dueScratch)
+	a.collectEncoderStats()
+}
+
+func (a *Arena) collectEncoderStats() {
+	for _, enc := range a.encoders {
+		a.snapshotsSent += enc.sent
+		a.snapshotBytes += enc.bytes
+		a.snapshotsDropped += enc.dropped
+		a.foodResyncs += enc.resyncs
+		enc.sent, enc.bytes, enc.dropped, enc.resyncs = 0, 0, 0, 0
+	}
+}
+
+// sendSnapshot is the single-threaded entry point used outside the snapshot
+// phase (join, respawn, resume).
+func (a *Arena) sendSnapshot(p *Player) bool {
+	ok := a.sendSnapshotWith(p, a.encoders[0])
+	a.collectEncoderStats()
+	return ok
+}
+
+func (a *Arena) sendSnapshotWith(p *Player, enc *snapEncoder) bool {
+	if p.Conn == nil {
+		return false
+	}
+	msg := a.encodeSnapshot(p, enc)
+	if p.Conn.TrySend(msg) {
+		enc.sent++
+		enc.bytes += uint64(len(msg))
+		return true
+	}
+	protocol.PutBuffer(msg)
+	enc.dropped++
+	// The food diff and identity cache inside msg were already committed to
+	// the viewer's state; resynchronize from scratch next time so the client
+	// never keeps ghost pellets or misses new ones.
+	p.needResync = true
+	return false
+}
+
+// ---- encoding ----
+
+func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
+	radius := a.cfg.ArenaRadius
+	self := a.snakes[p.ID]
+	alive := p.Alive && self != nil
+	p.snapCount++
+
+	headerFlags := uint8(0)
+	if p.needResync {
+		p.needResync = false
+		headerFlags |= protocol.SnapFoodReset
+		clear(p.foodSubs)
+		clear(p.known)
+		enc.resyncs++
+	}
+
+	var stopRemaining, stopCooldown float64
+	if self != nil {
+		if a.snakeStopped(self) {
+			stopRemaining = float64(self.StopUntil-a.tick+1) / float64(a.cfg.TickRate)
+		}
+		if self.StopReadyAt > a.tick {
+			stopCooldown = float64(self.StopReadyAt-a.tick) / float64(a.cfg.TickRate)
+		}
+	}
+
+	viewR := a.cfg.ViewRadius
+	if self != nil {
+		viewR = a.viewRadiusForMass(self.Mass)
+	}
+	enc.adds = enc.adds[:0]
+	enc.removes = enc.removes[:0]
+	enc.cand = enc.cand[:0]
+	if alive {
+		// While dead the food diff is left untouched: the client keeps a frozen
+		// view under the death overlay and the respawn snapshot fixes it up.
+		a.diffFood(p, enc, self.Head, viewR)
+		a.selectVisible(p, enc, self, viewR)
+	}
+
+	w := protocol.NewPooled(protocol.MsgSnapshot)
+	w.U32(uint32(a.tick))
+	w.U32(p.LastSeq)
+	w.F32(float32(a.arenaRadius))
+	w.F32(float32(stopRemaining))
+	w.F32(float32(stopCooldown))
+	w.U8(headerFlags)
+	count := len(enc.cand)
+	if alive {
+		count++
+	}
+	w.U16(uint16(count))
+	if alive {
+		a.writeSnake(w, p, self, nil)
+	}
+	for i := range enc.cand {
+		a.writeSnake(w, p, enc.cand[i].snake, enc.cand[i].pts)
+	}
+
+	w.U16(uint16(len(enc.adds)))
+	for _, f := range enc.adds {
+		w.U32(f.ID)
+		w.U16(protocol.Quantize(f.Pos.X, radius))
+		w.U16(protocol.Quantize(f.Pos.Y, radius))
+		w.U8(f.Color)
+		w.U8(uint8(f.Kind))
+		value := f.Value * 10
+		if value < 1 {
+			value = 1
+		} else if value > 65535 {
+			value = 65535
+		}
+		w.U16(uint16(value))
+	}
+	w.U16(uint16(len(enc.removes)))
+	for _, id := range enc.removes {
+		w.U32(id)
+	}
+
+	// Forget identities of snakes not seen for a while so the map stays small.
+	if p.snapCount%64 == 0 {
+		for id, k := range p.known {
+			if p.snapCount-k.seen > 64 {
+				delete(p.known, id)
+			}
+		}
+	}
+	return w.B
+}
+
+func (a *Arena) writeSnake(w *protocol.Writer, p *Player, s *Snake, pts []uint16) {
+	radius := a.cfg.ArenaRadius
+	flags := uint8(0)
+	if s.Boosting {
+		flags |= protocol.FlagBoost
+	}
+	isSelf := s.ID == p.ID
+	if isSelf {
+		flags |= protocol.FlagSelf
+	}
+	if a.snakeStopped(s) {
+		flags |= protocol.FlagStopped
+	}
+	k, ok := p.known[s.ID]
+	if !ok || k.ident != s.ident {
+		flags |= protocol.FlagIdentity
+	}
+	p.known[s.ID] = knownSnake{ident: s.ident, seen: p.snapCount}
+
+	w.U32(s.ID)
+	w.U8(flags)
+	if flags&protocol.FlagIdentity != 0 {
+		w.U8(s.Skin)
+		w.Str(s.Name)
+	}
+	w.F32(float32(s.Mass))
+	w.U16(protocol.Quantize(s.Head.X, radius))
+	w.U16(protocol.Quantize(s.Head.Y, radius))
+	w.U16(protocol.QuantizeAngle(s.Angle))
+	if isSelf {
+		w.U16(0) // own body is predicted by the client
+		return
+	}
+	w.U16(uint16(len(pts) / 2))
+	for _, q := range pts {
+		w.U16(q)
+	}
+}
+
+// selectVisible fills enc.cand with remote snakes for this viewer. Instead of
+// a hard "closest N" cut (which hid long bodies crossing the screen and caused
+// deaths against invisible snakes), every snake within DangerRadius is always
+// sent; farther ones are added by distance until the byte budget or the cap.
+func (a *Arena) selectVisible(p *Player, enc *snapEncoder, self *Snake, viewR float64) {
+	// Broad phase on per-snake bounding boxes (one cheap test per snake),
+	// then the exact nearest body point only for snakes that can be in view.
+	hx, hy := self.Head.X, self.Head.Y
+	r := viewR + 90
+	r2 := r * r
+	for _, s := range a.order {
+		if s == self || s.removed {
+			continue
+		}
+		nx := clamp(hx, s.bbMin.X, s.bbMax.X) - hx
+		ny := clamp(hy, s.bbMin.Y, s.bbMax.Y) - hy
+		if nx*nx+ny*ny > r2 {
+			continue
+		}
+		best := math.MaxFloat64
+		for _, q := range s.Segments {
+			dx, dy := q.X-hx, q.Y-hy
+			if d := dx*dx + dy*dy; d < best {
+				best = d
+			}
+		}
+		if best <= r2 {
+			enc.cand = append(enc.cand, renderSnake{snake: s, dist: best})
+		}
+	}
+	slices.SortFunc(enc.cand, func(x, y renderSnake) int {
+		switch {
+		case x.dist < y.dist:
+			return -1
+		case x.dist > y.dist:
+			return 1
+		}
+		return int(x.snake.ID) - int(y.snake.ID)
+	})
+
+	danger := a.cfg.DangerRadius + self.Radius(a.cfg)
+	danger2 := danger * danger
+	budget := a.cfg.SnapshotBudget
+	kept := enc.cand[:0]
+	for _, c := range enc.cand {
+		if len(kept) >= a.cfg.MaxVisibleSnakes && c.dist >= danger2 {
+			break
+		}
+		level := lodLevelForDist(c.dist)
+		pts := a.bodyPoints(c.snake, level, &enc.lod)
+		cost := 20 + len(pts)*2
+		if budget-cost < 0 && c.dist >= danger2 {
+			// Over budget: farther snakes are dropped, but try the coarsest
+			// outline before giving up on this one.
+			if level < lodLevels-1 {
+				pts = a.bodyPoints(c.snake, lodLevels-1, &enc.lod)
+				cost = 20 + len(pts)*2
+			}
+			if budget-cost < 0 {
+				break
+			}
+		}
+		budget -= cost
+		c.level = level
+		c.pts = pts
+		kept = append(kept, c)
+	}
+	enc.cand = kept
+}
+
+// diffFood brings the viewer's pellet set up to date cell by cell. Cells whose
+// version did not change since the viewer last saw them cost one map lookup;
+// only changed or newly visible cells are diffed.
+func (a *Arena) diffFood(p *Player, enc *snapEncoder, head Vec2, viewR float64) {
+	g := a.foodGrid
+	x0, x1, y0, y1 := g.span(head.X, head.Y, viewR, 0)
+	cnt := p.snapCount
+	for cy := y0; cy <= y1; cy++ {
+		for cx := x0; cx <= x1; cx++ {
+			if !g.cellTouchesCircle(cx, cy, head.X, head.Y, viewR) {
+				continue
+			}
+			idx := int32(cy*g.n + cx)
+			cell := &g.cells[idx]
+			sub := p.foodSubs[idx]
+			if sub == nil {
+				sub = &foodSub{version: cell.version}
+				p.foodSubs[idx] = sub
+				for _, f := range cell.foods {
+					enc.adds = append(enc.adds, f)
+					sub.ids = append(sub.ids, f.ID)
+				}
+				slices.Sort(sub.ids)
+			} else if sub.version != cell.version {
+				a.diffCell(enc, sub, cell)
+				sub.version = cell.version
+			}
+			sub.seen = cnt
+		}
+	}
+	for idx, sub := range p.foodSubs {
+		if sub.seen != cnt {
+			enc.removes = append(enc.removes, sub.ids...)
+			delete(p.foodSubs, idx)
+		}
+	}
+}
+
+func (a *Arena) diffCell(enc *snapEncoder, sub *foodSub, cell *foodCell) {
+	cur := append(enc.pellets[:0], cell.foods...)
+	slices.SortFunc(cur, func(x, y *Food) int {
+		switch {
+		case x.ID < y.ID:
+			return -1
+		case x.ID > y.ID:
+			return 1
+		}
+		return 0
+	})
+	old := sub.ids
+	i, j := 0, 0
+	for i < len(old) || j < len(cur) {
+		switch {
+		case j >= len(cur) || (i < len(old) && old[i] < cur[j].ID):
+			enc.removes = append(enc.removes, old[i])
+			i++
+		case i >= len(old) || cur[j].ID < old[i]:
+			enc.adds = append(enc.adds, cur[j])
+			j++
+		default:
+			i++
+			j++
+		}
+	}
+	ids := sub.ids[:0]
+	for _, f := range cur {
+		ids = append(ids, f.ID)
+	}
+	sub.ids = ids
+	clear(cur)
+	enc.pellets = cur[:0]
+}
+
+// ---- other messages ----
+
+func (a *Arena) encodeWelcome(p *Player, s *Snake) []byte {
+	w := protocol.NewCap(protocol.MsgWelcome, 512)
+	w.U32(p.ID)
+	w.U32(uint32(a.tick))
+	w.U8(uint8(a.cfg.TickRate))
+	w.U8(uint8(a.cfg.SnapshotRate))
+	w.U8(p.Skin)
+	w.Str(p.Name)
+	w.F32(float32(a.cfg.ArenaRadius))
+	w.F32(float32(a.cfg.StartMass))
+	w.F32(float32(a.cfg.MinBoostMass))
+	w.F32(float32(a.cfg.BaseSpeed))
+	w.F32(float32(a.cfg.BoostSpeed))
+	w.F32(float32(a.cfg.TurnRate))
+	w.F32(float32(a.cfg.BoostDrain))
+	w.F32(float32(a.cfg.RadiusBase))
+	w.F32(float32(a.cfg.RadiusScale))
+	w.F32(float32(a.cfg.SpacingFactor))
+	w.F32(float32(a.cfg.SegmentsPerMass))
+	w.U16(uint16(a.cfg.BaseSegments))
+	w.U16(uint16(a.cfg.MaxSegments))
+	// Current playable circle radius (the field above is the full radius used
+	// for coordinate quantization).
+	w.F32(float32(a.arenaRadius))
+	w.U8(protocol.ProtocolVersion)
+	return w.B
+}
+
+func (a *Arena) encodeLeaderboard(snakes []*Snake) []byte {
+	w := protocol.NewCap(protocol.MsgLeaderboard, 1024)
+	w.U8(uint8(len(snakes)))
+	for _, s := range snakes {
+		w.U32(s.ID)
+		w.U32(s.Score())
+		w.U16(protocol.Quantize(s.Head.X, a.cfg.ArenaRadius))
+		w.U16(protocol.Quantize(s.Head.Y, a.cfg.ArenaRadius))
+		w.Str(s.Name)
+	}
+	return w.B
+}
+
+func (a *Arena) encodeDeath(victimID, killerID, score, bestScore uint32, newRecord bool, killerName string, rank uint8) []byte {
+	w := protocol.NewCap(protocol.MsgDeath, 512)
+	w.U32(victimID)
+	w.U32(killerID)
+	w.U32(score)
+	w.U32(bestScore)
+	if newRecord {
+		w.U8(1)
+	} else {
+		w.U8(0)
+	}
+	w.Str(killerName)
+	// Appended after killerName so older clients can still parse the message.
+	w.U8(rank)
+	return w.B
+}
+
+func (a *Arena) encodeRemoteDeath(snakeID uint32) []byte {
+	w := protocol.NewCap(protocol.MsgRemoteDeath, 8)
+	w.U32(snakeID)
+	return w.B
+}
+
+func encodeError(code uint8, message string) []byte {
+	w := protocol.New(protocol.MsgError)
+	w.U8(code)
+	w.Str(message)
+	return w.B
+}
+
+// remoteDeathAudience reports whether viewer vs could plausibly see any part
+// of the dying snake d (head, middle or tail inside its view radius).
+func (a *Arena) remoteDeathAudience(vs *Snake, d *Snake) bool {
+	r := a.viewRadiusForMass(vs.Mass) + 200
+	r2 := r * r
+	if dist2(vs.Head, d.Head) <= r2 {
+		return true
+	}
+	n := len(d.Segments)
+	if n == 0 {
+		return false
+	}
+	return dist2(vs.Head, d.Segments[n/2]) <= r2 || dist2(vs.Head, d.Segments[n-1]) <= r2
+}

@@ -12,39 +12,52 @@ type Session struct {
 	Name string
 	Skin uint8
 
-	Send chan []byte
-	Done chan struct{}
+	Send  chan []byte
+	Done  chan struct{}
+	Input game.InputSlot
 
 	closeOnce sync.Once
 	onClose   func()
 
-	windowStart time.Time
-	windowCount int
+	// token bucket for inbound messages
+	tokens float64
+	last   time.Time
 }
+
+const (
+	sessionMsgRate  = 120.0 // sustained messages per second
+	sessionMsgBurst = 180.0
+)
 
 func newSession(id uint32, name string, skin uint8, onClose func()) *Session {
 	return &Session{
-		ID:          id,
-		Name:        name,
-		Skin:        skin,
-		Send:        make(chan []byte, 32),
-		Done:        make(chan struct{}),
-		onClose:     onClose,
-		windowStart: time.Now(),
+		ID:      id,
+		Name:    name,
+		Skin:    skin,
+		Send:    make(chan []byte, 32),
+		Done:    make(chan struct{}),
+		onClose: onClose,
+		tokens:  sessionMsgBurst,
+		last:    time.Now(),
 	}
 }
 
 func (s *Session) TrySend(data []byte) bool {
 	select {
-	case s.Send <- data:
-		return true
 	case <-s.Done:
 		return false
+	default:
+	}
+	select {
+	case s.Send <- data:
+		return true
 	default:
 		return false
 	}
 }
 
+// Close is idempotent and never blocks (onClose only queues a leave), so it
+// is safe to call from the arena goroutine.
 func (s *Session) Close() {
 	s.closeOnce.Do(func() {
 		close(s.Done)
@@ -54,15 +67,20 @@ func (s *Session) Close() {
 	})
 }
 
-// AllowMessage is a simple per-session message rate limit. Input at 30 Hz
-// plus pings leaves plenty of headroom under 120 messages per second.
+// AllowMessage is a per-session token bucket. Input (only sent on change,
+// ≤ 30 Hz), pings and eat requests stay well under it; a client that keeps
+// exceeding it is disconnected.
 func (s *Session) AllowMessage(now time.Time) bool {
-	if now.Sub(s.windowStart) >= time.Second {
-		s.windowStart = now
-		s.windowCount = 0
+	s.tokens += now.Sub(s.last).Seconds() * sessionMsgRate
+	if s.tokens > sessionMsgBurst {
+		s.tokens = sessionMsgBurst
 	}
-	s.windowCount++
-	return s.windowCount <= 120
+	s.last = now
+	if s.tokens < 1 {
+		return false
+	}
+	s.tokens--
+	return true
 }
 
 var _ game.Conn = (*Session)(nil)

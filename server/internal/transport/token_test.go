@@ -67,10 +67,14 @@ func TestTokenTypesAreNotInterchangeable(t *testing.T) {
 
 func TestSanitizeName(t *testing.T) {
 	cases := map[string]string{
-		"":                  "Snake",
-		"  Vasya  ":         "Vasya",
-		"a\nb":              "ab",
-		"12345678901234567": "1234567890123456",
+		"":                          "Snake",
+		"  Vasya  ":                 "Vasya",
+		"a\nb":                      "ab",
+		"12345678901234567":         "1234567890123456",
+		"a\u200eb\u061cc":           "abc",           // bidi marks
+		"x\u200dy":                  "xy",            // zero-width joiner
+		"z\u0301\u0301\u0301\u0301": "z\u0301\u0301", // Zalgo stacking capped
+		"\u0301abc":                 "abc",           // leading combining mark
 	}
 	for in, want := range cases {
 		if got := sanitizeName(in); got != want {

@@ -1,11 +1,15 @@
 import {
+  PROTOCOL_VERSION,
   decodeServerMessage,
   encodeEat,
+  encodeHello,
   encodeInput,
   encodePing,
   encodeRespawn,
   encodeStop,
+  quantizeInputAngle,
   type Death,
+  type IdentityCache,
   type Leaderboard,
   type Snapshot,
   type Welcome,
@@ -19,7 +23,8 @@ export interface NetCallbacks {
   onRemoteDeath(id: number): void;
   onPong(rtt: number): void;
   onError(message: string): void;
-  onClose(reason: string): void;
+  /** retryable: the socket dropped unexpectedly and reconnecting may help. */
+  onClose(reason: string, retryable: boolean): void;
 }
 
 interface JoinResponse {
@@ -27,6 +32,7 @@ interface JoinResponse {
   playerId: number;
   wsPath: string;
   profileToken: string;
+  protocolVersion?: number;
   profile: {
     bestScore: number;
     games: number;
@@ -40,17 +46,30 @@ export interface ProfileStats {
   kills: number;
 }
 
+export const OUTDATED_MESSAGE = 'Game updated, please reload the page';
+
+/** WebSocket close codes after which reconnecting cannot help. */
+const FATAL_CLOSE_CODES = new Set([1008 /* policy */, 1003 /* unsupported */]);
+
+// Input is sent when it changes, and at least this often as a heartbeat.
+const INPUT_CHECK_MS = 33;
+const INPUT_HEARTBEAT_MS = 250;
+const ANGLE_EPSILON = 24; // in 1/65536 turns (~0.13°)
+
 export class GameClient {
   private ws: WebSocket | null = null;
   private callbacks: NetCallbacks;
   private seq = 0;
   private angle = 0;
   private boost = false;
+  private sentAngleQ = -1;
+  private sentBoost = false;
+  private sentAt = 0;
   private inputTimer: number | null = null;
   private pingTimer: number | null = null;
   private manualClose = false;
-  private gotWelcome = false;
   private fatalMessage = '';
+  private identities: IdentityCache = new Map();
 
   playerId = 0;
   arenaRadius = 10000;
@@ -70,53 +89,59 @@ export class GameClient {
     });
     if (!response.ok) {
       const text = await response.text();
-      throw new Error(text || `join failed: ${response.status}`);
+      throw new Error(response.status === 429 ? 'Too many attempts, wait a few seconds' : text || `join failed: ${response.status}`);
     }
     const join = (await response.json()) as JoinResponse;
+    if (join.protocolVersion !== undefined && join.protocolVersion !== PROTOCOL_VERSION) {
+      throw new Error(OUTDATED_MESSAGE);
+    }
     this.playerId = join.playerId;
     this.profileToken = join.profileToken || '';
     this.profile = join.profile ?? { bestScore: 0, games: 0, kills: 0 };
 
+    // The token is not put in the URL (it would land in proxy logs); it is
+    // the first frame on the socket instead.
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-    const url = `${scheme}://${location.host}${join.wsPath}?token=${encodeURIComponent(join.token)}`;
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(`${scheme}://${location.host}${join.wsPath}`);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
     this.manualClose = false;
-    this.gotWelcome = false;
     this.fatalMessage = '';
-
-    ws.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) {
-        this.handleMessage(event.data);
-      }
-    };
-    ws.onclose = (event) => {
-      this.connected = false;
-      this.stopTimers();
-      if (!this.manualClose) {
-        const reason = event.reason || (event.wasClean ? 'Connection closed' : 'Connection lost');
-        this.callbacks.onClose(reason);
-      }
-    };
-    ws.onerror = () => {
-      // onclose carries the user-facing reason
-    };
+    this.identities = new Map();
 
     await new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error('Server is not responding')), 10000);
-      const check = () => {
-        if (this.gotWelcome) {
-          window.clearTimeout(timeout);
-          resolve();
-        } else if (this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) {
-          window.setTimeout(check, 50);
-        } else {
-          window.clearTimeout(timeout);
-          reject(new Error(this.fatalMessage || 'Could not connect'));
+      let settled = false;
+      const timeout = window.setTimeout(() => finish(new Error('Server is not responding')), 10000);
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeout);
+        if (error) reject(error);
+        else resolve();
+      };
+      ws.onopen = () => ws.send(encodeHello(join.token));
+      ws.onmessage = (event) => {
+        if (event.data instanceof ArrayBuffer) {
+          const kind = this.handleMessage(event.data);
+          if (kind === 'welcome') finish();
+          else if (kind === 'error') finish(new Error(this.fatalMessage || 'Could not connect'));
         }
       };
-      window.setTimeout(check, 50);
+      ws.onerror = () => {
+        // onclose carries the user-facing reason
+      };
+      ws.onclose = (event) => {
+        this.connected = false;
+        this.stopTimers();
+        if (!settled) {
+          finish(new Error(this.fatalMessage || event.reason || 'Could not connect'));
+          return;
+        }
+        if (!this.manualClose) {
+          const reason = event.reason || (event.wasClean ? 'Connection closed' : 'Connection lost');
+          this.callbacks.onClose(reason, !FATAL_CLOSE_CODES.has(event.code) && !this.fatalMessage);
+        }
+      };
     });
   }
 
@@ -145,19 +170,18 @@ export class GameClient {
     this.ws = null;
   }
 
-  private handleMessage(buffer: ArrayBuffer): void {
+  private handleMessage(buffer: ArrayBuffer): string | null {
     let message;
     try {
-      message = decodeServerMessage(buffer, this.arenaRadius);
+      message = decodeServerMessage(buffer, this.arenaRadius, this.identities);
     } catch {
-      return;
+      return null;
     }
-    if (!message) return;
+    if (!message) return null;
     switch (message.type) {
       case 'welcome':
         this.playerId = message.playerId;
         this.arenaRadius = message.arenaRadius;
-        this.gotWelcome = true;
         this.connected = true;
         this.callbacks.onWelcome(message);
         this.startTimers();
@@ -184,14 +208,29 @@ export class GameClient {
         this.ws?.close();
         break;
     }
+    return message.type;
+  }
+
+  /** Sends steering only when it changed, plus a slow heartbeat. */
+  private flushInput(): void {
+    const now = performance.now();
+    const q = quantizeInputAngle(this.angle);
+    let diff = Math.abs(q - this.sentAngleQ);
+    diff = Math.min(diff, 65536 - diff);
+    const changed = this.sentAngleQ < 0 || diff >= ANGLE_EPSILON || this.boost !== this.sentBoost;
+    if (!changed && now - this.sentAt < INPUT_HEARTBEAT_MS) return;
+    this.seq = (this.seq + 1) >>> 0;
+    if (this.send(encodeInput(this.seq, this.angle, this.boost))) {
+      this.sentAngleQ = q;
+      this.sentBoost = this.boost;
+      this.sentAt = now;
+    }
   }
 
   private startTimers(): void {
     this.stopTimers();
-    this.inputTimer = window.setInterval(() => {
-      this.seq++;
-      this.send(encodeInput(this.seq, this.angle, this.boost));
-    }, 33);
+    this.sentAngleQ = -1;
+    this.inputTimer = window.setInterval(() => this.flushInput(), INPUT_CHECK_MS);
     this.pingTimer = window.setInterval(() => {
       this.send(encodePing(performance.now()));
     }, 1000);
@@ -208,9 +247,11 @@ export class GameClient {
     }
   }
 
-  private send(data: Uint8Array): void {
+  private send(data: Uint8Array): boolean {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(data);
+      return true;
     }
+    return false;
   }
 }

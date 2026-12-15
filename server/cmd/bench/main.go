@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
+	"runtime/pprof"
 	"sync/atomic"
 	"time"
 
 	"leasy/server/internal/game"
+	"leasy/server/internal/protocol"
 )
 
 type discardConn struct {
@@ -23,6 +26,9 @@ type discardConn struct {
 func (c *discardConn) TrySend(data []byte) bool {
 	c.messages.Add(1)
 	c.bytes.Add(uint64(len(data)))
+	if protocol.IsPooled(data) {
+		protocol.PutBuffer(data) // what the real connection writer does
+	}
 	return true
 }
 
@@ -33,7 +39,18 @@ func main() {
 	radius := flag.Float64("arena-radius", 16000, "arena radius")
 	duration := flag.Duration("duration", 15*time.Second, "measurement duration")
 	inputRate := flag.Int("input-rate", 30, "input messages per player per second")
+	cpuProfile := flag.String("cpuprofile", "", "write a CPU profile here (usable as cmd/game/default.pgo)")
 	flag.Parse()
+	if *cpuProfile != "" {
+		f, err := os.Create(*cpuProfile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := pprof.StartCPUProfile(f); err != nil {
+			log.Fatal(err)
+		}
+		defer pprof.StopCPUProfile()
+	}
 
 	cfg := game.DefaultConfig()
 	cfg.MaxPlayers = *players
@@ -48,15 +65,18 @@ func main() {
 	go arena.Run(ctx)
 
 	conns := make([]*discardConn, *players)
+	inputs := make([]*game.InputSlot, *players)
 	for i := 0; i < *players; i++ {
 		conn := &discardConn{}
 		conns[i] = conn
+		inputs[i] = &game.InputSlot{}
 		arena.Post(game.Event{
-			Type: game.EventJoin,
-			ID:   uint32(i + 1),
-			Name: fmt.Sprintf("Bench %d", i+1),
-			Skin: uint8(i % game.SkinCount),
-			Conn: conn,
+			Type:  game.EventJoin,
+			ID:    uint32(i + 1),
+			Name:  fmt.Sprintf("Bench %d", i+1),
+			Skin:  uint8(i % game.SkinCount),
+			Conn:  conn,
+			Input: inputs[i],
 		})
 	}
 
@@ -95,13 +115,7 @@ func main() {
 			for i := 0; i < *players; i++ {
 				angle := math.Sin(float64(i)*0.13+t*0.6) * 1.6
 				boost := int64(t)%6 == 0 && i%10 == 0
-				arena.Post(game.Event{
-					Type:  game.EventInput,
-					ID:    uint32(i + 1),
-					Seq:   seq,
-					Angle: angle,
-					Boost: boost,
-				})
+				inputs[i].Store(seq, game.QuantizeInputAngle(angle), boost)
 			}
 		case <-respawnTicker.C:
 			skin := uint8(0)

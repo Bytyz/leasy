@@ -1,6 +1,25 @@
 # LEasy Snake edge proxy.
 # Serves the static client from /opt/leasy/current/client and proxies the
 # game API / WebSocket to the Go server on 127.0.0.1:8080.
+#
+# The origin is only reachable through Cloudflare: there is no direct-IP site
+# block, and ufw admits 80/443 only from Cloudflare ranges (see setup.sh and
+# /usr/local/sbin/leasy-cf-firewall-sync).
+#
+# Real client IP chain:
+#   Cloudflare (CF-Connecting-IP) -> Caddy {client_ip} (trusted only from the
+#   Cloudflare ranges below) -> X-Real-IP -> game server, which trusts
+#   X-Real-IP only from -trusted-proxy-cidrs (loopback).
+
+{
+	servers {
+		# Cloudflare ranges from https://www.cloudflare.com/ips-v4 and
+		# https://www.cloudflare.com/ips-v6 (fetched 2026-12-15). Keep in sync
+		# with the firewall; the sync script prints a diff when they change.
+		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+		client_ip_headers CF-Connecting-IP
+	}
+}
 
 (leasy) {
 	encode zstd gzip
@@ -10,17 +29,33 @@
 	header @static Cache-Control "public, max-age=31536000, immutable"
 	header /index.html Cache-Control "no-cache"
 	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; connect-src 'self' wss: ws:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# Internal endpoints (Prometheus metrics, pprof) are never proxied.
+	# Without this they would fall through to the SPA index.html; an explicit
+	# 404 makes the intent obvious and survives future routing changes.
+	@internal path /metrics /metrics/* /debug /debug/*
+	handle @internal {
+		respond 404
 	}
 
 	handle /api/* {
-		reverse_proxy 127.0.0.1:8080
+		reverse_proxy 127.0.0.1:8080 {
+			header_up X-Real-IP {client_ip}
+		}
 	}
 
 	handle /ws* {
-		reverse_proxy 127.0.0.1:8080
+		reverse_proxy 127.0.0.1:8080 {
+			header_up X-Real-IP {client_ip}
+		}
 	}
 
 	handle {
@@ -29,13 +64,8 @@
 	}
 }
 
-# Direct IP access stays available as a fallback while DNS is not pointed yet.
-http://5.175.201.87 {
-	import leasy
-}
-
 # Public domain. Caddy obtains and renews Let's Encrypt certificates
-# automatically as soon as leasy.fun resolves to this server.
+# automatically (HTTP-01 on port 80, which Cloudflare forwards to the origin).
 leasy.fun, www.leasy.fun {
 	import leasy
 }

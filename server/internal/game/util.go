@@ -8,7 +8,7 @@ type Vec2 struct {
 
 func (v Vec2) Add(o Vec2) Vec2 { return Vec2{v.X + o.X, v.Y + o.Y} }
 func (v Vec2) Sub(o Vec2) Vec2 { return Vec2{v.X - o.X, v.Y - o.Y} }
-func (v Vec2) Len() float64    { return math.Hypot(v.X, v.Y) }
+func (v Vec2) Len() float64    { return math.Sqrt(v.X*v.X + v.Y*v.Y) }
 func (v Vec2) Len2() float64   { return v.X*v.X + v.Y*v.Y }
 
 func dist2(a, b Vec2) float64 {
@@ -23,7 +23,8 @@ func pointSegmentDistance(px, py, ax, ay, bx, by float64) float64 {
 	dx := bx - ax
 	dy := by - ay
 	if dx == 0 && dy == 0 {
-		return math.Hypot(px-ax, py-ay)
+		ex, ey := px-ax, py-ay
+		return math.Sqrt(ex*ex + ey*ey)
 	}
 	t := ((px-ax)*dx + (py-ay)*dy) / (dx*dx + dy*dy)
 	if t < 0 {
@@ -31,9 +32,11 @@ func pointSegmentDistance(px, py, ax, ay, bx, by float64) float64 {
 	} else if t > 1 {
 		t = 1
 	}
-	cx := ax + dx*t
-	cy := ay + dy*t
-	return math.Hypot(px-cx, py-cy)
+	// Coordinates are bounded by the arena, so the overflow-safe (and much
+	// slower) math.Hypot is unnecessary here; this is the hottest function.
+	ex := px - (ax + dx*t)
+	ey := py - (ay + dy*t)
+	return math.Sqrt(ex*ex + ey*ey)
 }
 
 func clamp(v, lo, hi float64) float64 {

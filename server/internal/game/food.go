@@ -27,14 +27,7 @@ func (a *Arena) consumeFood(s *Snake, f *Food) bool {
 	if f == nil || !f.Alive {
 		return false
 	}
-	f.Alive = false
-	if a.foodByID[f.ID] == f {
-		delete(a.foodByID, f.ID)
-	}
-	a.foodAlive--
-	if f.Kind == FoodAmbient {
-		a.ambientAlive--
-	}
+	a.removeFood(f)
 	s.Mass += f.Value
 	return true
 }
@@ -54,10 +47,26 @@ type Food struct {
 	Color uint8
 	Kind  FoodKind
 	Alive bool
+
+	cell int32 // index in foodGrid.cells, -1 when removed
+	cidx int32 // position inside the cell slice
+	gidx int32 // position inside Arena.foods
 }
 
+// foodHardCapFactor bounds boost crumbs and corpse piles. Ambient food is
+// limited by the density target; dropped mass may exceed it so that a dying
+// snake's mass is not silently destroyed, but never without bound.
+const foodHardCapFactor = 3
+
 func (a *Arena) spawnFood(pos Vec2, value float64, color uint8, kind FoodKind) *Food {
-	if value <= 0 || a.foodAlive >= a.maxFood {
+	if value <= 0 {
+		return nil
+	}
+	if kind == FoodAmbient {
+		if a.foodAlive >= a.maxFood {
+			return nil
+		}
+	} else if a.foodAlive >= a.foodTarget*foodHardCapFactor+500 {
 		return nil
 	}
 	f := &Food{
@@ -67,6 +76,7 @@ func (a *Arena) spawnFood(pos Vec2, value float64, color uint8, kind FoodKind) *
 		Color: color % foodColorCount,
 		Kind:  kind,
 		Alive: true,
+		gidx:  int32(len(a.foods)),
 	}
 	a.nextFoodID++
 	a.foods = append(a.foods, f)
@@ -77,6 +87,32 @@ func (a *Arena) spawnFood(pos Vec2, value float64, color uint8, kind FoodKind) *
 		a.ambientAlive++
 	}
 	return f
+}
+
+// removeFood takes a pellet out of every index immediately. There is no lazy
+// tombstone: queries never walk dead pellets and memory does not accumulate.
+func (a *Arena) removeFood(f *Food) {
+	if !f.Alive {
+		return
+	}
+	f.Alive = false
+	if a.foodByID[f.ID] == f {
+		delete(a.foodByID, f.ID)
+	}
+	a.foodGrid.remove(f)
+	if i := int(f.gidx); i >= 0 && i < len(a.foods) && a.foods[i] == f {
+		last := len(a.foods) - 1
+		moved := a.foods[last]
+		a.foods[i] = moved
+		moved.gidx = int32(i)
+		a.foods[last] = nil
+		a.foods = a.foods[:last]
+	}
+	f.gidx = -1
+	a.foodAlive--
+	if f.Kind == FoodAmbient {
+		a.ambientAlive--
+	}
 }
 
 func (a *Arena) randomFoodPos() Vec2 {
@@ -97,31 +133,19 @@ func (a *Arena) foodTargetForRadius(radius float64) int {
 }
 
 // trimFoodOutsideArena removes pellets that ended up outside the circle after
-// it shrank. It runs once per second and rebuilds the food grid only when
-// something was actually removed.
+// it shrank. It runs once per second.
 func (a *Arena) trimFoodOutsideArena() {
 	limit := a.arenaRadius * 0.97
 	limit2 := limit * limit
-	removed := 0
-	for _, f := range a.foods {
-		if !f.Alive {
+	// Walk backwards: removeFood swaps the last pellet into the hole.
+	for i := len(a.foods) - 1; i >= 0; i-- {
+		if i >= len(a.foods) {
 			continue
 		}
-		if f.Pos.X*f.Pos.X+f.Pos.Y*f.Pos.Y <= limit2 {
-			continue
+		f := a.foods[i]
+		if f.Pos.X*f.Pos.X+f.Pos.Y*f.Pos.Y > limit2 {
+			a.removeFood(f)
 		}
-		f.Alive = false
-		if a.foodByID[f.ID] == f {
-			delete(a.foodByID, f.ID)
-		}
-		a.foodAlive--
-		if f.Kind == FoodAmbient {
-			a.ambientAlive--
-		}
-		removed++
-	}
-	if removed > 0 {
-		a.vacuumFood()
 	}
 }
 
@@ -131,15 +155,33 @@ func (a *Arena) fillFoodToTarget() {
 	}
 }
 
-// vacuumFood removes eaten pellets from the slice and rebuilds the spatial
-// index. Called periodically so memory does not grow forever.
-func (a *Arena) vacuumFood() {
-	alive := a.foods[:0]
-	for _, f := range a.foods {
-		if f.Alive {
-			alive = append(alive, f)
+// withinEatReach validates a client eat request against the authoritative
+// head path: the last EatHistoryTicks head positions (the client may lag
+// behind the server) and a short straight lead (the predicted client head may
+// be slightly ahead). Everything else is rejected, so a modified client cannot
+// vacuum pellets from afar.
+func (a *Arena) withinEatReach(s *Snake, f *Food) bool {
+	reach := a.eatRadius(s, f) + a.cfg.EatSlack
+	if dist2(s.Head, f.Pos) <= reach*reach {
+		return true
+	}
+	dt := 1.0 / float64(a.cfg.TickRate)
+	speed := a.cfg.BaseSpeed
+	if s.Boosting {
+		speed = a.cfg.BoostSpeed
+	}
+	lead := speed * dt * float64(a.cfg.EatLeadTicks)
+	ahead := Vec2{X: s.Head.X + math.Cos(s.Angle)*lead, Y: s.Head.Y + math.Sin(s.Angle)*lead}
+	if pointSegmentDistance(f.Pos.X, f.Pos.Y, s.Head.X, s.Head.Y, ahead.X, ahead.Y) <= reach {
+		return true
+	}
+	// Trail is oldest -> newest and gets one point per moving tick.
+	n := len(s.Trail)
+	for i := 0; i < a.cfg.EatHistoryTicks && n-2-i >= 0; i++ {
+		p, q := s.Trail[n-1-i], s.Trail[n-2-i]
+		if pointSegmentDistance(f.Pos.X, f.Pos.Y, p.X, p.Y, q.X, q.Y) <= reach {
+			return true
 		}
 	}
-	a.foods = alive
-	a.foodGrid.rebuild(a.foods)
+	return false
 }

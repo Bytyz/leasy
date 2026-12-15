@@ -5,10 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
+	"mime"
 	"net/http"
+	"net/netip"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -22,25 +25,67 @@ import (
 	"leasy/server/internal/protocol"
 )
 
-type Server struct {
-	arena    *game.Arena
-	logger   *slog.Logger
-	secret   []byte
-	profiles *profiles.Store
-	nextID   atomic.Uint32
+// Options configure the HTTP/WebSocket front of the game server.
+type Options struct {
+	Secret         []byte
+	PreviousSecret []byte // accepted for verification during a key rotation
+	// AllowedOrigins are extra host patterns (coder/websocket syntax) allowed
+	// to open the socket. Same-origin requests are always allowed; empty
+	// means same-origin only.
+	AllowedOrigins []string
+	// TrustedProxies may set X-Real-IP (normally only loopback = Caddy).
+	TrustedProxies []netip.Prefix
+	MaxConnsPerIP  int // 0 = unlimited
+	JoinsPerMinute int // per IP; 0 = unlimited
 }
 
-func New(arena *game.Arena, logger *slog.Logger, secret []byte, profileStore *profiles.Store) *Server {
+// DefaultOptions are safe production defaults.
+func DefaultOptions() Options {
+	loopback, _ := ParseCIDRs("127.0.0.0/8,::1/128")
+	return Options{
+		TrustedProxies: loopback,
+		MaxConnsPerIP:  8, // NAT/CGNAT households; still far below 1000 slots
+		JoinsPerMinute: 30,
+	}
+}
+
+type Server struct {
+	arena      *game.Arena
+	logger     *slog.Logger
+	secret     []byte
+	prevSecret []byte
+	profiles   *profiles.Store
+	opts       Options
+	limiter    *ipLimiter
+	nonces     nonceStore
+	nextID     atomic.Uint32
+
+	rejectedJoins atomic.Uint64
+	rejectedConns atomic.Uint64
+	rateKicks     atomic.Uint64
+	badHello      atomic.Uint64
+}
+
+func New(arena *game.Arena, logger *slog.Logger, profileStore *profiles.Store, opts Options) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	secret := opts.Secret
 	if len(secret) == 0 {
 		secret = make([]byte, 32)
 		if _, err := rand.Read(secret); err != nil {
 			panic(err)
 		}
 	}
-	s := &Server{arena: arena, logger: logger, secret: secret, profiles: profileStore}
+	s := &Server{
+		arena:      arena,
+		logger:     logger,
+		secret:     secret,
+		prevSecret: opts.PreviousSecret,
+		profiles:   profileStore,
+		opts:       opts,
+		limiter:    newIPLimiter(opts.JoinsPerMinute, opts.MaxConnsPerIP),
+	}
 	var seed [4]byte
 	if _, err := rand.Read(seed[:]); err != nil {
 		panic(err)
@@ -81,18 +126,30 @@ type profileResponse struct {
 }
 
 type joinResponse struct {
-	Token        string          `json:"token"`
-	PlayerID     uint32          `json:"playerId"`
-	WSPath       string          `json:"wsPath"`
-	ProfileToken string          `json:"profileToken"`
-	Profile      profileResponse `json:"profile"`
+	Token           string          `json:"token"`
+	PlayerID        uint32          `json:"playerId"`
+	WSPath          string          `json:"wsPath"`
+	ProfileToken    string          `json:"profileToken"`
+	Profile         profileResponse `json:"profile"`
+	ProtocolVersion int             `json:"protocolVersion"`
 }
 
 func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	// application/json makes cross-site form/fetch posts preflighted, and
+	// there is no CORS policy, so other sites cannot mint tokens via browsers.
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+	if !s.limiter.allowJoin(s.clientIP(r)) {
+		s.rejectedJoins.Add(1)
+		w.Header().Set("Retry-After", "10")
+		http.Error(w, "too many joins, slow down", http.StatusTooManyRequests)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 2048)
 	var req joinRequest
-	dec := json.NewDecoder(r.Body)
-	if err := dec.Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -101,12 +158,10 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	if skin < 0 {
 		skin = 0
 	}
-	if skin >= game.SkinCount {
-		skin = skin % game.SkinCount
-	}
-	profile, profileToken := s.resolveProfile(name, uint8(skin), req.ProfileToken)
+	skin %= game.SkinCount
+	profileID, profile, profileToken := s.resolveProfile(name, uint8(skin), req.ProfileToken)
 	id := s.allocPlayerID()
-	token := s.issueToken(id, profile.ID, profile.Name, profile.Skin)
+	token := s.issueToken(id, profileID, name, uint8(skin))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(joinResponse{
@@ -119,24 +174,28 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 			Games:     profile.Games,
 			Kills:     profile.Kills,
 		},
+		ProtocolVersion: protocol.ProtocolVersion,
 	})
 }
 
-func (s *Server) resolveProfile(name string, skin uint8, token string) (profiles.Profile, string) {
+// resolveProfile maps a profile token to a profile ID. Nothing is stored
+// here: a new visitor only gets a signed fresh ID, and the profile record is
+// created when their first game ends.
+func (s *Server) resolveProfile(name string, skin uint8, token string) (uint32, profiles.Profile, string) {
 	if s.profiles == nil {
-		return profiles.Profile{}, ""
+		return 0, profiles.Profile{}, ""
 	}
 	if token != "" {
 		if profileID, err := s.verifyProfileToken(token); err == nil {
-			if p, ok := s.profiles.Identify(profileID, name, skin); ok {
-				return p, s.issueProfileToken(profileID)
+			p, ok := s.profiles.Identify(profileID, name, skin)
+			if !ok {
+				p = profiles.Profile{ID: profileID}
 			}
-			p := s.profiles.Upsert(profileID, name, skin)
-			return p, s.issueProfileToken(profileID)
+			return profileID, p, s.issueProfileToken(profileID)
 		}
 	}
-	p := s.profiles.Create(name, skin)
-	return p, s.issueProfileToken(p.ID)
+	id := s.profiles.NewID()
+	return id, profiles.Profile{ID: id}, s.issueProfileToken(id)
 }
 
 func (s *Server) handleRecords(w http.ResponseWriter, _ *http.Request) {
@@ -152,7 +211,8 @@ func (s *Server) handleRecords(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
+	// Same data for everybody: let Cloudflare/browsers absorb repeat requests.
+	w.Header().Set("Cache-Control", "public, max-age=10")
 	_ = json.NewEncoder(w).Encode(map[string]any{"records": records})
 }
 
@@ -161,64 +221,53 @@ func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	fmt.Fprintf(w, `# HELP leasy_players Connected players.
-# TYPE leasy_players gauge
-leasy_players %d
-# HELP leasy_snakes Alive snakes including bots.
-# TYPE leasy_snakes gauge
-leasy_snakes %d
-# HELP leasy_food Alive food pellets.
-# TYPE leasy_food gauge
-leasy_food %d
-# HELP leasy_tick Current simulation tick.
-# TYPE leasy_tick counter
-leasy_tick %d
-# HELP leasy_tick_ms Last tick duration in milliseconds.
-# TYPE leasy_tick_ms gauge
-leasy_tick_ms %.3f
-leasy_tick_avg_ms %.3f
-leasy_tick_p95_ms %.3f
-leasy_tick_p99_ms %.3f
-# HELP leasy_uptime_seconds Arena uptime.
-# TYPE leasy_uptime_seconds gauge
-leasy_uptime_seconds %d
-# HELP leasy_joins_total Successful joins.
-# TYPE leasy_joins_total counter
-leasy_joins_total %d
-# HELP leasy_deaths_total Snake deaths.
-# TYPE leasy_deaths_total counter
-leasy_deaths_total %d
-# HELP leasy_snapshots_sent_total Snapshots delivered.
-# TYPE leasy_snapshots_sent_total counter
-leasy_snapshots_sent_total %d
-# HELP leasy_snapshot_bytes_total Snapshot bytes delivered.
-# TYPE leasy_snapshot_bytes_total counter
-leasy_snapshot_bytes_total %d
-# HELP leasy_snapshots_dropped_total Snapshots dropped by backpressure.
-# TYPE leasy_snapshots_dropped_total counter
-leasy_snapshots_dropped_total %d
-# HELP leasy_eat_requests_total Client food pickup requests.
-# TYPE leasy_eat_requests_total counter
-leasy_eat_requests_total %d
-# HELP leasy_eat_accepted_total Client food pickup requests accepted by the server.
-# TYPE leasy_eat_accepted_total counter
-leasy_eat_accepted_total %d
-# HELP go_goroutines Number of goroutines.
-# TYPE go_goroutines gauge
-go_goroutines %d
-# HELP go_memstats_alloc_bytes Allocated heap bytes.
-# TYPE go_memstats_alloc_bytes gauge
-go_memstats_alloc_bytes %d
-# HELP go_memstats_sys_bytes Total memory obtained from the OS.
-# TYPE go_memstats_sys_bytes gauge
-go_memstats_sys_bytes %d
-`,
-		st.Players, st.Snakes, st.Food, st.Tick, st.TickMS,
-		st.TickAvgMS, st.TickP95MS, st.TickP99MS,
-		st.UptimeSeconds, st.Joins, st.Deaths, st.SnapshotsSent,
-		st.SnapshotBytes, st.SnapshotsDropped, st.EatRequests, st.EatAccepted,
-		runtime.NumGoroutine(), mem.Alloc, mem.Sys,
-	)
+	var b strings.Builder
+	metric := func(name, typ, help string, v any) {
+		fmt.Fprintf(&b, "# HELP %s %s\n# TYPE %s %s\n%s %v\n", name, help, name, typ, name, v)
+	}
+	metric("leasy_players", "gauge", "Players in the arena (incl. disconnect grace).", st.Players)
+	metric("leasy_players_connected", "gauge", "Players with an open socket.", st.Connected)
+	metric("leasy_snakes", "gauge", "Alive snakes including bots.", st.Snakes)
+	metric("leasy_food", "gauge", "Alive food pellets.", st.Food)
+	metric("leasy_tick", "counter", "Current simulation tick.", st.Tick)
+	metric("leasy_tick_ms", "gauge", "Last tick duration in milliseconds.", fmt.Sprintf("%.3f", st.TickMS))
+	metric("leasy_tick_avg_ms", "gauge", "Average tick duration over the last 8 s.", fmt.Sprintf("%.3f", st.TickAvgMS))
+	metric("leasy_tick_p95_ms", "gauge", "p95 tick duration over the last 8 s.", fmt.Sprintf("%.3f", st.TickP95MS))
+	metric("leasy_tick_p99_ms", "gauge", "p99 tick duration over the last 8 s.", fmt.Sprintf("%.3f", st.TickP99MS))
+	metric("leasy_tick_over_budget_total", "counter", "Ticks that exceeded the tick period.", st.TickOverBudget)
+	fmt.Fprintf(&b, "# HELP leasy_phase_ms Average milliseconds per tick phase over the last second.\n# TYPE leasy_phase_ms gauge\n")
+	for _, ph := range []struct {
+		name string
+		v    float64
+	}{
+		{"events", st.Phases.Events}, {"bots", st.Phases.Bots}, {"move", st.Phases.Move},
+		{"index", st.Phases.Index}, {"food", st.Phases.Food}, {"collide", st.Phases.Collide},
+		{"snapshots", st.Phases.Snapshots},
+	} {
+		fmt.Fprintf(&b, "leasy_phase_ms{phase=%q} %.3f\n", ph.name, ph.v)
+	}
+	metric("leasy_uptime_seconds", "gauge", "Arena uptime.", st.UptimeSeconds)
+	metric("leasy_joins_total", "counter", "Successful joins.", st.Joins)
+	metric("leasy_resumes_total", "counter", "Snakes resumed after a reconnect.", st.Resumes)
+	metric("leasy_deaths_total", "counter", "Snake deaths.", st.Deaths)
+	metric("leasy_snapshots_sent_total", "counter", "Snapshots delivered.", st.SnapshotsSent)
+	metric("leasy_snapshot_bytes_total", "counter", "Snapshot bytes delivered.", st.SnapshotBytes)
+	metric("leasy_snapshots_dropped_total", "counter", "Snapshots dropped by backpressure.", st.SnapshotsDropped)
+	metric("leasy_food_resyncs_total", "counter", "Viewer food resyncs after dropped snapshots.", st.FoodResyncs)
+	metric("leasy_eat_requests_total", "counter", "Client food pickup requests.", st.EatRequests)
+	metric("leasy_eat_accepted_total", "counter", "Client food pickup requests accepted.", st.EatAccepted)
+	metric("leasy_eat_rejected_total", "counter", "Client food pickup requests rejected (rate or distance).", st.EatRejected)
+	metric("leasy_events_dropped_total", "counter", "Arena events dropped because the queue was full.", st.EventsDropped)
+	metric("leasy_idle_kicks_total", "counter", "Players disconnected for idling dead in the menu.", st.IdleKicks)
+	metric("leasy_join_rejected_total", "counter", "Joins rejected by the per-IP rate limit.", s.rejectedJoins.Load())
+	metric("leasy_conn_rejected_total", "counter", "Sockets rejected by the per-IP connection cap.", s.rejectedConns.Load())
+	metric("leasy_rate_kicks_total", "counter", "Sockets closed for exceeding the message rate.", s.rateKicks.Load())
+	metric("leasy_bad_hello_total", "counter", "Sockets closed for a missing/invalid hello.", s.badHello.Load())
+	metric("go_goroutines", "gauge", "Number of goroutines.", runtime.NumGoroutine())
+	metric("go_memstats_alloc_bytes", "gauge", "Allocated heap bytes.", mem.Alloc)
+	metric("go_memstats_sys_bytes", "gauge", "Total memory obtained from the OS.", mem.Sys)
+	metric("go_gc_cycles_total", "counter", "Completed GC cycles.", mem.NumGC)
+	_, _ = w.Write([]byte(b.String()))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -231,40 +280,104 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
-	payload, err := s.verifyToken(r.URL.Query().Get("token"))
+const (
+	helloTimeout = 5 * time.Second
+	readTimeout  = 30 * time.Second // clients ping every second
+	outdatedText = "Game updated, please reload the page"
+)
+
+// readHello authenticates a new socket. The join token travels in the first
+// frame instead of the URL, so it never lands in proxy or CDN access logs.
+func (s *Server) readHello(ctx context.Context, conn *websocket.Conn) (tokenPayload, error) {
+	ctx, cancel := context.WithTimeout(ctx, helloTimeout)
+	defer cancel()
+	typ, data, err := conn.Read(ctx)
 	if err != nil {
-		http.Error(w, "invalid token", http.StatusUnauthorized)
+		return tokenPayload{}, err
+	}
+	if typ != websocket.MessageBinary || len(data) < 4 || data[0] != protocol.MsgHello {
+		return tokenPayload{}, errOutdated
+	}
+	r := &protocol.Reader{B: data, Off: 1}
+	if r.U8() != protocol.ProtocolVersion {
+		return tokenPayload{}, errOutdated
+	}
+	payload, err := s.verifyToken(r.Str16())
+	if err != nil {
+		return tokenPayload{}, errBadToken
+	}
+	if !s.nonces.consume(payload.Nonce, payload.Expires) {
+		return tokenPayload{}, errBadToken // replayed token
+	}
+	return payload, nil
+}
+
+var (
+	errOutdated = errors.New("outdated client")
+	errBadToken = errors.New("invalid or reused token")
+)
+
+func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	ip := s.clientIP(r)
+	release, ok := s.limiter.acquireConn(ip)
+	if !ok {
+		s.rejectedConns.Add(1)
+		http.Error(w, "too many connections from this address", http.StatusTooManyRequests)
 		return
 	}
-	name := sanitizeName(payload.Name)
-	skin := payload.Skin % game.SkinCount
+	defer release()
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		// The join token is the actual authorization. Origin checks are handled
-		// by CORS/proxy rules in production.
-		OriginPatterns: []string{"*"},
+		// nil/empty patterns = same-origin only (Origin host must match Host);
+		// non-browser clients without an Origin header are allowed and still
+		// need a valid single-use join token.
+		OriginPatterns: s.opts.AllowedOrigins,
 	})
 	if err != nil {
-		s.logger.Warn("websocket accept failed", "err", err)
+		s.logger.Debug("websocket accept failed", "err", err)
 		return
 	}
 	conn.SetReadLimit(1024)
 
-	session := newSession(payload.PlayerID, name, skin, func() {
-		s.arena.Post(game.Event{Type: game.EventLeave, ID: payload.PlayerID})
+	payload, err := s.readHello(r.Context(), conn)
+	if err != nil {
+		s.badHello.Add(1)
+		switch {
+		case errors.Is(err, errOutdated):
+			conn.Close(websocket.StatusPolicyViolation, outdatedText)
+		case errors.Is(err, errBadToken):
+			conn.Close(websocket.StatusPolicyViolation, "Session expired, please try again")
+		default:
+			conn.CloseNow()
+		}
+		return
+	}
+	name := sanitizeName(payload.Name)
+	skin := payload.Skin % game.SkinCount
+	var best uint32
+	if s.profiles != nil && payload.ProfileID != 0 {
+		if p, ok := s.profiles.Get(payload.ProfileID); ok {
+			best = p.BestScore
+		}
+	}
+
+	var session *Session
+	session = newSession(payload.PlayerID, name, skin, func() {
+		s.arena.PostLeave(payload.PlayerID, session)
 	})
 	defer session.Close()
 
 	// Queue Join before the writer starts so a fast write failure cannot put
-	// Leave ahead of Join in the arena event queue.
+	// the leave ahead of the join.
 	joined := s.arena.Post(game.Event{
 		Type:      game.EventJoin,
 		ID:        payload.PlayerID,
 		ProfileID: payload.ProfileID,
+		BestScore: best,
 		Name:      name,
 		Skin:      skin,
 		Conn:      session,
+		Input:     &session.Input,
 	})
 	if !joined {
 		conn.Close(websocket.StatusTryAgainLater, "arena is busy")
@@ -274,7 +387,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	go s.writeLoop(session, conn)
 
 	for {
-		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), readTimeout)
 		typ, data, err := conn.Read(ctx)
 		cancel()
 		if err != nil {
@@ -284,26 +397,19 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if !session.AllowMessage(time.Now()) {
+			s.rateKicks.Add(1)
 			s.logger.Warn("session message rate exceeded", "player", payload.PlayerID)
 			break
 		}
 		switch data[0] {
 		case protocol.MsgInput:
-			if len(data) < 10 {
+			// [type][seq u32][angle u16][flags u8]
+			if len(data) < 8 {
 				continue
 			}
 			seq := binary.LittleEndian.Uint32(data[1:5])
-			angle := math.Float32frombits(binary.LittleEndian.Uint32(data[5:9]))
-			if math.IsNaN(float64(angle)) || math.IsInf(float64(angle), 0) {
-				continue
-			}
-			s.arena.Post(game.Event{
-				Type:  game.EventInput,
-				ID:    payload.PlayerID,
-				Seq:   seq,
-				Angle: float64(angle),
-				Boost: data[9] != 0,
-			})
+			angle := binary.LittleEndian.Uint16(data[5:7])
+			session.Input.Store(seq, angle, data[7]&1 != 0)
 		case protocol.MsgPing:
 			if len(data) < 9 {
 				continue
@@ -317,26 +423,18 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			if len(data) >= 2 {
 				skinByte = data[1] % game.SkinCount
 			}
-			s.arena.Post(game.Event{
-				Type: game.EventRespawn,
-				ID:   payload.PlayerID,
-				Skin: skinByte,
-			})
+			s.arena.Post(game.Event{Type: game.EventRespawn, ID: payload.PlayerID, Skin: skinByte})
 		case protocol.MsgEat:
 			if len(data) < 5 {
 				continue
 			}
-			foodID := binary.LittleEndian.Uint32(data[1:5])
 			s.arena.Post(game.Event{
 				Type:   game.EventEat,
 				ID:     payload.PlayerID,
-				FoodID: foodID,
+				FoodID: binary.LittleEndian.Uint32(data[1:5]),
 			})
 		case protocol.MsgStop:
-			s.arena.Post(game.Event{
-				Type: game.EventStop,
-				ID:   payload.PlayerID,
-			})
+			s.arena.Post(game.Event{Type: game.EventStop, ID: payload.PlayerID})
 		}
 	}
 }
@@ -345,7 +443,11 @@ func (s *Server) writeLoop(session *Session, conn *websocket.Conn) {
 	write := func(msg []byte) bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return conn.Write(ctx, websocket.MessageBinary, msg) == nil
+		err := conn.Write(ctx, websocket.MessageBinary, msg)
+		if protocol.IsPooled(msg) {
+			protocol.PutBuffer(msg)
+		}
+		return err == nil
 	}
 
 	for {
@@ -361,11 +463,11 @@ func (s *Server) writeLoop(session *Session, conn *websocket.Conn) {
 						return
 					}
 				default:
-					conn.CloseNow()
+					conn.Close(websocket.StatusNormalClosure, "")
 					return
 				}
 			}
-			conn.CloseNow()
+			conn.Close(websocket.StatusNormalClosure, "")
 			return
 		case msg := <-session.Send:
 			if !write(msg) {
@@ -377,15 +479,30 @@ func (s *Server) writeLoop(session *Session, conn *websocket.Conn) {
 	}
 }
 
+// maxCombiningPerRune limits stacked combining marks ("Zalgo" text).
+const maxCombiningPerRune = 2
+
 func sanitizeName(raw string) string {
 	raw = strings.TrimSpace(raw)
 	var b strings.Builder
 	n := 0
 	lastSpace := false
+	combining := 0
 	for _, r := range raw {
-		if unicode.IsControl(r) || r == '\u200b' || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+		// Cf covers zero-width characters and every bidi control
+		// (U+200B..200F, U+202A..202E, U+2066..2069, U+061C, U+FEFF).
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == unicode.ReplacementChar {
 			continue
 		}
+		if unicode.In(r, unicode.Mn, unicode.Me) {
+			if n == 0 || combining >= maxCombiningPerRune {
+				continue
+			}
+			combining++
+			b.WriteRune(r)
+			continue
+		}
+		combining = 0
 		if unicode.IsSpace(r) {
 			if lastSpace {
 				continue

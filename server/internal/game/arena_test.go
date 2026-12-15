@@ -83,7 +83,7 @@ func TestArenaRadiusScaling(t *testing.T) {
 	}
 
 	for i := 1; i <= 5; i++ {
-		a.players[uint32(i)] = &Player{ID: uint32(i)}
+		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
 	}
 	if got := a.targetArenaRadius(); math.Abs(got-1500) > 1e-9 {
 		t.Fatalf("half-full target = %v, want 1500", got)
@@ -100,12 +100,12 @@ func TestArenaRadiusScaling(t *testing.T) {
 	}
 
 	for i := 6; i <= 10; i++ {
-		a.players[uint32(i)] = &Player{ID: uint32(i)}
+		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
 	}
 	if got := a.targetArenaRadius(); math.Abs(got-2000) > 1e-9 {
 		t.Fatalf("full target = %v, want 2000", got)
 	}
-	a.players[11] = &Player{ID: 11}
+	a.players[11] = &Player{ID: 11, Alive: true}
 	if got := a.targetArenaRadius(); math.Abs(got-2000) > 1e-9 {
 		t.Fatalf("over-capacity target = %v, want 2000", got)
 	}
@@ -205,6 +205,7 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 				1: {ID: 1, Name: "One", Conn: conn1, Alive: true},
 				2: {ID: 2, Name: "Two", Conn: conn2, Alive: true},
 			}
+			a.rebuildOrder()
 			a.segGrid.reset()
 			a.indexSnake(s1)
 			a.indexSnake(s2)
@@ -271,7 +272,7 @@ func TestBotsSeekFood(t *testing.T) {
 		// Clear random ambient food so only the test pellet remains.
 		a.foods = nil
 		a.foodByID = make(map[uint32]*Food)
-		a.foodGrid = newFoodGrid(400)
+		a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*1.05+200)
 		a.foodAlive, a.ambientAlive = 0, 0
 		if a.spawnFood(Vec2{X: 300, Y: 0}, 5, 0, FoodAmbient) == nil {
 			t.Fatal("failed to spawn test food")
@@ -280,6 +281,7 @@ func TestBotsSeekFood(t *testing.T) {
 		b := &Bot{ID: 1, Difficulty: difficulty}
 		a.snakes = map[uint32]*Snake{1: s}
 		a.bots = map[uint32]*Bot{1: b}
+		a.botList = []*Bot{b}
 
 		a.updateBots()
 
@@ -403,7 +405,10 @@ func TestProfileTakeover(t *testing.T) {
 	if a.activeProfiles[77] != 2 {
 		t.Fatalf("active profile = %d", a.activeProfiles[77])
 	}
-	a.handleLeave(1)
+	if a.snakes[2] == nil || a.snakes[1] != nil {
+		t.Fatal("live snake was not resumed under the new player ID")
+	}
+	a.handleLeave(1, first)
 	if a.activeProfiles[77] != 2 {
 		t.Fatal("stale leave removed the new mapping")
 	}

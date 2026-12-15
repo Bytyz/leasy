@@ -2,35 +2,117 @@ package game
 
 import "math"
 
-func gridKey(cx, cy int) int64 {
-	return int64(cx)<<32 | int64(uint32(cy))
+// Both spatial indexes are dense arrays of cells covering the full configured
+// arena (plus a margin). The arena is bounded, so a flat array beats a hash
+// map: no hashing, no map growth, and cells are cache friendly. Positions
+// outside the covered square are clamped into the border cells, which keeps
+// queries correct (only slower) for anything that drifts past the edge.
+
+type gridGeom struct {
+	cellSize float64
+	origin   float64 // world coordinate of the low edge of cell 0
+	n        int     // cells per axis
 }
 
-func cellCoord(v, cellSize float64) int {
-	return int(math.Floor(v / cellSize))
+func newGridGeom(cellSize, halfExtent float64) gridGeom {
+	n := int(math.Ceil(2*halfExtent/cellSize)) + 2
+	if n < 1 {
+		n = 1
+	}
+	return gridGeom{cellSize: cellSize, origin: -halfExtent - cellSize, n: n}
+}
+
+func (g gridGeom) coord(v float64) int {
+	c := int(math.Floor((v - g.origin) / g.cellSize))
+	if c < 0 {
+		return 0
+	}
+	if c >= g.n {
+		return g.n - 1
+	}
+	return c
+}
+
+func (g gridGeom) index(x, y float64) int {
+	return g.coord(y)*g.n + g.coord(x)
+}
+
+// span returns the inclusive cell range covering [x-r, x+r] x [y-r, y+r],
+// widened by pad cells on every side.
+func (g gridGeom) span(x, y, r float64, pad int) (x0, x1, y0, y1 int) {
+	x0 = clampInt(g.coord(x-r)-pad, 0, g.n-1)
+	x1 = clampInt(g.coord(x+r)+pad, 0, g.n-1)
+	y0 = clampInt(g.coord(y-r)-pad, 0, g.n-1)
+	y1 = clampInt(g.coord(y+r)+pad, 0, g.n-1)
+	return
+}
+
+// cellTouchesCircle reports whether cell (cx, cy) intersects the circle.
+func (g gridGeom) cellTouchesCircle(cx, cy int, x, y, r float64) bool {
+	minX := g.origin + float64(cx)*g.cellSize
+	minY := g.origin + float64(cy)*g.cellSize
+	nx := clamp(x, minX, minX+g.cellSize)
+	ny := clamp(y, minY, minY+g.cellSize)
+	dx, dy := x-nx, y-ny
+	return dx*dx+dy*dy <= r*r
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// ---- food ----
+
+type foodCell struct {
+	foods []*Food
+	// version changes whenever a pellet is added to or removed from the cell.
+	// Snapshot food sync compares it with the version a viewer last saw, so
+	// unchanged cells cost nothing.
+	version uint32
 }
 
 type foodGrid struct {
-	cellSize float64
-	cells    map[int64][]*Food
+	gridGeom
+	cells []foodCell
 }
 
-func newFoodGrid(cellSize float64) *foodGrid {
-	return &foodGrid{cellSize: cellSize, cells: make(map[int64][]*Food, 4096)}
+func newFoodGrid(cellSize, halfExtent float64) *foodGrid {
+	geom := newGridGeom(cellSize, halfExtent)
+	return &foodGrid{gridGeom: geom, cells: make([]foodCell, geom.n*geom.n)}
 }
 
 func (g *foodGrid) insert(f *Food) {
-	k := gridKey(cellCoord(f.Pos.X, g.cellSize), cellCoord(f.Pos.Y, g.cellSize))
-	g.cells[k] = append(g.cells[k], f)
+	idx := g.index(f.Pos.X, f.Pos.Y)
+	c := &g.cells[idx]
+	f.cell = int32(idx)
+	f.cidx = int32(len(c.foods))
+	c.foods = append(c.foods, f)
+	c.version++
 }
 
-func (g *foodGrid) rebuild(foods []*Food) {
-	g.cells = make(map[int64][]*Food, len(foods)/2+16)
-	for _, f := range foods {
-		if f.Alive {
-			g.insert(f)
-		}
+// remove deletes f from its cell in O(1) (swap with the last entry).
+func (g *foodGrid) remove(f *Food) {
+	if f.cell < 0 {
+		return
 	}
+	c := &g.cells[f.cell]
+	last := len(c.foods) - 1
+	if i := int(f.cidx); i >= 0 && i <= last && c.foods[i] == f {
+		moved := c.foods[last]
+		c.foods[i] = moved
+		moved.cidx = int32(i)
+		c.foods[last] = nil
+		c.foods = c.foods[:last]
+		c.version++
+	}
+	f.cell = -1
+	f.cidx = -1
 }
 
 func (g *foodGrid) query(x, y, radius float64, dst []*Food) []*Food {
@@ -38,18 +120,14 @@ func (g *foodGrid) query(x, y, radius float64, dst []*Food) []*Food {
 	if radius <= 0 {
 		return dst
 	}
-	x0 := cellCoord(x-radius, g.cellSize)
-	x1 := cellCoord(x+radius, g.cellSize)
-	y0 := cellCoord(y-radius, g.cellSize)
-	y1 := cellCoord(y+radius, g.cellSize)
+	x0, x1, y0, y1 := g.span(x, y, radius, 0)
 	r2 := radius * radius
-	for cx := x0; cx <= x1; cx++ {
-		for cy := y0; cy <= y1; cy++ {
-			for _, f := range g.cells[gridKey(cx, cy)] {
-				if !f.Alive {
-					continue
-				}
-				if dist2(Vec2{x, y}, f.Pos) <= r2 {
+	p := Vec2{x, y}
+	for cy := y0; cy <= y1; cy++ {
+		row := cy * g.n
+		for cx := x0; cx <= x1; cx++ {
+			for _, f := range g.cells[row+cx].foods {
+				if dist2(p, f.Pos) <= r2 {
 					dst = append(dst, f)
 				}
 			}
@@ -58,8 +136,11 @@ func (g *foodGrid) query(x, y, radius float64, dst []*Food) []*Food {
 	return dst
 }
 
+// ---- snake segments ----
+
 type segEntry struct {
 	SnakeID uint32
+	Slot    int32 // index of the snake in Arena.order when it was indexed
 	X1, Y1  float64
 	X2, Y2  float64
 	Head    bool
@@ -67,26 +148,26 @@ type segEntry struct {
 }
 
 type segGrid struct {
-	cellSize float64
-	cells    map[int64][]segEntry
+	gridGeom
+	cells [][]segEntry
 }
 
-func newSegGrid(cellSize float64) *segGrid {
-	return &segGrid{cellSize: cellSize, cells: make(map[int64][]segEntry, 8192)}
+func newSegGrid(cellSize, halfExtent float64) *segGrid {
+	geom := newGridGeom(cellSize, halfExtent)
+	return &segGrid{gridGeom: geom, cells: make([][]segEntry, geom.n*geom.n)}
 }
 
 func (g *segGrid) reset() {
-	for k := range g.cells {
-		g.cells[k] = g.cells[k][:0]
+	for i := range g.cells {
+		g.cells[i] = g.cells[i][:0]
 	}
 }
 
-func (g *segGrid) insertSegment(id uint32, a, b Vec2, head bool) {
-	mx := (a.X + b.X) * 0.5
-	my := (a.Y + b.Y) * 0.5
-	k := gridKey(cellCoord(mx, g.cellSize), cellCoord(my, g.cellSize))
+func (g *segGrid) insertSegment(id uint32, slot int32, a, b Vec2, head bool) {
+	k := g.index((a.X+b.X)*0.5, (a.Y+b.Y)*0.5)
 	g.cells[k] = append(g.cells[k], segEntry{
 		SnakeID: id,
+		Slot:    slot,
 		X1:      a.X,
 		Y1:      a.Y,
 		X2:      b.X,
@@ -95,51 +176,19 @@ func (g *segGrid) insertSegment(id uint32, a, b Vec2, head bool) {
 	})
 }
 
-// queryBroad is the cheap variant for area-of-interest snapshots. It filters
-// by segment midpoint with a margin, which is enough to decide whether a
-// snake is visible; collision queries use the exact capsule distance below.
-func (g *segGrid) queryBroad(x, y, radius float64, dst []segEntry) []segEntry {
-	dst = dst[:0]
-	if radius <= 0 {
-		return dst
-	}
-	x0 := cellCoord(x-radius, g.cellSize) - 1
-	x1 := cellCoord(x+radius, g.cellSize) + 1
-	y0 := cellCoord(y-radius, g.cellSize) - 1
-	y1 := cellCoord(y+radius, g.cellSize) + 1
-	r := radius + 64
-	r2 := r * r
-	for cx := x0; cx <= x1; cx++ {
-		for cy := y0; cy <= y1; cy++ {
-			for _, e := range g.cells[gridKey(cx, cy)] {
-				mx := (e.X1 + e.X2) * 0.5
-				my := (e.Y1 + e.Y2) * 0.5
-				dx := mx - x
-				dy := my - y
-				if dx*dx+dy*dy <= r2 {
-					e.Dist = math.Hypot(dx, dy)
-					dst = append(dst, e)
-				}
-			}
-		}
-	}
-	return dst
-}
-
+// query returns every segment whose capsule spine is within radius of (x, y).
+// One extra ring of cells covers segments whose midpoint is just outside the
+// query square even though an endpoint is inside it.
 func (g *segGrid) query(x, y, radius float64, dst []segEntry) []segEntry {
 	dst = dst[:0]
 	if radius <= 0 {
 		return dst
 	}
-	// One extra ring of cells covers segments whose midpoint is just outside
-	// the query circle even though an endpoint is inside it.
-	x0 := cellCoord(x-radius, g.cellSize) - 1
-	x1 := cellCoord(x+radius, g.cellSize) + 1
-	y0 := cellCoord(y-radius, g.cellSize) - 1
-	y1 := cellCoord(y+radius, g.cellSize) + 1
-	for cx := x0; cx <= x1; cx++ {
-		for cy := y0; cy <= y1; cy++ {
-			for _, e := range g.cells[gridKey(cx, cy)] {
+	x0, x1, y0, y1 := g.span(x, y, radius, 1)
+	for cy := y0; cy <= y1; cy++ {
+		row := cy * g.n
+		for cx := x0; cx <= x1; cx++ {
+			for _, e := range g.cells[row+cx] {
 				d := pointSegmentDistance(x, y, e.X1, e.Y1, e.X2, e.Y2)
 				if d <= radius {
 					e.Dist = d
