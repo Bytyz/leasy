@@ -217,6 +217,7 @@ function makeClient(): GameClient {
     },
     onPong(rtt) {
       ui.setPing(rtt);
+      game.setRoundTripMs(rtt);
     },
     onError(message) {
       if (client === self) client = null;

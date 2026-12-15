@@ -230,6 +230,7 @@ export class GameClient {
   private startTimers(): void {
     this.stopTimers();
     this.sentAngleQ = -1;
+    this.send(encodePing(performance.now()));
     this.inputTimer = window.setInterval(() => this.flushInput(), INPUT_CHECK_MS);
     this.pingTimer = window.setInterval(() => {
       this.send(encodePing(performance.now()));

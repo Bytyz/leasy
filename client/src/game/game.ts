@@ -150,6 +150,8 @@ export class Game {
   private fixedAccumulator = 0;
   private tickMs = 1000 / 30;
   private readonly clock = new SnapshotClock();
+  private headHistory: { t: number; x: number; y: number }[] = [];
+  private roundTripMs = 0;
   private foodTexture: Texture | null = null;
   private foodSprites = new Map<number, Sprite>();
   private foodVisuals = new Map<number, FoodVisual>();
@@ -271,6 +273,7 @@ export class Game {
     this.lastStopState = '';
     this.predicted = null;
     this.fixedAccumulator = 0;
+    this.headHistory = [];
     this.tickMs = 1000 / Math.max(1, welcome.tickRate);
     this.clock.reset();
     this.cameraInitialized = false;
@@ -408,14 +411,19 @@ export class Game {
           this.cameraInitialized = true;
         }
         this.ownName.text = selfSnap.name;
+        this.headHistory = [{ t: now, x: selfSnap.head.x, y: selfSnap.head.y }];
       } else {
         if (selfSnap.mass > previousMass + 0.15) this.callbacks.onEat();
         this.predicted.mass = selfSnap.mass;
         this.predicted.name = selfSnap.name;
         this.predicted.skin = selfSnap.skin;
         if (this.ownName.text !== selfSnap.name) this.ownName.text = selfSnap.name;
-        const dx = selfSnap.head.x - this.predicted.x;
-        const dy = selfSnap.head.y - this.predicted.y;
+        // Reconcile against the predicted head from one RTT ago: the snapshot
+        // was generated before its network transit, so comparing with the
+        // current (latency-ahead) head shifts the whole body every snapshot.
+        const ref = this.sampleHeadAt(now - this.roundTripMs) ?? this.predicted;
+        const dx = selfSnap.head.x - ref.x;
+        const dy = selfSnap.head.y - ref.y;
         const err = Math.hypot(dx, dy);
         if (err > 400) {
           this.predicted.reset(
@@ -426,11 +434,16 @@ export class Game {
             selfSnap.skin,
             selfSnap.name,
           );
+          this.headHistory = [{ t: now, x: selfSnap.head.x, y: selfSnap.head.y }];
         } else if (err > 0.05) {
           // Snap the simulation to the authoritative pose, but hide the jump
           // behind an opposite render offset that decays smoothly each frame.
           this.predicted.applyCorrection(dx, dy);
           this.predicted.addVisualOffset(-dx, -dy);
+          for (const h of this.headHistory) {
+            h.x += dx;
+            h.y += dy;
+          }
         }
       }
       if (this.lastScore !== score) {
@@ -450,6 +463,7 @@ export class Game {
   markDead(): void {
     this.dead = true;
     this.predicted = null;
+    this.headHistory = [];
     for (const id of this.eatRequestedAt.keys()) {
       const sprite = this.foodSprites.get(id);
       if (sprite) sprite.visible = true;
@@ -463,6 +477,7 @@ export class Game {
   markRespawning(): void {
     this.dead = false;
     this.predicted = null;
+    this.headHistory = [];
     this.cameraInitialized = false;
     this.impact = null;
     // A fresh snake has its slow ability ready.
@@ -649,6 +664,34 @@ export class Game {
     return this.predicted?.angle ?? null;
   }
 
+  setRoundTripMs(rttMs: number): void {
+    if (!Number.isFinite(rttMs) || rttMs <= 0) return;
+    const clamped = Math.min(800, rttMs);
+    this.roundTripMs = this.roundTripMs <= 0 ? clamped : this.roundTripMs + (clamped - this.roundTripMs) * 0.25;
+  }
+
+  private recordHead(now: number): void {
+    if (!this.predicted) return;
+    const h = this.headHistory;
+    h.push({ t: now, x: this.predicted.x, y: this.predicted.y });
+    const cutoff = now - 2000;
+    while (h.length > 1 && (h[0].t < cutoff || h.length > 600)) h.shift();
+  }
+
+  private sampleHeadAt(time: number): { x: number; y: number } | null {
+    const h = this.headHistory;
+    if (h.length === 0) return null;
+    if (time >= h[h.length - 1].t) return h[h.length - 1];
+    if (time <= h[0].t) return h[0];
+    let i = h.length - 1;
+    while (i > 0 && h[i - 1].t > time) i--;
+    const a = h[i - 1];
+    const b = h[i];
+    const span = b.t - a.t;
+    const u = span > 1e-6 ? (time - a.t) / span : 1;
+    return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+  }
+
   get isDead(): boolean {
     return this.dead;
   }
@@ -703,6 +746,7 @@ export class Game {
         steps++;
       }
       if (steps >= MAX_FIXED_STEPS) this.fixedAccumulator = 0;
+      this.recordHead(now);
       this.scanFood(now);
     } else {
       this.fixedAccumulator = 0;
