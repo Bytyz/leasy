@@ -11,7 +11,7 @@ services:
       - -max-players
       - "1000"
       - -bots
-      - "${BOTS:-20}"
+      - "${BOTS:-150}"
       - -arena-radius
       - "${ARENA_RADIUS:-16000}"
       - -view-radius

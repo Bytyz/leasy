@@ -6,7 +6,6 @@ import (
 	"math"
 	"math/rand"
 	"sort"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -65,11 +64,12 @@ type Player struct {
 }
 
 type Bot struct {
-	ID        uint32
-	Name      string
-	Skin      uint8
-	NextThink uint64
-	RespawnAt uint64
+	ID         uint32
+	Name       string
+	Skin       uint8
+	Difficulty BotDifficulty
+	NextThink  uint64
+	RespawnAt  uint64
 }
 
 type Stats struct {
@@ -194,12 +194,14 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		a.spawnFood(a.randomFoodPos(), 0.8+a.rng.Float64()*0.8, uint8(a.rng.Intn(foodColorCount)), FoodAmbient)
 	}
 
+	names := a.botRoster(cfg.Bots)
 	for i := 0; i < cfg.Bots; i++ {
 		id := uint32(0x80000000) + uint32(i)
 		b := &Bot{
-			ID:   id,
-			Name: "Bot " + strconv.Itoa(i+1),
-			Skin: uint8(a.rng.Intn(SkinCount)),
+			ID:         id,
+			Name:       names[i],
+			Skin:       uint8(a.rng.Intn(SkinCount)),
+			Difficulty: botDifficultyForIndex(i),
 		}
 		a.bots[id] = b
 		a.spawnBotSnake(b)
@@ -410,6 +412,7 @@ func (a *Arena) handleJoin(e Event) {
 	}
 	a.players[e.ID] = p
 	a.snakes[e.ID] = s
+	a.indexSnake(s)
 	a.lastHumanTick = a.tick
 	a.joins++
 
@@ -476,6 +479,7 @@ func (a *Arena) handleRespawn(e Event) {
 	p.InputBoost = false
 	p.LastRespawnTick = a.tick
 	a.snakes[p.ID] = s
+	a.indexSnake(s)
 	if !a.sendSnapshot(p) {
 		p.Conn.Close()
 	}
@@ -522,6 +526,19 @@ func (a *Arena) spawnBotSnake(b *Bot) {
 	}
 	s := a.newSnake(b.ID, b.Name, b.Skin, true, pos, angle, mass)
 	a.snakes[b.ID] = s
+	// Make this body visible to safeSpawn while the rest of the roster spawns.
+	a.indexSnake(s)
+}
+
+func (a *Arena) indexSnake(s *Snake) {
+	n := len(s.Segments)
+	if n == 0 {
+		return
+	}
+	a.segGrid.insertSegment(s.ID, s.Segments[0], s.Segments[0], true)
+	for i := 0; i+1 < n; i++ {
+		a.segGrid.insertSegment(s.ID, s.Segments[i], s.Segments[i+1], false)
+	}
 }
 
 func (a *Arena) updateBots() {
@@ -533,74 +550,14 @@ func (a *Arena) updateBots() {
 			}
 			continue
 		}
-		distFromCenter := math.Hypot(s.Head.X, s.Head.Y)
-		if distFromCenter > a.cfg.ArenaRadius*0.86 {
-			s.TargetAngle = normalizeAngle(math.Atan2(-s.Head.Y, -s.Head.X))
-			s.Boost = false
-			continue
+		switch b.Difficulty {
+		case BotDumb:
+			a.thinkDumb(b, s)
+		case BotSmart:
+			a.thinkSmart(b, s)
+		default:
+			a.thinkMedium(b, s)
 		}
-		if a.tick < b.NextThink {
-			continue
-		}
-		if distFromCenter > a.cfg.ArenaRadius*0.68 {
-			toCenter := math.Atan2(-s.Head.Y, -s.Head.X)
-			s.TargetAngle = normalizeAngle(toCenter + (a.rng.Float64()-0.5)*0.7)
-			s.Boost = false
-			b.NextThink = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate))
-			continue
-		}
-
-		// Look a little ahead for another snake and steer away.
-		radius := s.Radius(a.cfg)
-		ahead := Vec2{
-			X: s.Head.X + math.Cos(s.Angle)*(radius+150),
-			Y: s.Head.Y + math.Sin(s.Angle)*(radius+150),
-		}
-		items := a.segGrid.query(ahead.X, ahead.Y, 180, a.botSegScratch)
-		danger := false
-		for _, e := range items {
-			if e.SnakeID == s.ID {
-				continue
-			}
-			if e.Dist < radius+110 {
-				mx := (e.X1 + e.X2) * 0.5
-				my := (e.Y1 + e.Y2) * 0.5
-				away := math.Atan2(s.Head.Y-my, s.Head.X-mx)
-				s.TargetAngle = normalizeAngle(away + (a.rng.Float64()-0.5)*0.55)
-				s.Boost = false
-				b.NextThink = a.tick + uint64(a.cfg.TickRate/3)
-				danger = true
-				break
-			}
-		}
-		a.botSegScratch = items[:0]
-		if danger {
-			continue
-		}
-
-		// Prefer a nearby food pellet, otherwise wander.
-		if a.rng.Float64() < 0.7 {
-			foods := a.foodGrid.query(s.Head.X, s.Head.Y, 900, a.botFoodScratch)
-			a.botFoodScratch = foods[:0]
-			if len(foods) > 0 {
-				best := foods[0]
-				bestD := dist2(s.Head, best.Pos)
-				for _, f := range foods[1:] {
-					if d := dist2(s.Head, f.Pos); d < bestD {
-						best = f
-						bestD = d
-					}
-				}
-				s.TargetAngle = math.Atan2(best.Pos.Y-s.Head.Y, best.Pos.X-s.Head.X)
-				s.Boost = a.rng.Float64() < 0.1 && s.Mass > a.cfg.MinBoostMass*2
-				b.NextThink = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate))
-				continue
-			}
-		}
-
-		s.TargetAngle = a.rng.Float64() * 2 * math.Pi
-		s.Boost = a.rng.Float64() < 0.08 && s.Mass > a.cfg.MinBoostMass*2
-		b.NextThink = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate*2))
 	}
 }
 
@@ -651,15 +608,8 @@ func (a *Arena) step() {
 	// Rebuild the segment index after movement. Every spine segment is a
 	// capsule, matching the thick stroke the client draws.
 	a.segGrid.reset()
-	for id, s := range a.snakes {
-		n := len(s.Segments)
-		if n == 0 {
-			continue
-		}
-		a.segGrid.insertSegment(id, s.Segments[0], s.Segments[0], true)
-		for i := 0; i+1 < n; i++ {
-			a.segGrid.insertSegment(id, s.Segments[i], s.Segments[i+1], false)
-		}
+	for _, s := range a.snakes {
+		a.indexSnake(s)
 	}
 
 	a.eatFood()

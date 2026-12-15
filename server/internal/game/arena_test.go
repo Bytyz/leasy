@@ -3,6 +3,7 @@ package game
 import (
 	"math"
 	"sort"
+	"strings"
 	"testing"
 
 	"leasy/server/internal/protocol"
@@ -63,6 +64,36 @@ func (c *fakeConn) TrySend(msg []byte) bool {
 	return true
 }
 func (c *fakeConn) Close() { c.closed = true }
+
+func TestBotRoster(t *testing.T) {
+	c := testConfig()
+	c.Bots = 150
+	a := NewArena(c, nil)
+	if len(a.bots) != 150 {
+		t.Fatalf("bots = %d, want 150", len(a.bots))
+	}
+	if len(a.snakes) != 150 {
+		t.Fatalf("bot snakes = %d, want 150", len(a.snakes))
+	}
+
+	counts := map[BotDifficulty]int{}
+	names := make(map[string]bool, 150)
+	for _, b := range a.bots {
+		counts[b.Difficulty]++
+		if b.Name == "" || strings.HasPrefix(b.Name, "Bot ") {
+			t.Fatalf("bot name %q does not look like a player", b.Name)
+		}
+		if names[b.Name] {
+			t.Fatalf("duplicate bot name %q", b.Name)
+		}
+		names[b.Name] = true
+	}
+	for _, d := range []BotDifficulty{BotDumb, BotMedium, BotSmart} {
+		if counts[d] != 50 {
+			t.Fatalf("%s bots = %d, want 50", d, counts[d])
+		}
+	}
+}
 
 func TestProfileTakeover(t *testing.T) {
 	a := NewArena(testConfig(), nil)
