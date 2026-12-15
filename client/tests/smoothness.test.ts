@@ -140,3 +140,30 @@ test('predicted tail pins to the oldest trail point instead of reversing', () =>
   assert.ok(Math.abs(tail.x - oldest.x) < 1e-6, 'tail stays pinned at the oldest known trail point');
   for (const p of body) assert.ok(p.x >= oldest.x - 1e-6, 'no body point extrapolates past trail history');
 });
+
+test('boost mass drain does not teleport the body when segments drop', () => {
+  const predicted = new PredictedSnake(cfg, 0, 0, 0, 300, 0, 'self');
+  let nextSnap = 100;
+  let prev: { x: number; y: number }[] | null = null;
+  let maxJump = 0;
+  for (let step = 0; step < 360; step++) {
+    const ms = ((step + 1) * 1000) / 240;
+    if (ms >= nextSnap) {
+      predicted.mass -= 0.8; // boost drain at 8 mass/s, 10 Hz snapshots
+      nextSnap += 100;
+    }
+    predicted.update(1 / 240, predicted.angle + 0.6, true, false);
+    const body = predicted.sampleBody();
+    if (prev) {
+      const n = Math.min(body.length, prev.length);
+      for (let i = 0; i < n; i++) {
+        const d = Math.hypot(body[i].x - prev[i].x, body[i].y - prev[i].y);
+        if (d > maxJump) maxJump = d;
+      }
+    }
+    prev = body;
+  }
+  // Head moves 1.33 units per fixed step; a segment-count change must not
+  // shift the sampled spine by a whole segment spacing (~15 units).
+  assert.ok(maxJump < 5, `body point jumped ${maxJump.toFixed(2)} units in one step`);
+});

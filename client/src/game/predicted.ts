@@ -216,36 +216,47 @@ export class PredictedSnake {
 
   /** Returns the body path from head to tail, sampled at body spacing. */
   sampleBody(): Point[] {
-    const segments = this.targetSegments();
+    const spacing = this.spacing();
     const ox = this.offX;
     const oy = this.offY;
     const out: Point[] = [{ x: this.x + ox, y: this.y + oy }];
-    if (segments <= 1 || this.trail.length === 0) return out;
-    const spacing = this.bodyLen > 1e-6 ? this.bodyLen / (segments - 1) : this.spacing();
-    if (spacing <= 1e-6) return out;
+    if (this.trail.length === 0) return out;
+
+    // Interior spine points stay anchored at fixed arc-length multiples from
+    // the head; only the final tail point follows the smoothed body length.
+    // This keeps the whole sampled polygon from sliding when mass changes.
+    const maxInterior = Math.max(1, this.cfg.maxSegments - 2);
+    let kInterior = Math.floor(this.bodyLen / spacing);
+    if (kInterior < 1) kInterior = 1;
+    if (kInterior > maxInterior) kInterior = maxInterior;
+    const tailGap = this.bodyLen - kInterior * spacing;
+    const hasTail = tailGap > 1e-6;
+    const count = kInterior + 1 + (hasTail ? 1 : 0);
+    const tailIndex = hasTail ? count - 1 : -1;
 
     let prev = { x: this.x, y: this.y };
     let travelled = 0;
-    let nextAt = spacing;
-    for (let i = this.trail.length - 1; i >= 0 && out.length < segments; i--) {
+    for (let i = this.trail.length - 1; i >= 0 && out.length < count; i--) {
       const p = this.trail[i];
       const segLen = Math.hypot(p.x - prev.x, p.y - prev.y);
       if (segLen < 1e-6) {
         prev = p;
         continue;
       }
-      while (travelled + segLen >= nextAt && out.length < segments) {
-        const t = (nextAt - travelled) / segLen;
+      while (out.length < count) {
+        const idx = out.length;
+        const target = idx === tailIndex ? this.bodyLen : idx * spacing;
+        if (travelled + segLen < target) break;
+        const t = (target - travelled) / segLen;
         out.push({
           x: prev.x + (p.x - prev.x) * t + ox,
           y: prev.y + (p.y - prev.y) * t + oy,
         });
-        nextAt += spacing;
       }
       travelled += segLen;
       prev = p;
     }
-    if (out.length < segments) {
+    if (out.length < count) {
       const tail = this.trail[0];
       const tx = tail.x + ox;
       const ty = tail.y + oy;

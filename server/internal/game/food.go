@@ -121,6 +121,10 @@ func (a *Arena) randomFoodPos() Vec2 {
 	return Vec2{X: math.Cos(ang) * r, Y: math.Sin(ang) * r}
 }
 
+func (a *Arena) randomAmbientFoodValue() float64 {
+	return 0.8 + a.rng.Float64()*2.4 // 0.8..3.2 points, visibly different sizes
+}
+
 // foodTargetForRadius keeps food density constant for the current playable
 // circle instead of the full configured arena.
 func (a *Arena) foodTargetForRadius(radius float64) int {
@@ -151,7 +155,7 @@ func (a *Arena) trimFoodOutsideArena() {
 
 func (a *Arena) fillFoodToTarget() {
 	for i := 0; i < 200 && a.ambientAlive < a.foodTarget; i++ {
-		a.spawnFood(a.randomFoodPos(), 0.8+a.rng.Float64()*0.8, uint8(a.rng.Intn(foodColorCount)), FoodAmbient)
+		a.spawnFood(a.randomFoodPos(), a.randomAmbientFoodValue(), uint8(a.rng.Intn(foodColorCount)), FoodAmbient)
 	}
 }
 

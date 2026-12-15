@@ -264,7 +264,7 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 	}
 
 	for a.ambientAlive < a.foodTarget {
-		a.spawnFood(a.randomFoodPos(), 0.8+a.rng.Float64()*0.8, uint8(a.rng.Intn(foodColorCount)), FoodAmbient)
+		a.spawnFood(a.randomFoodPos(), a.randomAmbientFoodValue(), uint8(a.rng.Intn(foodColorCount)), FoodAmbient)
 	}
 
 	names := a.botRoster(cfg.Bots)

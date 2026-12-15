@@ -80,12 +80,12 @@ function seed01(id: number, salt: number): number {
 // from looking stamped out.
 function foodVisualDiameter(food: FoodState): number {
   const value = Math.max(0.2, food.value);
-  const base = 8 + 15 * Math.pow(value, 0.95);
+  const base = 8 + 11 * value;
   const jitter = 0.94 + seed01(food.id, 1) * 0.12;
-  let size = Math.min(58, base * jitter);
+  let size = Math.min(60, base * jitter);
   if (food.kind === 1) size *= 0.68;
   else if (food.kind === 2) size *= 1.08;
-  return Math.max(9, size);
+  return Math.max(9, Math.min(64, size));
 }
 const NAME_STYLE = {
   fontFamily: 'Segoe UI, system-ui, sans-serif',
@@ -216,30 +216,33 @@ export class Game {
     const ctx = canvas.getContext('2d');
     if (ctx) {
       const half = size / 2;
+      // Crisp bright core with a tighter falloff than the old soft blob.
       const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
       halo.addColorStop(0, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.18, 'rgba(255,255,255,0.98)');
-      halo.addColorStop(0.32, 'rgba(255,255,255,0.62)');
-      halo.addColorStop(0.5, 'rgba(255,255,255,0.24)');
+      halo.addColorStop(0.36, 'rgba(255,255,255,1)');
+      halo.addColorStop(0.43, 'rgba(255,255,255,0.9)');
+      halo.addColorStop(0.5, 'rgba(255,255,255,0.3)');
+      halo.addColorStop(0.62, 'rgba(255,255,255,0.09)');
+      halo.addColorStop(0.8, 'rgba(255,255,255,0.02)');
       halo.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = halo;
       ctx.fillRect(0, 0, size, size);
 
-      // Off-centre glints make the slow spin read as a shimmering highlight
-      // orbiting the pellet's axis.
-      const gx = half - size * 0.11;
-      const gy = half - size * 0.13;
-      const glint = ctx.createRadialGradient(gx, gy, 0, gx, gy, size * 0.34);
-      glint.addColorStop(0, 'rgba(255,255,255,0.55)');
-      glint.addColorStop(0.45, 'rgba(255,255,255,0.2)');
+      // Small off-centre glints give the slow spin a readable shimmer without
+      // blurring the crisp edge.
+      const gx = half - size * 0.08;
+      const gy = half - size * 0.1;
+      const glint = ctx.createRadialGradient(gx, gy, 0, gx, gy, size * 0.19);
+      glint.addColorStop(0, 'rgba(255,255,255,0.38)');
+      glint.addColorStop(0.55, 'rgba(255,255,255,0.12)');
       glint.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = glint;
       ctx.fillRect(0, 0, size, size);
 
-      const gx2 = half + size * 0.12;
-      const gy2 = half + size * 0.14;
-      const glint2 = ctx.createRadialGradient(gx2, gy2, 0, gx2, gy2, size * 0.2);
-      glint2.addColorStop(0, 'rgba(255,255,255,0.28)');
+      const gx2 = half + size * 0.1;
+      const gy2 = half + size * 0.11;
+      const glint2 = ctx.createRadialGradient(gx2, gy2, 0, gx2, gy2, size * 0.12);
+      glint2.addColorStop(0, 'rgba(255,255,255,0.2)');
       glint2.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = glint2;
       ctx.fillRect(0, 0, size, size);

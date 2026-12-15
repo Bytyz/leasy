@@ -105,42 +105,60 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	}
 	s.Trail = append(s.Trail, s.Head)
 
-	target := a.segmentCountForMass(s.Mass)
 	targetLen := a.bodyLengthForMass(s.Mass)
 	if s.BodyLen <= 0 {
 		s.BodyLen = targetLen
 	} else {
 		s.BodyLen = smoothBodyLength(s.BodyLen, targetLen, dt)
 	}
+
+	// Keep the spine anchored at fixed arc-length steps from the head while the
+	// smoothed body length changes, so mass drain/gain does not slide the whole
+	// sampled polygon along the trail. A final tail point covers the remainder.
+	spacing := a.spacingForMass(s.Mass)
+	maxInterior := a.cfg.MaxSegments - 2
+	if maxInterior < 1 {
+		maxInterior = 1
+	}
+	kInterior := int(math.Floor(s.BodyLen / spacing))
+	if kInterior < 1 {
+		kInterior = 1
+	}
+	if kInterior > maxInterior {
+		kInterior = maxInterior
+	}
+	tailGap := s.BodyLen - float64(kInterior)*spacing
+	hasTail := tailGap > 1e-6
+	count := kInterior + 1
+	if hasTail {
+		count++
+	}
+	if count < 2 {
+		count = 2
+	}
 	if len(s.Segments) == 0 {
 		s.Segments = []Vec2{s.Head}
 	}
-	if target > len(s.Segments) {
+	if count > len(s.Segments) {
 		last := s.Segments[len(s.Segments)-1]
-		for len(s.Segments) < target {
+		for len(s.Segments) < count {
 			s.Segments = append(s.Segments, last)
 		}
-	} else if target < len(s.Segments) {
-		s.Segments = s.Segments[:target]
+	} else if count < len(s.Segments) {
+		s.Segments = s.Segments[:count]
 	}
-
-	// Spread the smoothed length over the target segment count. After a mass
-	// jump the spine is temporarily denser than spacingForMass; the tail tip
-	// then slides smoothly along real trail history instead of snapping back.
-	if n := len(s.Segments); n > 1 {
-		effSpacing := s.BodyLen / float64(n-1)
-		if effSpacing < 1e-6 {
-			effSpacing = 1e-6
-		}
-		s.sampleBody(effSpacing)
+	tailIndex := -1
+	if hasTail {
+		tailIndex = len(s.Segments) - 1
 	}
+	s.sampleBody(spacing, tailIndex, s.BodyLen)
 
 	// Keep enough history for the current body plus a small margin.
 	maxKeep := math.Max(s.BodyLen, targetLen)*1.25 + 100
 	s.trimTrail(maxKeep)
 }
 
-func (s *Snake) sampleBody(spacing float64) {
+func (s *Snake) sampleBody(spacing float64, tailIndex int, bodyLen float64) {
 	n := len(s.Segments)
 	if n == 0 {
 		return
@@ -158,8 +176,11 @@ func (s *Snake) sampleBody(spacing float64) {
 
 	j := len(s.Trail) - 1
 	acc := 0.0
-	target := spacing
 	for i := 1; i < n; i++ {
+		target := float64(i) * spacing
+		if i == tailIndex {
+			target = bodyLen
+		}
 		placed := false
 		for j > 0 {
 			a := s.Trail[j]
@@ -175,7 +196,6 @@ func (s *Snake) sampleBody(spacing float64) {
 					X: a.X + (b.X-a.X)*t,
 					Y: a.Y + (b.Y-a.Y)*t,
 				}
-				target += spacing
 				placed = true
 				break
 			}

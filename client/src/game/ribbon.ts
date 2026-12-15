@@ -581,27 +581,52 @@ export class SnakeRibbon extends Container {
     const total = this.totalArc;
     const beadR = r * BEAD_RADIUS_FACTOR;
     const step = Math.max(1.5, r * BEAD_STEP_FACTOR);
-    let count: number;
-    if (n <= 1 || total < 1e-3) count = 1;
-    else count = Math.max(2, Math.min(MAX_BEADS, Math.round(total / step) + 1));
-    const ds = count > 1 ? total / (count - 1) : 0;
-    let seg = n > 1 ? n - 2 : 0;
-
-    for (let q = 0; q < count; q++) {
-      const i = count - 1 - q;
-      const s = i * ds;
-      let cx = sx[0];
-      let cy = sy[0];
-      if (n > 1 && total > 1e-3) {
-        while (seg > 0 && arc[seg] > s) seg--;
-        const a0 = arc[seg];
-        const a1 = arc[seg + 1];
-        const t = a1 - a0 > 1e-6 ? Math.max(0, Math.min(1, (s - a0) / (a1 - a0))) : 0;
-        cx = sx[seg] + (sx[seg + 1] - sx[seg]) * t;
-        cy = sy[seg] + (sy[seg + 1] - sy[seg]) * t;
+    if (n <= 1 || total < 1e-3) {
+      const cx = sx[0];
+      const cy = sy[0];
+      for (let c = 0; c < 4; c++) {
+        const ux = c === 1 || c === 2 ? 1 : -1;
+        const uy = c >= 2 ? 1 : -1;
+        const o = c * 2;
+        pos[o] = cx + ux * beadR;
+        pos[o + 1] = cy + uy * beadR;
+        uv[o] = ux;
+        uv[o + 1] = uy;
+        data[o] = 0.5;
+        data[o + 1] = 0;
       }
-      // Deterministic per-scale tone variation (anchored to head index).
-      const tone = 0.25 + 0.55 * (((i * 37) % 7) / 6);
+      return 1;
+    }
+
+    // Scales are anchored to fixed arc-length steps from the head; the final
+    // tail scale rides the smoothed tail tip. When the tail grows/shrinks only
+    // that last grid scale is added or removed instead of redistributing the
+    // whole skin pattern along the body (which looked like a body teleport).
+    let gridMax = Math.floor(total / step);
+    if (gridMax + 2 > MAX_BEADS) gridMax = MAX_BEADS - 2;
+    let gridCount = gridMax + 1;
+    if (gridCount > 1 && total - gridMax * step < 0.25) gridCount--;
+    const count = 1 + gridCount;
+
+    let seg = n - 2;
+    for (let q = 0; q < count; q++) {
+      let i = 0;
+      let s: number;
+      let tone: number;
+      if (q === 0) {
+        s = total;
+        tone = 0.5;
+      } else {
+        i = gridCount - q;
+        s = i * step;
+        tone = 0.25 + 0.55 * (((i * 37) % 7) / 6);
+      }
+      while (seg > 0 && arc[seg] > s) seg--;
+      const a0 = arc[seg];
+      const a1 = arc[seg + 1];
+      const t = a1 - a0 > 1e-6 ? Math.max(0, Math.min(1, (s - a0) / (a1 - a0))) : 0;
+      const cx = sx[seg] + (sx[seg + 1] - sx[seg]) * t;
+      const cy = sy[seg] + (sy[seg + 1] - sy[seg]) * t;
       const base = q * 4;
       for (let c = 0; c < 4; c++) {
         const ux = c === 1 || c === 2 ? 1 : -1;
