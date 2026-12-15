@@ -144,6 +144,9 @@ func TestBotRoster(t *testing.T) {
 		if b.Name == "" || strings.HasPrefix(b.Name, "Bot ") {
 			t.Fatalf("bot name %q does not look like a player", b.Name)
 		}
+		if len(b.Name) > maxBotNameLen {
+			t.Fatalf("bot name %q is longer than %d", b.Name, maxBotNameLen)
+		}
 		if names[b.Name] {
 			t.Fatalf("duplicate bot name %q", b.Name)
 		}

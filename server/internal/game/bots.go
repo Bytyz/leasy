@@ -54,31 +54,89 @@ var botNames = []string{
 	"Queen", "Boss", "Epic", "Legend", "Hero", "Champ",
 	"Sniper", "Rider", "Hunter", "Slayer", "Wizard", "Knight",
 	"Pilot", "Racer", "Pirate", "Viking", "Samurai", "Bandit",
-	"Outlaw", "Rebel", "Scout", "Ranger", "KiraPirate", "AtlasRoman",
-	"VikingOpal", "OwenVenom", "QueenNeo", "HawkElsa", "TroyBlaze", "LunaAtlas",
-	"IvanBlade", "RyanBoss", "EpicRyan", "SashaBolt", "TheoRogue", "VeraBlade",
-	"PumaRuby", "OutlawElla", "SniperAlex", "PirateAva", "KnightArtem", "VladBandit",
-	"AlexMystic", "RiderNina", "RavenOleg", "HunterLiam", "KingOleg", "RiderCole",
-	"NoraFlame", "OnyxLuna", "TigerTina", "RiderNoah", "VectorLeo", "CodyDragon",
-	"QuantumLiam", "LilyRider", "RexHunter", "VladComet", "GinaAce", "HugoCosmic",
-	"RacerNeo", "ViperIvy", "VeraNinja", "VikingEzra", "PumaArtem", "VenomRoman",
-	"DashIgor", "JuliaTurbo", "StormSkye", "KaiRacer",
+	"Outlaw", "Rebel", "Scout", "Ranger",
 }
 
-// botRoster returns n unique, shuffled bot names. If the pool is exhausted,
-// numeric suffixes keep names distinct while still looking human.
+const maxBotNameLen = 16 // matches the player nickname limit
+
+func (a *Arena) botDigitSeparator() string {
+	seps := [...]string{"-", "_", " "}
+	return seps[a.rng.Intn(len(seps))]
+}
+
+// randomBotName decorates a base name the way real players do: plain, with
+// digits before/after (optionally separated by '-', '_' or a space), or by
+// joining two names into one.
+func (a *Arena) randomBotName(base string, pool []string) string {
+	roll := a.rng.Intn(100)
+	switch {
+	case roll < 32:
+		return base
+	case roll < 50:
+		return base + strconv.Itoa(1+a.rng.Intn(9999))
+	case roll < 57:
+		return strconv.Itoa(1+a.rng.Intn(99)) + base
+	case roll < 64:
+		return strconv.Itoa(1+a.rng.Intn(99)) + a.botDigitSeparator() + base
+	case roll < 79:
+		return base + a.botDigitSeparator() + strconv.Itoa(1+a.rng.Intn(999))
+	default:
+		other := pool[a.rng.Intn(len(pool))]
+		if other == base {
+			return ""
+		}
+		seps := [...]string{"", "-", "_", " "}
+		sep := seps[a.rng.Intn(len(seps))]
+		return base + sep + other
+	}
+}
+
+// botRoster returns n unique, shuffled, human-looking bot names. Candidates
+// are retried if they collide or exceed the player nickname length limit.
 func (a *Arena) botRoster(n int) []string {
 	pool := append([]string(nil), botNames...)
 	a.rng.Shuffle(len(pool), func(i, j int) {
 		pool[i], pool[j] = pool[j], pool[i]
 	})
-	names := make([]string, n)
-	for i := range names {
-		if i < len(pool) {
-			names[i] = pool[i]
-		} else {
-			names[i] = pool[i%len(pool)] + strconv.Itoa(i/len(pool)+1)
+	names := make([]string, 0, n)
+	seen := make(map[string]struct{}, n)
+	for i := 0; i < n; i++ {
+		base := pool[i%len(pool)]
+		name := ""
+		for attempt := 0; attempt < 24; attempt++ {
+			candidate := a.randomBotName(base, pool)
+			if candidate == "" || len(candidate) > maxBotNameLen {
+				continue
+			}
+			if _, exists := seen[candidate]; exists {
+				continue
+			}
+			name = candidate
+			break
 		}
+		if name == "" {
+			// Deterministic fallback: base plus a numeric suffix that fits.
+			for num := i + 1; ; num++ {
+				digits := strconv.Itoa(num)
+				maxBase := maxBotNameLen - len(digits)
+				if maxBase < 0 {
+					maxBase = 0
+				}
+				trimmed := base
+				if len(trimmed) > maxBase {
+					trimmed = trimmed[:maxBase]
+				}
+				candidate := trimmed + digits
+				if len(candidate) <= maxBotNameLen {
+					if _, exists := seen[candidate]; !exists {
+						name = candidate
+						break
+					}
+				}
+			}
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
 	}
 	return names
 }
