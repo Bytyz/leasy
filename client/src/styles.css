@@ -642,6 +642,11 @@ h1 span {
   display: block;
 }
 
+#menu .controls {
+  align-items: flex-start;
+  text-align: left;
+}
+
 .sound-toggle {
   margin-top: 12px;
   padding: 7px 12px;
