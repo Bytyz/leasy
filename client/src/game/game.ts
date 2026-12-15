@@ -224,15 +224,16 @@ export class Game {
     const ctx = canvas.getContext('2d');
     if (ctx) {
       const half = size / 2;
-      // Solid, sharp core occupying most of the pellet; only the outer rim is
-      // soft, so the body of the dot stays crisp and the blur lives at edges.
+      // Fully opaque, unblurred core; the soft transition lives only on the
+      // outer rim (roughly the last 18% per side) and fades to transparent.
       const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
       halo.addColorStop(0, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.70, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.76, 'rgba(255,255,255,0.94)');
-      halo.addColorStop(0.83, 'rgba(255,255,255,0.56)');
-      halo.addColorStop(0.90, 'rgba(255,255,255,0.20)');
-      halo.addColorStop(0.96, 'rgba(255,255,255,0.045)');
+      halo.addColorStop(0.64, 'rgba(255,255,255,1)');
+      halo.addColorStop(0.70, 'rgba(255,255,255,0.98)');
+      halo.addColorStop(0.77, 'rgba(255,255,255,0.86)');
+      halo.addColorStop(0.84, 'rgba(255,255,255,0.58)');
+      halo.addColorStop(0.90, 'rgba(255,255,255,0.28)');
+      halo.addColorStop(0.95, 'rgba(255,255,255,0.09)');
       halo.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = halo;
       ctx.fillRect(0, 0, size, size);
