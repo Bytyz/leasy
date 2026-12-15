@@ -262,6 +262,12 @@ func (a *Arena) encodeDeath(victimID, killerID, score, bestScore uint32, newReco
 	return w.B
 }
 
+func (a *Arena) encodeRemoteDeath(snakeID uint32) []byte {
+	w := protocol.NewCap(protocol.MsgRemoteDeath, 8)
+	w.U32(snakeID)
+	return w.B
+}
+
 func encodeError(code uint8, message string) []byte {
 	w := protocol.New(protocol.MsgError)
 	w.U8(code)

@@ -27,6 +27,7 @@ const (
 	MsgDeath       = 0x84
 	MsgPong        = 0x85
 	MsgError       = 0x86
+	MsgRemoteDeath = 0x87
 )
 
 // Error codes.

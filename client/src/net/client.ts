@@ -16,6 +16,7 @@ export interface NetCallbacks {
   onSnapshot(snapshot: Snapshot): void;
   onLeaderboard(leaderboard: Leaderboard): void;
   onDeath(death: Death): void;
+  onRemoteDeath(id: number): void;
   onPong(rtt: number): void;
   onError(message: string): void;
   onClose(reason: string): void;
@@ -169,6 +170,9 @@ export class GameClient {
         break;
       case 'death':
         this.callbacks.onDeath(message);
+        break;
+      case 'remoteDeath':
+        this.callbacks.onRemoteDeath(message.id);
         break;
       case 'pong':
         this.callbacks.onPong(performance.now() - message.clientTime);

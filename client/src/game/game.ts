@@ -17,7 +17,16 @@ interface RemoteEntry {
   name: Text;
 }
 
+interface PopEffect {
+  path: Point[];
+  center: Point;
+  radius: number;
+  color: number;
+  start: number;
+}
+
 const INTERP_DELAY_MS = 120;
+const POP_DURATION_MS = 650;
 
 // Must match the server: the bright solid core of a food pellet.
 function foodCoreRadius(value: number): number {
@@ -92,6 +101,7 @@ export class Game {
   private lastMinimap = 0;
   private lastScore = -1;
   private impact: { x: number; y: number; start: number; radius: number } | null = null;
+  private pops: PopEffect[] = [];
   private highlightId = 0;
   private highlightUntil = 0;
 
@@ -163,6 +173,7 @@ export class Game {
     this.predicted = null;
     this.cameraInitialized = false;
     this.impact = null;
+    this.pops = [];
     this.highlightId = 0;
     this.highlightUntil = 0;
     this.fxGfx.clear();
@@ -335,6 +346,7 @@ export class Game {
     this.stopSnapshotAt = performance.now();
     this.stopGateUntil = 0;
     this.lastStopState = '';
+    this.pops = [];
     this.fxGfx.clear();
     this.ownGfx.clear();
     this.ownGfx.visible = false;
@@ -377,8 +389,94 @@ export class Game {
     this.highlightUntil = performance.now() + 900;
   }
 
-  private drawImpact(now: number): void {
+  /** Bursts a remote snake into flying bubbles along its last visible body. */
+  playRemoteDeath(id: number): void {
+    const entry = this.remotes.get(id);
+    if (!entry) return;
+    const now = performance.now();
+    const sample = entry.entity.sample(now);
+    if (sample && sample.path.length > 0) {
+      const step = sample.path.length > 36 ? 2 : 1;
+      const path: Point[] = [];
+      for (let i = 0; i < sample.path.length; i += step) path.push(sample.path[i]);
+      let cx = 0;
+      let cy = 0;
+      for (const p of path) {
+        cx += p.x;
+        cy += p.y;
+      }
+      cx /= path.length;
+      cy /= path.length;
+      this.pops.push({
+        path,
+        center: { x: cx, y: cy },
+        radius: sample.radius,
+        color: SKIN_COLORS[Math.abs(sample.skin) % SKIN_COLORS.length],
+        start: now,
+      });
+      if (this.pops.length > 24) this.pops.splice(0, this.pops.length - 24);
+    }
+    entry.gfx.destroy();
+    entry.name.destroy();
+    this.remotes.delete(id);
+  }
+
+  private drawFx(now: number): void {
     this.fxGfx.clear();
+    this.drawImpact(now);
+    this.drawPops(now);
+  }
+
+  private drawPops(now: number): void {
+    if (this.pops.length === 0) return;
+    let write = 0;
+    for (const pop of this.pops) {
+      const elapsed = now - pop.start;
+      if (elapsed >= POP_DURATION_MS) continue;
+      this.pops[write++] = pop;
+      const t = elapsed / POP_DURATION_MS;
+      const ease = 1 - (1 - t) * (1 - t);
+      const fade = 1 - t;
+      const r = pop.radius;
+      // Expanding pop ring from the body center.
+      const ring = r * (0.8 + ease * 4.2);
+      this.fxGfx.circle(pop.center.x, pop.center.y, ring).stroke({
+        width: Math.max(1.2, r * 0.4 * fade),
+        color: 0xffffff,
+        alpha: fade * 0.45,
+      });
+      this.fxGfx.circle(pop.center.x, pop.center.y, ring * 0.72).stroke({
+        width: Math.max(1, r * 0.22 * fade),
+        color: 0xffd166,
+        alpha: fade * 0.35,
+      });
+      // Every body point pops into a colored bubble flying away from the body.
+      for (let i = 0; i < pop.path.length; i++) {
+        const p = pop.path[i];
+        let dx = p.x - pop.center.x;
+        let dy = p.y - pop.center.y;
+        let len = Math.hypot(dx, dy);
+        if (len < 0.001) {
+          const a = i * 2.399963;
+          dx = Math.cos(a);
+          dy = Math.sin(a);
+          len = 1;
+        } else {
+          dx /= len;
+          dy /= len;
+        }
+        const fly = r * (0.35 + ease * (2.0 + (i % 4) * 0.42));
+        const x = p.x + dx * fly;
+        const y = p.y + dy * fly;
+        const chunk = Math.max(1.1, r * (0.82 - t * 0.35) * (0.72 + (i % 3) * 0.14));
+        this.fxGfx.circle(x, y, chunk).fill({ color: pop.color, alpha: fade * 0.85 });
+        this.fxGfx.circle(x, y, chunk * 0.42).fill({ color: 0xffffff, alpha: fade * 0.6 });
+      }
+    }
+    this.pops.length = write;
+  }
+
+  private drawImpact(now: number): void {
     if (!this.impact) return;
     const elapsed = now - this.impact.start;
     const t = elapsed / 750;
@@ -521,7 +619,7 @@ export class Game {
       this.positionName(entry.name, sample.head, sample.radius);
     }
 
-    this.drawImpact(now);
+    this.drawFx(now);
     this.updateMinimap(now, false);
   }
 

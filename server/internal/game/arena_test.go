@@ -1,6 +1,7 @@
 package game
 
 import (
+	"encoding/binary"
 	"math"
 	"sort"
 	"strings"
@@ -123,6 +124,93 @@ func TestArenaRadiusScaling(t *testing.T) {
 	}
 	if math.Abs(a.arenaRadius-1000) > 1e-9 {
 		t.Fatalf("radius after full shrink = %v, want 1000", a.arenaRadius)
+	}
+}
+
+func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
+	cases := []struct {
+		name     string
+		mass1    float64
+		mass2    float64
+		winnerID uint32
+	}{
+		{name: "heavier first snake wins", mass1: 200, mass2: 30, winnerID: 1},
+		{name: "heavier second snake wins", mass1: 30, mass2: 200, winnerID: 2},
+		{name: "equal mass tie broken by lower id", mass1: 30, mass2: 30, winnerID: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := NewArena(testConfig(), nil)
+			s1 := a.newSnake(1, "One", 0, false, Vec2{X: -1, Y: 0}, 0, tc.mass1)
+			s2 := a.newSnake(2, "Two", 1, false, Vec2{X: 1, Y: 0}, math.Pi, tc.mass2)
+			s1.Head = Vec2{X: -1, Y: 0}
+			s2.Head = Vec2{X: 1, Y: 0}
+			s1.Segments[0] = s1.Head
+			s2.Segments[0] = s2.Head
+			s1.ProtectUntil, s2.ProtectUntil = 0, 0
+			conn1, conn2 := &fakeConn{}, &fakeConn{}
+			a.snakes = map[uint32]*Snake{1: s1, 2: s2}
+			a.players = map[uint32]*Player{
+				1: {ID: 1, Name: "One", Conn: conn1, Alive: true},
+				2: {ID: 2, Name: "Two", Conn: conn2, Alive: true},
+			}
+			a.segGrid.reset()
+			a.indexSnake(s1)
+			a.indexSnake(s2)
+
+			a.tick = 1
+			a.detectCollisions()
+			a.applyDeaths()
+
+			loserID := uint32(3) - tc.winnerID
+			if len(a.snakes) != 1 || a.snakes[tc.winnerID] == nil {
+				t.Fatalf("alive snakes = %d, want only winner %d", len(a.snakes), tc.winnerID)
+			}
+			if a.players[loserID].Alive {
+				t.Fatalf("loser %d is still alive", loserID)
+			}
+			loserConn := conn1
+			winnerConn := conn2
+			if loserID == 2 {
+				loserConn, winnerConn = conn2, conn1
+			}
+
+			wantName := "One"
+			if tc.winnerID == 2 {
+				wantName = "Two"
+			}
+			var killerID uint32
+			sawDeath := false
+			for _, msg := range loserConn.msgs {
+				if len(msg) > 19 && msg[0] == protocol.MsgDeath {
+					sawDeath = true
+					killerID = binary.LittleEndian.Uint32(msg[5:9])
+					nameLen := int(msg[18])
+					if 19+nameLen > len(msg) {
+						t.Fatalf("truncated killer name in death message")
+					}
+					if name := string(msg[19 : 19+nameLen]); name != wantName {
+						t.Fatalf("killer name = %q, want %q", name, wantName)
+					}
+				}
+			}
+			if !sawDeath || killerID != tc.winnerID {
+				t.Fatalf("loser death killer = %d (saw=%v), want %d", killerID, sawDeath, tc.winnerID)
+			}
+
+			sawPop := false
+			for _, msg := range winnerConn.msgs {
+				if len(msg) >= 5 && msg[0] == protocol.MsgRemoteDeath {
+					sawPop = true
+					if id := binary.LittleEndian.Uint32(msg[1:5]); id != loserID {
+						t.Fatalf("remote death id = %d, want %d", id, loserID)
+					}
+				}
+			}
+			if !sawPop {
+				t.Fatal("winner did not receive RemoteDeath pop notification")
+			}
+		})
 	}
 }
 

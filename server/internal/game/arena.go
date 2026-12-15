@@ -735,6 +735,10 @@ func (a *Arena) eatFood() {
 }
 
 func (a *Arena) detectCollisions() {
+	headEdges := make(map[uint32][]uint32)
+	bodyHits := make(map[uint32][]uint32)
+	border := make(map[uint32]bool)
+
 	for _, s := range a.snakes {
 		if a.tick < s.ProtectUntil {
 			continue
@@ -743,31 +747,116 @@ func (a *Arena) detectCollisions() {
 		// 80 is the maximum body radius; enough to catch every possible hit.
 		items := a.segGrid.query(s.Head.X, s.Head.Y, headR+80+4, a.segScratch)
 		a.segScratch = items[:0]
-		hit := false
 		for _, e := range items {
 			if e.SnakeID == s.ID {
 				continue
 			}
 			other := a.snakes[e.SnakeID]
-			if other == nil {
+			if other == nil || a.tick < other.ProtectUntil {
 				continue
 			}
-			if a.tick < other.ProtectUntil {
+			if e.Dist >= headR+other.Radius(a.cfg) {
 				continue
 			}
-			if e.Dist < headR+other.Radius(a.cfg) {
-				if !hit {
-					a.deaths[s.ID] = e.SnakeID
-					hit = true
-				}
-				if e.Head {
-					a.deaths[e.SnakeID] = s.ID
-				}
+			if e.Head {
+				headEdges[s.ID] = append(headEdges[s.ID], e.SnakeID)
+			} else {
+				bodyHits[s.ID] = append(bodyHits[s.ID], e.SnakeID)
 			}
 		}
 		if math.Hypot(s.Head.X, s.Head.Y)+headR >= a.arenaRadius {
-			if _, already := a.deaths[s.ID]; !already {
-				a.deaths[s.ID] = 0
+			border[s.ID] = true
+		}
+	}
+
+	// Head-on contacts form clusters of snakes whose heads touch each other.
+	// Every cluster has exactly one winner (heaviest, then lowest ID); every
+	// other member loses to that winner, so two worms can never eliminate each
+	// other in a clean head-on crash. Contacts with snakes outside the cluster
+	// (body or border) still apply to the winner as usual.
+	clusterOf := make(map[uint32]int)
+	clusterWinner := make(map[uint32]uint32)
+	if len(headEdges) > 0 {
+		adj := make(map[uint32][]uint32, len(headEdges)*2)
+		for s, opps := range headEdges {
+			adj[s] = append(adj[s], opps...)
+			for _, o := range opps {
+				adj[o] = append(adj[o], s)
+			}
+		}
+		visited := make(map[uint32]bool, len(adj))
+		var stack []uint32
+		clusterIndex := 0
+		for start := range adj {
+			if visited[start] {
+				continue
+			}
+			stack = stack[:0]
+			stack = append(stack, start)
+			visited[start] = true
+			var members []uint32
+			for len(stack) > 0 {
+				id := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				members = append(members, id)
+				for _, next := range adj[id] {
+					if !visited[next] {
+						visited[next] = true
+						stack = append(stack, next)
+					}
+				}
+			}
+			if len(members) < 2 {
+				continue
+			}
+			winner := members[0]
+			w := a.snakes[winner]
+			for _, id := range members[1:] {
+				s := a.snakes[id]
+				if s == nil {
+					continue
+				}
+				if w == nil || s.Mass > w.Mass || (s.Mass == w.Mass && s.ID < winner) {
+					winner = id
+					w = s
+				}
+			}
+			if w == nil {
+				continue
+			}
+			for _, id := range members {
+				clusterOf[id] = clusterIndex
+				clusterWinner[id] = winner
+			}
+			clusterIndex++
+		}
+	}
+
+	for id := range a.snakes {
+		cluster, inCluster := clusterOf[id]
+		var externalKiller uint32
+		hasExternal := false
+		for _, opp := range bodyHits[id] {
+			if inCluster {
+				if c, ok := clusterOf[opp]; ok && c == cluster {
+					continue // contact with a member of the same head-on cluster
+				}
+			}
+			externalKiller = opp
+			hasExternal = true
+			break
+		}
+		if hasExternal {
+			a.deaths[id] = externalKiller
+			continue
+		}
+		if border[id] {
+			a.deaths[id] = 0
+			continue
+		}
+		if inCluster {
+			if winner := clusterWinner[id]; winner != id {
+				a.deaths[id] = winner
 			}
 		}
 	}
@@ -834,6 +923,16 @@ func (a *Arena) applyDeaths() {
 		a.deathsTotal++
 		a.spawnCorpseFood(s)
 		delete(a.snakes, victimID)
+
+		// Tell nearby viewers (everyone except the victim, who gets the full
+		// Death message) to play the pop animation for this snake.
+		popMsg := a.encodeRemoteDeath(victimID)
+		for pid, viewer := range a.players {
+			if pid == victimID || viewer.Conn == nil {
+				continue
+			}
+			viewer.Conn.TrySend(popMsg)
+		}
 
 		if p := a.players[victimID]; p != nil {
 			p.Alive = false

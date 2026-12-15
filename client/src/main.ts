@@ -153,6 +153,9 @@ function makeClient(): GameClient {
         ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName, death.rank);
       }, 550);
     },
+    onRemoteDeath(id) {
+      game.playRemoteDeath(id);
+    },
     onPong(rtt) {
       ui.setPing(rtt);
     },

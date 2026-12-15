@@ -13,6 +13,7 @@ export const Msg = {
   Death: 0x84,
   Pong: 0x85,
   Error: 0x86,
+  RemoteDeath: 0x87,
 } as const;
 
 export const FlagBoost = 1 << 0;
@@ -111,6 +112,11 @@ export interface Death {
   rank: number;
 }
 
+export interface RemoteDeath {
+  type: 'remoteDeath';
+  id: number;
+}
+
 export interface Pong {
   type: 'pong';
   clientTime: number;
@@ -127,6 +133,7 @@ export type ServerMessage =
   | Snapshot
   | Leaderboard
   | Death
+  | RemoteDeath
   | Pong
   | ErrorMessage;
 
@@ -336,6 +343,8 @@ export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): S
         rank: r.u8(),
       };
     }
+    case Msg.RemoteDeath:
+      return { type: 'remoteDeath', id: r.u32() };
     case Msg.Pong:
       return { type: 'pong', clientTime: r.f64() };
     case Msg.Error:
