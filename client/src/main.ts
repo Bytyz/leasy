@@ -127,7 +127,7 @@ function makeClient(): GameClient {
       audio.click();
       if (!readStored('leasy.tutorialSeen')) {
         writeStored('leasy.tutorialSeen', '1');
-        ui.tip('Eat glowing pellets. Your head hitting another snake is death. Hold LMB to boost. RMB stops you for 1s (6s cooldown).');
+        ui.tip('Eat glowing pellets. Your head hitting another snake is death. Hold LMB to boost. RMB slows you 2x for 1s (6s cooldown).');
       }
       applyControl();
     },
@@ -302,7 +302,7 @@ window.addEventListener('pointermove', (event) => {
 });
 
 window.addEventListener('pointerdown', (event) => {
-  // RMB triggers the 1s stop ability (6s cooldown) while in a match.
+  // RMB triggers the 1s 2x-slow ability (6s cooldown) while in a match.
   if (event.pointerType === 'mouse' && event.button === 2) {
     if (ui?.isInGame && !isTextInput(event.target)) {
       event.preventDefault();

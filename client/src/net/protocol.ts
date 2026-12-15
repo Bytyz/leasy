@@ -96,9 +96,9 @@ export interface Snapshot {
   tick: number;
   ackSeq: number;
   playRadius: number;
-  /** Remaining RMB-stop freeze time in seconds for the viewing player. */
+  /** Remaining RMB 2x-slow time in seconds for the viewing player. */
   stopRemaining: number;
-  /** Remaining RMB-stop cooldown in seconds (counts from activation). */
+  /** Remaining RMB slow cooldown in seconds (counts from activation). */
   stopCooldown: number;
   /** All previously known pellets are stale; clear them before adding. */
   foodReset: boolean;

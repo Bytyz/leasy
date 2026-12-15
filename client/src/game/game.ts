@@ -77,7 +77,7 @@ export class Game {
   private drawnArenaRadius = 8000;
   private dead = false;
 
-  // RMB stop ability (server-driven): freeze remaining, cooldown remaining,
+  // RMB slow ability (server-driven): slow remaining, cooldown remaining,
   // last snapshot values for local countdown between snapshots (10 Hz).
   private stopRemaining = 0;
   private stopCooldownRemaining = 0;
@@ -347,7 +347,7 @@ export class Game {
     this.predicted = null;
     this.cameraInitialized = false;
     this.impact = null;
-    // A fresh snake has its stop ability ready.
+    // A fresh snake has its slow ability ready.
     this.stopRemaining = 0;
     this.stopCooldownRemaining = 0;
     this.stopSnapshotRemaining = 0;
@@ -562,9 +562,9 @@ export class Game {
     this.stopRemaining = Math.max(0, this.stopSnapshotRemaining - stopElapsed);
     this.stopCooldownRemaining = Math.max(0, this.stopSnapshotCooldown - stopElapsed);
     this.emitStopState();
-    const stopped = this.stopRemaining > 0;
+    const slowed = this.stopRemaining > 0;
     if (this.predicted && !this.dead) {
-      this.predicted.update(dt, this.controlAngle, this.controlBoost, stopped);
+      this.predicted.update(dt, this.controlAngle, this.controlBoost, slowed);
       this.scanFood(now);
     }
 
@@ -599,7 +599,7 @@ export class Game {
         body,
         radius,
         SKIN_COLORS[Math.abs(this.predicted.skin) % SKIN_COLORS.length],
-        !stopped && this.controlBoost && this.predicted.mass > this.cfg.minBoostMass,
+        this.controlBoost && this.predicted.mass > this.cfg.minBoostMass,
         this.predicted.angle,
       );
       this.ownGfx.visible = true;

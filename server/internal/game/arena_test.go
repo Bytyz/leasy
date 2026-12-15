@@ -291,51 +291,75 @@ func TestBotsSeekFood(t *testing.T) {
 	}
 }
 
-func TestStopAbility(t *testing.T) {
+func TestSlowAbility(t *testing.T) {
 	a := NewArena(testConfig(), nil)
-	a.handleJoin(Event{Type: EventJoin, ID: 1, Name: "stopper", Conn: &fakeConn{}})
+	a.handleJoin(Event{Type: EventJoin, ID: 1, Name: "slower", Conn: &fakeConn{}})
 	s := a.snakes[1]
 	if s == nil {
 		t.Fatal("snake missing")
 	}
 	a.tick = 10
 	s.TargetAngle = s.Angle
-	s.Boost = true
-	start := s.Head
-	massBefore := s.Mass
+	s.Boost = false
 
 	a.handleStop(Event{Type: EventStop, ID: 1})
 	if s.StopUntil != 40 || s.StopReadyAt != 190 {
-		t.Fatalf("stop ticks = %d/%d, want 40/190", s.StopUntil, s.StopReadyAt)
+		t.Fatalf("slow ticks = %d/%d, want 40/190", s.StopUntil, s.StopReadyAt)
 	}
-	if !a.snakeStopped(s) {
-		t.Fatal("snake should be stopped")
+	if !a.snakeSlowed(s) {
+		t.Fatal("snake should be slowed")
 	}
 
-	// 30 stopped ticks = 1 second: no movement, boost or mass drain.
-	for i := 0; i < 30; i++ {
-		a.tick++
-		a.moveSnake(s, 1.0/30.0)
-	}
-	if d := math.Hypot(s.Head.X-start.X, s.Head.Y-start.Y); d > 1e-9 {
-		t.Fatalf("stopped snake moved by %v", d)
+	// Slowed base tick: exactly half of the normal speed, no mass drain.
+	start := s.Head
+	massBefore := s.Mass
+	a.tick = 11
+	a.moveSnake(s, 1.0/30.0)
+	wantBase := a.cfg.BaseSpeed * 0.5 / 30.0
+	if d := math.Hypot(s.Head.X-start.X, s.Head.Y-start.Y); math.Abs(d-wantBase) > 1e-6 {
+		t.Fatalf("slowed base step = %v, want %v", d, wantBase)
 	}
 	if s.Boosting || s.Mass != massBefore {
-		t.Fatalf("stopped snake boosted=%v mass=%v, want %v", s.Boosting, s.Mass, massBefore)
+		t.Fatalf("slowed snake boosted=%v mass=%v, want %v", s.Boosting, s.Mass, massBefore)
 	}
 
-	// Still frozen at tick 40; ability cannot be reused during cooldown.
+	// Slowed boost tick: boost stays active, half speed and normal mass drain.
+	s.Boost = true
+	a.tick = 12
+	prev := s.Head
+	massBefore = s.Mass
+	a.moveSnake(s, 1.0/30.0)
+	wantBoost := a.cfg.BoostSpeed * 0.5 / 30.0
+	if d := math.Hypot(s.Head.X-prev.X, s.Head.Y-prev.Y); math.Abs(d-wantBoost) > 1e-6 {
+		t.Fatalf("slowed boost step = %v, want %v", d, wantBoost)
+	}
+	if !s.Boosting {
+		t.Fatal("boost should stay active while slowed")
+	}
+	if want := massBefore - a.cfg.BoostDrain/30.0; math.Abs(s.Mass-want) > 1e-6 {
+		t.Fatalf("mass after slowed boost = %v, want %v", s.Mass, want)
+	}
+
+	// Finish the remaining 28 slowed ticks (1..30 total = 1 second).
+	for tick := 13; tick <= 40; tick++ {
+		a.tick = uint64(tick)
+		a.moveSnake(s, 1.0/30.0)
+	}
+
+	// Still slowed at tick 40; ability cannot be reused during cooldown.
 	a.handleStop(Event{Type: EventStop, ID: 1})
 	if s.StopUntil != 40 {
-		t.Fatalf("reactivated while stopped: StopUntil=%d", s.StopUntil)
+		t.Fatalf("reactivated while slowed: StopUntil=%d", s.StopUntil)
 	}
 
-	// Tick 41 moves again.
+	// Tick 41 moves at full base speed again.
+	s.Boost = false
 	a.tick = 41
-	prev := s.Head
+	prev = s.Head
 	a.moveSnake(s, 1.0/30.0)
-	if d := math.Hypot(s.Head.X-prev.X, s.Head.Y-prev.Y); d <= 0 {
-		t.Fatal("snake did not resume after stop ended")
+	wantFull := a.cfg.BaseSpeed / 30.0
+	if d := math.Hypot(s.Head.X-prev.X, s.Head.Y-prev.Y); math.Abs(d-wantFull) > 1e-6 {
+		t.Fatalf("full speed step after slow = %v, want %v", d, wantFull)
 	}
 
 	// Cooldown ends 6 seconds after activation (tick 190).
@@ -347,7 +371,7 @@ func TestStopAbility(t *testing.T) {
 	a.tick = 190
 	a.handleStop(Event{Type: EventStop, ID: 1})
 	if s.StopUntil != 220 || s.StopReadyAt != 370 {
-		t.Fatalf("second stop ticks = %d/%d, want 220/370", s.StopUntil, s.StopReadyAt)
+		t.Fatalf("second slow ticks = %d/%d, want 220/370", s.StopUntil, s.StopReadyAt)
 	}
 }
 

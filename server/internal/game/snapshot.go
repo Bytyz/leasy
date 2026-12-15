@@ -174,7 +174,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 
 	var stopRemaining, stopCooldown float64
 	if self != nil {
-		if a.snakeStopped(self) {
+		if a.snakeSlowed(self) {
 			stopRemaining = float64(self.StopUntil-a.tick+1) / float64(a.cfg.TickRate)
 		}
 		if self.StopReadyAt > a.tick {
@@ -256,7 +256,7 @@ func (a *Arena) writeSnake(w *protocol.Writer, p *Player, s *Snake, pts []uint16
 	if isSelf {
 		flags |= protocol.FlagSelf
 	}
-	if a.snakeStopped(s) {
+	if a.snakeSlowed(s) {
 		flags |= protocol.FlagStopped
 	}
 	k, ok := p.known[s.ID]

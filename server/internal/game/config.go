@@ -32,8 +32,8 @@ type Config struct {
 	SegmentsPerMass float64
 	MaxSegments     int
 
-	StopDuration float64 // RMB freeze duration in seconds
-	StopCooldown float64 // seconds until the stop ability can be used again
+	StopDuration float64 // RMB 0.5x slow duration in seconds
+	StopCooldown float64 // seconds until the slow ability can be used again
 
 	FoodDensity float64 // world units^2 per food pellet
 	ViewRadius  float64
@@ -152,7 +152,7 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// StopTicks is how many simulation ticks the RMB stop lasts.
+// StopTicks is how many simulation ticks the RMB slow lasts.
 func (c Config) StopTicks() uint64 {
 	n := int(math.Round(c.StopDuration * float64(c.TickRate)))
 	if n < 1 {

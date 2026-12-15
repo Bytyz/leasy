@@ -28,8 +28,8 @@ type Snake struct {
 	// snake was alive. 0 means it never entered the top 10.
 	BestRank uint8
 
-	// RMB stop ability: movement is frozen through tick StopUntil, and the
-	// ability can be used again starting at tick StopReadyAt.
+	// RMB slow ability: movement speed is halved through tick StopUntil,
+	// and the ability can be used again starting at tick StopReadyAt.
 	StopUntil   uint64
 	StopReadyAt uint64
 
@@ -46,7 +46,7 @@ type Snake struct {
 	lod [lodLevels]bodyLOD
 }
 
-func (a *Arena) snakeStopped(s *Snake) bool {
+func (a *Arena) snakeSlowed(s *Snake) bool {
 	return s != nil && s.StopUntil > 0 && a.tick <= s.StopUntil
 }
 
@@ -62,13 +62,6 @@ func (s *Snake) Score() uint32 {
 // head's travelled path at a fixed spacing: this avoids the classic "tail
 // stuck then snapped" artifact of a segment-follows-segment chain.
 func (a *Arena) moveSnake(s *Snake, dt float64) {
-	if a.snakeStopped(s) {
-		// Frozen in place: no movement, boost or mass drain, but the player
-		// may still aim the head while waiting.
-		s.Angle = turnToward(s.Angle, s.TargetAngle, a.cfg.TurnRate*dt)
-		s.Boosting = false
-		return
-	}
 	s.Angle = turnToward(s.Angle, s.TargetAngle, a.cfg.TurnRate*dt)
 
 	s.Boosting = s.Boost && s.Mass > a.cfg.MinBoostMass
@@ -83,6 +76,11 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 			s.Mass -= drain
 			s.BoostAccum += drain
 		}
+	}
+	// RMB slow: all movement (base or boost) is half speed for 1 second.
+	// Boost stays active and keeps draining mass if the player holds LMB.
+	if a.snakeSlowed(s) {
+		speed *= 0.5
 	}
 
 	oldHead := s.Head

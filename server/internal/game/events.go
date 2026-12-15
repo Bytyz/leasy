@@ -25,10 +25,10 @@ func (a *Arena) handleStop(e Event) {
 		return
 	}
 	s := a.snakes[p.ID]
-	if s == nil || a.snakeStopped(s) || a.tick < s.StopReadyAt {
+	if s == nil || a.snakeSlowed(s) || a.tick < s.StopReadyAt {
 		return
 	}
-	// Cooldown is measured from activation: 1s stop, reusable after 6s.
+	// Cooldown is measured from activation: 1s at half speed, reusable after 6s.
 	s.StopUntil = a.tick + a.cfg.StopTicks()
 	s.StopReadyAt = a.tick + a.cfg.StopCooldownTicks()
 }

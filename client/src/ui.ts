@@ -285,13 +285,13 @@ export class UI {
 
   setStopState(stopRemaining: number, cooldownRemaining: number): void {
     let state: 'ready' | 'active' | 'cooldown' = 'ready';
-    let text = 'RMB · STOP';
+    let text = 'RMB · SLOW';
     if (stopRemaining > 0.05) {
       state = 'active';
-      text = `STOPPED ${stopRemaining.toFixed(1)}s`;
+      text = `SLOWED ${stopRemaining.toFixed(1)}s`;
     } else if (cooldownRemaining > 0.05) {
       state = 'cooldown';
-      text = `STOP ${cooldownRemaining.toFixed(1)}s`;
+      text = `SLOW ${cooldownRemaining.toFixed(1)}s`;
     }
     this.stopIndicator.textContent = text;
     this.stopIndicator.classList.remove('ready', 'active', 'cooldown');
