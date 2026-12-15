@@ -54,11 +54,18 @@
           <label class="field-label" for="name">NAME</label>
           <input id="name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="leasy.fun" />
 
-          <div class="field-label">SKIN</div>
+          <div class="field-label skin-label-row">
+            <span>SKIN</span>
+            <span id="skin-name" class="skin-value">Coral</span>
+          </div>
           <div class="skin-slider">
-            <button class="skin-arrow" type="button" data-skin-dir="-1" aria-label="Previous skins">&#8249;</button>
+            <button class="skin-arrow" type="button" data-skin-dir="-1" aria-label="Previous skins">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5" /></svg>
+            </button>
             <div id="skins" class="skins" role="radiogroup" aria-label="Choose a skin"></div>
-            <button class="skin-arrow" type="button" data-skin-dir="1" aria-label="Next skins">&#8250;</button>
+            <button class="skin-arrow" type="button" data-skin-dir="1" aria-label="Next skins">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5" /></svg>
+            </button>
           </div>
 
           <button id="play" class="play-btn" type="button" disabled>PLAY</button>
@@ -83,9 +90,13 @@
           <p id="death-reason" class="subtitle">You crashed</p>
           <div id="death-rank" class="death-rank hidden"></div>
           <div class="skin-slider death-slider">
-            <button class="skin-arrow" type="button" data-skin-dir="-1" aria-label="Previous skins">&#8249;</button>
+            <button class="skin-arrow" type="button" data-skin-dir="-1" aria-label="Previous skins">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5" /></svg>
+            </button>
             <div id="death-skins" class="skins death-skins" role="radiogroup" aria-label="Skin for respawn"></div>
-            <button class="skin-arrow" type="button" data-skin-dir="1" aria-label="Next skins">&#8250;</button>
+            <button class="skin-arrow" type="button" data-skin-dir="1" aria-label="Next skins">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5" /></svg>
+            </button>
           </div>
           <button id="respawn" class="play-btn" type="button">RESPAWN</button>
           <button id="death-menu" class="ghost-btn" type="button">MENU</button>

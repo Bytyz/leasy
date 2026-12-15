@@ -49,6 +49,7 @@ export class UI {
   private hud = byId<HTMLDivElement>('hud');
   private death = byId<HTMLDivElement>('death');
   private nameInput = byId<HTMLInputElement>('name');
+  private skinNameEl = byId<HTMLSpanElement>('skin-name');
   private skinsRoot = byId<HTMLDivElement>('skins');
   private deathSkinsRoot = byId<HTMLDivElement>('death-skins');
   private playButton = byId<HTMLButtonElement>('play');
@@ -76,6 +77,7 @@ export class UI {
 
   private ready = false;
   private toastTimer: number | null = null;
+  private sliderUpdates: (() => void)[] = [];
   private skin = 0;
   private inGame = false;
 
@@ -120,6 +122,7 @@ export class UI {
 
     this.updateSkinSelection();
     this.revealSelectedSkin(this.skinsRoot);
+    this.refreshSliders();
   }
 
   get name(): string {
@@ -170,13 +173,23 @@ export class UI {
     for (const slider of document.querySelectorAll<HTMLElement>('.skin-slider')) {
       const track = slider.querySelector<HTMLElement>('.skins');
       if (!track) continue;
-      for (const arrow of slider.querySelectorAll<HTMLButtonElement>('.skin-arrow')) {
+      const prev = slider.querySelector<HTMLButtonElement>('.skin-arrow[data-skin-dir="-1"]');
+      const next = slider.querySelector<HTMLButtonElement>('.skin-arrow[data-skin-dir="1"]');
+      const updateArrows = () => {
+        if (!prev || !next) return;
+        const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
+        prev.disabled = track.scrollLeft <= 1;
+        next.disabled = track.scrollLeft >= maxScroll - 1;
+      };
+      for (const arrow of [prev, next]) {
+        if (!arrow) continue;
         arrow.addEventListener('click', () => {
           const dir = Number(arrow.dataset.skinDir) || 1;
-          const amount = Math.max(96, track.clientWidth * 0.7);
+          const amount = Math.max(128, track.clientWidth * 0.72);
           track.scrollBy({ left: dir * amount, behavior: 'smooth' });
         });
       }
+      track.addEventListener('scroll', updateArrows, { passive: true });
       track.addEventListener(
         'wheel',
         (event) => {
@@ -186,10 +199,18 @@ export class UI {
         },
         { passive: false },
       );
+      this.sliderUpdates.push(updateArrows);
     }
+    window.addEventListener('resize', () => this.refreshSliders());
+    this.refreshSliders();
+  }
+
+  private refreshSliders(): void {
+    for (const update of this.sliderUpdates) update();
   }
 
   private updateSkinSelection(): void {
+    this.skinNameEl.textContent = SKINS[this.skin]?.name ?? '';
     for (const button of document.querySelectorAll<HTMLButtonElement>('.skin')) {
       const selected = Number(button.dataset.skin) === this.skin;
       button.classList.toggle('selected', selected);
@@ -231,6 +252,8 @@ export class UI {
     this.playButton.disabled = !this.ready;
     this.menuStatus.textContent = message;
     this.menuStatus.classList.toggle('error', isError);
+    this.revealSelectedSkin(this.skinsRoot);
+    this.refreshSliders();
   }
 
   hideMenu(): void {
@@ -357,6 +380,7 @@ export class UI {
     }
     this.death.classList.remove('hidden');
     this.revealSelectedSkin(this.deathSkinsRoot);
+    this.refreshSliders();
   }
 
   hideDeath(): void {
