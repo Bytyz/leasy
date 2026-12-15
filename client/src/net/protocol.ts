@@ -43,6 +43,8 @@ export interface Welcome {
   segmentsPerMass: number;
   baseSegments: number;
   maxSegments: number;
+  /** Current playable circle radius; arenaRadius is the full quantization bound. */
+  playRadius: number;
 }
 
 export interface SnakeState {
@@ -71,6 +73,7 @@ export interface Snapshot {
   type: 'snapshot';
   tick: number;
   ackSeq: number;
+  playRadius: number;
   snakes: SnakeState[];
   foodAdds: FoodState[];
   foodRemoves: number[];
@@ -233,11 +236,13 @@ export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): S
         segmentsPerMass: r.f32(),
         baseSegments: r.u16(),
         maxSegments: r.u16(),
+        playRadius: r.f32(),
       };
     }
     case Msg.Snapshot: {
       const tick = r.u32();
       const ackSeq = r.u32();
+      const playRadius = r.f32();
       const snakeCount = r.u16();
       const snakes: SnakeState[] = [];
       for (let i = 0; i < snakeCount; i++) {
@@ -287,7 +292,7 @@ export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): S
       for (let i = 0; i < removeCount; i++) {
         foodRemoves.push(r.u32());
       }
-      return { type: 'snapshot', tick, ackSeq, snakes, foodAdds, foodRemoves };
+      return { type: 'snapshot', tick, ackSeq, playRadius, snakes, foodAdds, foodRemoves };
     }
     case Msg.Leaderboard: {
       const count = r.u8();

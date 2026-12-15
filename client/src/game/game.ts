@@ -56,7 +56,8 @@ export class Game {
   private welcome: Welcome | null = null;
   private cfg: PredictionConfig | null = null;
   private playerId = 0;
-  private arenaRadius = 10000;
+  private playRadius = 8000;
+  private drawnArenaRadius = 8000;
   private dead = false;
 
   private predicted: PredictedSnake | null = null;
@@ -139,7 +140,7 @@ export class Game {
     this.welcome = welcome;
     this.cfg = predictionConfig(welcome);
     this.playerId = welcome.playerId;
-    this.arenaRadius = welcome.arenaRadius;
+    this.playRadius = welcome.playRadius;
     this.dead = false;
     this.predicted = null;
     this.cameraInitialized = false;
@@ -159,7 +160,7 @@ export class Game {
     this.ownName.visible = false;
     this.arenaLayer.clear();
     this.borderLayer.clear();
-    this.drawArena(welcome.arenaRadius);
+    this.drawArena(welcome.playRadius);
     this.world.visible = true;
     this.zoom = 1;
     this.cameraX = 0;
@@ -174,6 +175,7 @@ export class Game {
 
   applySnapshot(snapshot: Snapshot): void {
     if (!this.cfg) return;
+    this.setPlayRadius(snapshot.playRadius);
     const now = performance.now();
     const seen = new Set<number>();
     const selfSnap = snapshot.snakes.find((s) => s.self || s.id === this.playerId) ?? null;
@@ -586,6 +588,13 @@ export class Game {
   }
 
   private drawArena(radius: number): void {
+    this.drawArenaBackground(radius);
+    this.drawBorder(radius);
+    this.drawnArenaRadius = radius;
+  }
+
+  private drawArenaBackground(radius: number): void {
+    this.arenaLayer.clear();
     this.arenaLayer.circle(0, 0, radius).fill({ color: 0x0a1324, alpha: 0.58 });
     const step = Math.max(300, radius / 28);
     for (let x = -radius; x <= radius; x += step) {
@@ -594,9 +603,28 @@ export class Game {
         this.arenaLayer.circle(x, y, Math.max(1.2, step * 0.013)).fill({ color: 0x7f9bc7, alpha: 0.13 });
       }
     }
+  }
+
+  private drawBorder(radius: number): void {
+    this.borderLayer.clear();
     this.borderLayer.circle(0, 0, radius).stroke({ width: 18, color: 0xff4f6d, alpha: 0.1 });
     this.borderLayer.circle(0, 0, radius).stroke({ width: 5, color: 0xff5f7c, alpha: 0.65 });
     this.borderLayer.circle(0, 0, radius).stroke({ width: 1.5, color: 0xffc2cc, alpha: 0.55 });
+  }
+
+  // The server updates the playable circle as players join and leave. The
+  // border follows every snapshot; the filled background/grid is rebuilt only
+  // once the change is visible to avoid needless Graphics rebuilds.
+  private setPlayRadius(radius: number): void {
+    if (!Number.isFinite(radius) || radius <= 0) return;
+    if (Math.abs(radius - this.playRadius) < 0.01) return;
+    this.playRadius = radius;
+    const redrawThreshold = Math.max(16, radius * 0.0025);
+    if (Math.abs(radius - this.drawnArenaRadius) >= redrawThreshold) {
+      this.drawArenaBackground(radius);
+      this.drawnArenaRadius = radius;
+    }
+    this.drawBorder(radius);
   }
 
   private clearFood(): void {
@@ -634,7 +662,7 @@ export class Game {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    const scale = r / this.arenaRadius;
+    const scale = r / this.playRadius;
     for (const entry of this.leaderboard) {
       ctx.beginPath();
       ctx.arc(cx + entry.x * scale, cy + entry.y * scale, 2.4, 0, Math.PI * 2);

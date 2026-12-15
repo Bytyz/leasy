@@ -167,8 +167,8 @@ func (a *Arena) smartEscapeAngle(s *Snake, danger Vec2) float64 {
 			}
 		}
 		a.botSegScratch = items[:0]
-		if d := math.Hypot(probe.X, probe.Y); d > a.cfg.ArenaRadius*0.82 {
-			clearance -= d - a.cfg.ArenaRadius*0.82
+		if d := math.Hypot(probe.X, probe.Y); d > a.arenaRadius*0.82 {
+			clearance -= d - a.arenaRadius*0.82
 		}
 		if clearance > bestClearance {
 			bestClearance = clearance
@@ -183,7 +183,7 @@ func (a *Arena) thinkDumb(b *Bot, s *Snake) {
 		return
 	}
 	distFromCenter := math.Hypot(s.Head.X, s.Head.Y)
-	if distFromCenter > a.cfg.ArenaRadius*0.93 {
+	if distFromCenter > a.arenaRadius*0.93 {
 		a.turnToCenter(s, 0.9)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/2)
 		return
@@ -219,12 +219,12 @@ func (a *Arena) thinkMedium(b *Bot, s *Snake) {
 		return
 	}
 	distFromCenter := math.Hypot(s.Head.X, s.Head.Y)
-	if distFromCenter > a.cfg.ArenaRadius*0.86 {
+	if distFromCenter > a.arenaRadius*0.86 {
 		a.turnToCenter(s, 0)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/2)
 		return
 	}
-	if distFromCenter > a.cfg.ArenaRadius*0.68 {
+	if distFromCenter > a.arenaRadius*0.68 {
 		a.turnToCenter(s, 0.7)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate))
 		return
@@ -257,12 +257,12 @@ func (a *Arena) thinkSmart(b *Bot, s *Snake) {
 		return
 	}
 	distFromCenter := math.Hypot(s.Head.X, s.Head.Y)
-	if distFromCenter > a.cfg.ArenaRadius*0.80 {
+	if distFromCenter > a.arenaRadius*0.80 {
 		a.turnToCenter(s, 0.3)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/3)
 		return
 	}
-	if distFromCenter > a.cfg.ArenaRadius*0.70 {
+	if distFromCenter > a.arenaRadius*0.70 {
 		a.turnToCenter(s, 0.5)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/3)
 		return
@@ -284,7 +284,7 @@ func (a *Arena) thinkSmart(b *Bot, s *Snake) {
 
 	if a.rng.Float64() < 0.9 {
 		if food := a.bestFood(s, 1500, true); food != nil {
-			if math.Hypot(food.Pos.X, food.Pos.Y) < a.cfg.ArenaRadius*0.9 {
+			if math.Hypot(food.Pos.X, food.Pos.Y) < a.arenaRadius*0.9 {
 				d := math.Sqrt(dist2(s.Head, food.Pos))
 				s.TargetAngle = math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X)
 				s.Boost = s.Mass > a.cfg.MinBoostMass*2.5 && d > 700 && a.rng.Float64() < 0.25

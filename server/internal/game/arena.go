@@ -116,6 +116,7 @@ type Arena struct {
 
 	tick          uint64
 	lastHumanTick uint64
+	arenaRadius   float64 // current playable circle, driven by connected players
 	rng           *rand.Rand
 
 	snapshotEvery    int
@@ -184,7 +185,10 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 	}
 	a.snapshotEvery = cfg.SnapshotEvery()
 	a.leaderboardEvery = maxInt(1, cfg.TickRate/2)
-	a.foodTarget = cfg.FoodTarget()
+	// The arena starts at its minimal (half) radius because no players are
+	// connected yet; it grows toward cfg.ArenaRadius as players join.
+	a.arenaRadius = cfg.ArenaRadius * arenaMinRadiusRatio
+	a.foodTarget = a.foodTargetForRadius(a.arenaRadius)
 	a.maxFood = a.foodTarget * 2
 	if a.maxFood < 500 {
 		a.maxFood = 500
@@ -208,6 +212,41 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 	}
 	a.updateStats(0)
 	return a
+}
+
+const (
+	arenaMinRadiusRatio   = 0.5  // radius with 0 connected players (half of full)
+	arenaGrowRatePerSec   = 0.10 // fraction of full radius per second
+	arenaShrinkRatePerSec = 0.01 // fraction of full radius per second
+)
+
+// targetArenaRadius scales linearly with connected human players: half of the
+// full radius when empty, full radius at MaxPlayers. Bots do not affect it.
+func (a *Arena) targetArenaRadius() float64 {
+	players := len(a.players)
+	if players < 0 {
+		players = 0
+	}
+	if players > a.cfg.MaxPlayers {
+		players = a.cfg.MaxPlayers
+	}
+	minRadius := a.cfg.ArenaRadius * arenaMinRadiusRatio
+	frac := float64(players) / float64(a.cfg.MaxPlayers)
+	return minRadius + (a.cfg.ArenaRadius-minRadius)*frac
+}
+
+// updateArenaRadius moves the playable circle toward its target. Growth is
+// quick, shrinking is slow enough for snakes near the edge to turn inward.
+func (a *Arena) updateArenaRadius(dt float64) {
+	target := a.targetArenaRadius()
+	switch {
+	case target > a.arenaRadius:
+		step := a.cfg.ArenaRadius * arenaGrowRatePerSec * dt
+		a.arenaRadius = math.Min(target, a.arenaRadius+step)
+	case target < a.arenaRadius:
+		step := a.cfg.ArenaRadius * arenaShrinkRatePerSec * dt
+		a.arenaRadius = math.Max(target, a.arenaRadius-step)
+	}
 }
 
 func maxInt(a, b int) int {
@@ -307,7 +346,7 @@ func (a *Arena) updateStats(tickMS float64) {
 		TickP95MS:        p95,
 		TickP99MS:        p99,
 		UptimeSeconds:    int64(time.Since(a.startedAt).Seconds()),
-		ArenaRadius:      a.cfg.ArenaRadius,
+		ArenaRadius:      a.arenaRadius,
 		Joins:            a.joins,
 		Deaths:           a.deathsTotal,
 		SnapshotsSent:    a.snapshotsSent,
@@ -492,7 +531,7 @@ func (a *Arena) safeSpawn(mass float64) (Vec2, float64, bool) {
 	bestAngle := a.rng.Float64() * 2 * math.Pi
 	bestClearance := -1.0
 	for try := 0; try < 48; try++ {
-		r := a.cfg.ArenaRadius * 0.78 * math.Sqrt(a.rng.Float64())
+		r := a.arenaRadius * 0.78 * math.Sqrt(a.rng.Float64())
 		ang := a.rng.Float64() * 2 * math.Pi
 		pos := Vec2{X: math.Cos(ang) * r, Y: math.Sin(ang) * r}
 		entries := a.segGrid.query(pos.X, pos.Y, queryR, a.segScratch)
@@ -564,6 +603,14 @@ func (a *Arena) updateBots() {
 func (a *Arena) step() {
 	start := time.Now()
 	a.tick++
+	dt := 1.0 / float64(a.cfg.TickRate)
+
+	a.updateArenaRadius(dt)
+	a.foodTarget = a.foodTargetForRadius(a.arenaRadius)
+	a.maxFood = a.foodTarget * 2
+	if a.maxFood < 500 {
+		a.maxFood = 500
+	}
 
 	a.updateBots()
 	// Do not let bots grow into monsters while the server is empty.
@@ -579,7 +626,6 @@ func (a *Arena) step() {
 		a.lastHumanTick = a.tick
 	}
 
-	dt := 1.0 / float64(a.cfg.TickRate)
 	for id, s := range a.snakes {
 		if p, ok := a.players[id]; ok {
 			s.TargetAngle = p.InputAngle
@@ -618,6 +664,9 @@ func (a *Arena) step() {
 	a.detectCollisions()
 	a.applyDeaths()
 
+	if a.tick%uint64(a.cfg.TickRate) == 0 {
+		a.trimFoodOutsideArena()
+	}
 	a.fillFoodToTarget()
 
 	if a.tick%uint64(a.cfg.TickRate*60) == 0 {
@@ -699,7 +748,7 @@ func (a *Arena) detectCollisions() {
 				}
 			}
 		}
-		if math.Hypot(s.Head.X, s.Head.Y)+headR >= a.cfg.ArenaRadius {
+		if math.Hypot(s.Head.X, s.Head.Y)+headR >= a.arenaRadius {
 			if _, already := a.deaths[s.ID]; !already {
 				a.deaths[s.ID] = 0
 			}

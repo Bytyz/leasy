@@ -80,9 +80,49 @@ func (a *Arena) spawnFood(pos Vec2, value float64, color uint8, kind FoodKind) *
 }
 
 func (a *Arena) randomFoodPos() Vec2 {
-	r := a.cfg.ArenaRadius * 0.97 * math.Sqrt(a.rng.Float64())
+	r := a.arenaRadius * 0.97 * math.Sqrt(a.rng.Float64())
 	ang := a.rng.Float64() * 2 * math.Pi
 	return Vec2{X: math.Cos(ang) * r, Y: math.Sin(ang) * r}
+}
+
+// foodTargetForRadius keeps food density constant for the current playable
+// circle instead of the full configured arena.
+func (a *Arena) foodTargetForRadius(radius float64) int {
+	area := math.Pi * radius * radius
+	n := int(area / a.cfg.FoodDensity)
+	if n < 200 {
+		n = 200
+	}
+	return n
+}
+
+// trimFoodOutsideArena removes pellets that ended up outside the circle after
+// it shrank. It runs once per second and rebuilds the food grid only when
+// something was actually removed.
+func (a *Arena) trimFoodOutsideArena() {
+	limit := a.arenaRadius * 0.97
+	limit2 := limit * limit
+	removed := 0
+	for _, f := range a.foods {
+		if !f.Alive {
+			continue
+		}
+		if f.Pos.X*f.Pos.X+f.Pos.Y*f.Pos.Y <= limit2 {
+			continue
+		}
+		f.Alive = false
+		if a.foodByID[f.ID] == f {
+			delete(a.foodByID, f.ID)
+		}
+		a.foodAlive--
+		if f.Kind == FoodAmbient {
+			a.ambientAlive--
+		}
+		removed++
+	}
+	if removed > 0 {
+		a.vacuumFood()
+	}
 }
 
 func (a *Arena) fillFoodToTarget() {

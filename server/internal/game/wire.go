@@ -45,6 +45,9 @@ func (a *Arena) encodeWelcome(p *Player, s *Snake) []byte {
 	w.F32(float32(a.cfg.SegmentsPerMass))
 	w.U16(uint16(a.cfg.BaseSegments))
 	w.U16(uint16(a.cfg.MaxSegments))
+	// Current playable circle radius (the field above is the full radius used
+	// for coordinate quantization).
+	w.F32(float32(a.arenaRadius))
 	return w.B
 }
 
@@ -133,6 +136,7 @@ func (a *Arena) encodeSnapshot(p *Player) []byte {
 	w := protocol.NewCap(protocol.MsgSnapshot, 2048)
 	w.U32(uint32(tick))
 	w.U32(p.LastSeq)
+	w.F32(float32(a.arenaRadius))
 	w.U16(uint16(len(visible)))
 	for _, item := range visible {
 		s := item.snake

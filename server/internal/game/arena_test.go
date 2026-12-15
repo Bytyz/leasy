@@ -65,6 +65,67 @@ func (c *fakeConn) TrySend(msg []byte) bool {
 }
 func (c *fakeConn) Close() { c.closed = true }
 
+func TestArenaRadiusScaling(t *testing.T) {
+	c := testConfig()
+	c.MaxPlayers = 10
+	c.Bots = 0
+	a := NewArena(c, nil)
+
+	if math.Abs(a.arenaRadius-1000) > 1e-9 {
+		t.Fatalf("initial radius = %v, want 1000", a.arenaRadius)
+	}
+	if got := a.targetArenaRadius(); math.Abs(got-1000) > 1e-9 {
+		t.Fatalf("empty target = %v, want 1000", got)
+	}
+	if a.foodTarget != a.foodTargetForRadius(a.arenaRadius) {
+		t.Fatalf("food target = %d, want %d", a.foodTarget, a.foodTargetForRadius(a.arenaRadius))
+	}
+
+	for i := 1; i <= 5; i++ {
+		a.players[uint32(i)] = &Player{ID: uint32(i)}
+	}
+	if got := a.targetArenaRadius(); math.Abs(got-1500) > 1e-9 {
+		t.Fatalf("half-full target = %v, want 1500", got)
+	}
+	a.updateArenaRadius(1.0) // grows by 10% of full radius per second
+	if math.Abs(a.arenaRadius-1200) > 1e-9 {
+		t.Fatalf("radius after growth = %v, want 1200", a.arenaRadius)
+	}
+	for i := 0; i < 20; i++ {
+		a.updateArenaRadius(1.0)
+	}
+	if math.Abs(a.arenaRadius-1500) > 1e-9 {
+		t.Fatalf("radius at half-full = %v, want 1500", a.arenaRadius)
+	}
+
+	for i := 6; i <= 10; i++ {
+		a.players[uint32(i)] = &Player{ID: uint32(i)}
+	}
+	if got := a.targetArenaRadius(); math.Abs(got-2000) > 1e-9 {
+		t.Fatalf("full target = %v, want 2000", got)
+	}
+	a.players[11] = &Player{ID: 11}
+	if got := a.targetArenaRadius(); math.Abs(got-2000) > 1e-9 {
+		t.Fatalf("over-capacity target = %v, want 2000", got)
+	}
+	delete(a.players, 11)
+
+	a.arenaRadius = 2000
+	for i := 1; i <= 10; i++ {
+		delete(a.players, uint32(i))
+	}
+	a.updateArenaRadius(1.0) // shrinks by 1% of full radius per second
+	if math.Abs(a.arenaRadius-1980) > 1e-9 {
+		t.Fatalf("radius after shrink = %v, want 1980", a.arenaRadius)
+	}
+	for i := 0; i < 60; i++ {
+		a.updateArenaRadius(1.0)
+	}
+	if math.Abs(a.arenaRadius-1000) > 1e-9 {
+		t.Fatalf("radius after full shrink = %v, want 1000", a.arenaRadius)
+	}
+}
+
 func TestBotRoster(t *testing.T) {
 	c := testConfig()
 	c.Bots = 150
