@@ -45,9 +45,11 @@ const PAD_HIGHLIGHT = 13;
 // rendered in one mesh per snake (one draw call, no per-bead display objects).
 const MAX_BEADS = 512;
 const BEAD_RADIUS_FACTOR = 0.72;
-// Adjacent scales sit only 20% of the body radius apart, so they overlap
-// heavily instead of forming visibly separated rings.
-const BEAD_STEP_FACTOR = 0.2;
+// Adjacent scales overlap by 35% of their diameter: centre spacing is 65% of
+// the 2 * beadR diameter, keeping the body covered while each segment stays
+// clearly readable.
+const BEAD_OVERLAP = 0.35;
+const BEAD_STEP_FACTOR = BEAD_RADIUS_FACTOR * 2 * (1 - BEAD_OVERLAP);
 
 const VERTEX_SRC = `#version 300 es
 in vec2 aPosition;
