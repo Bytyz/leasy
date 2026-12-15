@@ -1,4 +1,15 @@
-import { Container, Mesh, MeshGeometry, Shader, Sprite, Texture, UniformGroup } from 'pixi.js';
+import {
+  Buffer,
+  BufferUsage,
+  Container,
+  Geometry,
+  Mesh,
+  MeshGeometry,
+  Shader,
+  Sprite,
+  Texture,
+  UniformGroup,
+} from 'pixi.js';
 import type { Point } from '../net/protocol';
 
 // One dynamic ribbon per snake. The server and prediction give us a
@@ -28,6 +39,12 @@ const TOTAL_INDICES = CAP_INDICES + (MAX_POINTS - 1) * 6;
 const PAD_BASE = 4.5;
 const PAD_BOOST = 11;
 const PAD_HIGHLIGHT = 13;
+
+// Skin layer B: overlapping shaded scale/bead quads along the same spine,
+// rendered in one mesh per snake (one draw call, no per-bead display objects).
+const MAX_BEADS = 256;
+const BEAD_RADIUS_FACTOR = 0.72;
+const BEAD_STEP_FACTOR = 0.56;
 
 const VERTEX_SRC = `#version 300 es
 in vec2 aPosition;
@@ -104,6 +121,73 @@ void main() {
   finalColor = col * uColor * uWorldColorAlpha;
 }`;
 
+const BEAD_VERTEX_SRC = `#version 300 es
+in vec2 aPosition;
+in vec2 aUV;
+in vec2 aData;
+out vec2 vUV;
+out vec2 vData;
+
+uniform mat3 uProjectionMatrix;
+uniform mat3 uWorldTransformMatrix;
+uniform mat3 uTransformMatrix;
+
+void main() {
+  mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;
+  vec3 pos = mvp * vec3(aPosition, 1.0);
+  gl_Position = vec4(pos.xy, 0.0, 1.0);
+  vUV = aUV;
+  vData = aData;
+}`;
+
+const BEAD_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+
+in vec2 vUV;
+in vec2 vData;
+out vec4 finalColor;
+
+uniform vec4 uColor;
+uniform vec4 uWorldColorAlpha;
+uniform vec4 uSnakeColor;
+uniform vec2 uBeadState;
+
+void main() {
+  float rr = dot(vUV, vUV);
+  float r = sqrt(rr);
+  float aa = max(fwidth(r), 0.0005) * 1.15;
+  float mask = 1.0 - smoothstep(1.0 - aa, 1.0, r);
+  if (mask <= 0.001) discard;
+
+  vec3 base = uSnakeColor.rgb;
+  float tone = vData.x;
+  vec3 beadTone = mix(base * 0.86, min(base * 1.12 + 0.05, vec3(1.0)), tone);
+
+  // Round bead shading with a fixed top-left key light.
+  float nz = sqrt(max(0.0, 1.0 - rr));
+  vec3 n = vec3(vUV, nz);
+  vec3 lightDir = normalize(vec3(-0.42, -0.55, 0.72));
+  float ndl = max(dot(n, lightDir), 0.0);
+  vec3 col = beadTone * (0.76 + 0.46 * ndl);
+
+  // Soft dark lip around the lower/outer edge separates overlapping scales.
+  float lip = smoothstep(0.58, 0.96, r);
+  col = mix(col, base * 0.46, lip * 0.46);
+
+  // Specular pin + soft sheen make the bead read as a rounded glossy scale.
+  vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
+  float spec = pow(max(dot(n, halfVec), 0.0), 28.0);
+  col += vec3(1.0) * spec * 0.58;
+  float sheen = smoothstep(0.62, 0.0, length(vUV - vec2(-0.27, -0.36)));
+  col += vec3(1.0) * sheen * 0.10;
+
+  // Boost / killer highlight slightly lifts the scales with the body.
+  col += base * uBeadState.x * 0.10 + vec3(1.0) * uBeadState.y * 0.06;
+
+  float alpha = mask * 0.94;
+  finalColor = vec4(col * alpha, alpha) * uColor * uWorldColorAlpha;
+}`;
+
 /** Small white eye with a forward pupil; tinted/rotated by SnakeRibbon. */
 export function createEyeTexture(): Texture {
   const size = 64;
@@ -129,9 +213,13 @@ export class SnakeRibbon extends Container {
   private readonly geometry: MeshGeometry;
   private readonly underShader: Shader;
   private readonly bodyShader: Shader;
+  private readonly beadShader: Shader;
   private readonly underParams: UniformGroup;
   private readonly bodyParams: UniformGroup;
+  private readonly beadParams: UniformGroup;
+  private readonly beadGeometry: Geometry;
   private readonly color = new Float32Array([1, 1, 1, 1]);
+  private readonly beadState = new Float32Array([0, 0]);
   private readonly eyeL: Sprite;
   private readonly eyeR: Sprite;
   private disposed = false;
@@ -147,6 +235,9 @@ export class SnakeRibbon extends Container {
 
   private readonly positions = new Float32Array(TOTAL_VERTS * 2);
   private readonly uvs = new Float32Array(TOTAL_VERTS * 2);
+  private readonly beadPositions = new Float32Array(MAX_BEADS * 4 * 2);
+  private readonly beadUvs = new Float32Array(MAX_BEADS * 4 * 2);
+  private readonly beadData = new Float32Array(MAX_BEADS * 4 * 2);
   private totalArc = 0;
 
   constructor(eyeTexture: Texture) {
@@ -203,11 +294,66 @@ export class SnakeRibbon extends Container {
 
     const underMesh = new Mesh({ geometry: this.geometry, shader: this.underShader });
     const bodyMesh = new Mesh({ geometry: this.geometry, shader: this.bodyShader });
+
+    const beadIndices = new Uint32Array(MAX_BEADS * 6);
+    for (let q = 0; q < MAX_BEADS; q++) {
+      const b = q * 4;
+      const o = q * 6;
+      beadIndices[o] = b;
+      beadIndices[o + 1] = b + 1;
+      beadIndices[o + 2] = b + 2;
+      beadIndices[o + 3] = b;
+      beadIndices[o + 4] = b + 2;
+      beadIndices[o + 5] = b + 3;
+    }
+    const beadPosBuffer = new Buffer({
+      data: this.beadPositions,
+      usage: BufferUsage.VERTEX | BufferUsage.COPY_DST,
+      shrinkToFit: false,
+      label: 'bead-positions',
+    });
+    const beadUvBuffer = new Buffer({
+      data: this.beadUvs,
+      usage: BufferUsage.VERTEX | BufferUsage.COPY_DST,
+      shrinkToFit: false,
+      label: 'bead-uvs',
+    });
+    const beadDataBuffer = new Buffer({
+      data: this.beadData,
+      usage: BufferUsage.VERTEX | BufferUsage.COPY_DST,
+      shrinkToFit: false,
+      label: 'bead-data',
+    });
+    const beadIndexBuffer = new Buffer({
+      data: beadIndices,
+      usage: BufferUsage.INDEX | BufferUsage.COPY_DST,
+      shrinkToFit: false,
+      label: 'bead-indices',
+    });
+    this.beadGeometry = new Geometry({
+      attributes: {
+        aPosition: { buffer: beadPosBuffer, format: 'float32x2', stride: 8, offset: 0 },
+        aUV: { buffer: beadUvBuffer, format: 'float32x2', stride: 8, offset: 0 },
+        aData: { buffer: beadDataBuffer, format: 'float32x2', stride: 8, offset: 0 },
+      },
+      indexBuffer: beadIndexBuffer,
+    });
+    this.beadGeometry.indexCount = 0;
+    this.beadParams = new UniformGroup({
+      uSnakeColor: { value: this.color, type: 'vec4<f32>' },
+      uBeadState: { value: this.beadState, type: 'vec2<f32>' },
+    });
+    this.beadShader = Shader.from({
+      gl: { vertex: BEAD_VERTEX_SRC, fragment: BEAD_FRAGMENT_SRC },
+      resources: { params: this.beadParams },
+    });
+    const beadMesh = new Mesh({ geometry: this.beadGeometry, shader: this.beadShader });
+
     this.eyeL = new Sprite(eyeTexture);
     this.eyeR = new Sprite(eyeTexture);
     this.eyeL.anchor.set(0.5);
     this.eyeR.anchor.set(0.5);
-    this.addChild(underMesh, bodyMesh, this.eyeL, this.eyeR);
+    this.addChild(underMesh, bodyMesh, beadMesh, this.eyeL, this.eyeR);
     this.visible = false;
   }
 
@@ -246,6 +392,15 @@ export class SnakeRibbon extends Container {
     const bytes = usedVerts * 2 * 4;
     this.geometry.getBuffer('aPosition').update(bytes);
     this.geometry.getBuffer('aUV').update(bytes);
+
+    const beadCount = this.writeBeads(n, r);
+    this.beadGeometry.indexCount = beadCount * 6;
+    const beadBytes = beadCount * 4 * 2 * 4;
+    this.beadGeometry.getBuffer('aPosition').update(beadBytes);
+    this.beadGeometry.getBuffer('aUV').update(beadBytes);
+    this.beadGeometry.getBuffer('aData').update(beadBytes);
+    this.beadState[0] = boost ? 1 : 0;
+    this.beadState[1] = highlighted ? 1 : 0;
 
     const under = this.underParams.uniforms;
     under.uRadius = r;
@@ -286,8 +441,10 @@ export class SnakeRibbon extends Container {
     this.disposed = true;
     this.destroy({ children: true });
     this.geometry.destroy();
+    this.beadGeometry.destroy();
     this.underShader.destroy(false);
     this.bodyShader.destroy(false);
+    this.beadShader.destroy(false);
   }
 
   // Catmull-Rom resample of the input polyline into up to MAX_POINTS samples.
@@ -409,6 +566,56 @@ export class SnakeRibbon extends Container {
       uv[o + 1] = -1;
     }
     this.totalArc = arc[n - 1];
+  }
+
+  // Emits overlapping scale quads along the already smoothed spine. Quads are
+  // written tail -> head so each scale overlaps the one behind it; one mesh
+  // draws all of them for this snake.
+  private writeBeads(n: number, r: number): number {
+    const pos = this.beadPositions;
+    const uv = this.beadUvs;
+    const data = this.beadData;
+    const sx = this.sx;
+    const sy = this.sy;
+    const arc = this.arc;
+    const total = this.totalArc;
+    const beadR = r * BEAD_RADIUS_FACTOR;
+    const step = Math.max(1.5, r * BEAD_STEP_FACTOR);
+    let count: number;
+    if (n <= 1 || total < 1e-3) count = 1;
+    else count = Math.max(2, Math.min(MAX_BEADS, Math.round(total / step) + 1));
+    const ds = count > 1 ? total / (count - 1) : 0;
+    let seg = n > 1 ? n - 2 : 0;
+
+    for (let q = 0; q < count; q++) {
+      const i = count - 1 - q;
+      const s = i * ds;
+      let cx = sx[0];
+      let cy = sy[0];
+      if (n > 1 && total > 1e-3) {
+        while (seg > 0 && arc[seg] > s) seg--;
+        const a0 = arc[seg];
+        const a1 = arc[seg + 1];
+        const t = a1 - a0 > 1e-6 ? Math.max(0, Math.min(1, (s - a0) / (a1 - a0))) : 0;
+        cx = sx[seg] + (sx[seg + 1] - sx[seg]) * t;
+        cy = sy[seg] + (sy[seg + 1] - sy[seg]) * t;
+      }
+      // Deterministic per-scale tone variation (anchored to head index).
+      const tone = 0.25 + 0.55 * (((i * 37) % 7) / 6);
+      const base = q * 4;
+      for (let c = 0; c < 4; c++) {
+        const ux = c === 1 || c === 2 ? 1 : -1;
+        const uy = c >= 2 ? 1 : -1;
+        const o = (base + c) * 2;
+        pos[o] = cx + ux * beadR;
+        pos[o + 1] = cy + uy * beadR;
+        uv[o] = ux;
+        uv[o + 1] = uy;
+        data[o] = tone;
+        data[o + 1] = 0;
+      }
+    }
+    return count;
   }
 
   private writeCaps(n: number, angle: number, r: number, W: number): void {
