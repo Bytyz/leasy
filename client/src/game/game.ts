@@ -69,6 +69,10 @@ export class Game {
 
   private world = new Container();
   private arenaLayer = new Graphics();
+  private arenaDecor = new Container();
+  private arenaRadar = new Graphics();
+  private arenaRadarMask = new Graphics();
+  private radarRadius = 0;
   private foodLayer = new Container();
   private snakeLayer = new Container();
   private fxLayer = new Container();
@@ -144,8 +148,10 @@ export class Game {
     this.root.appendChild(this.app.canvas);
     this.eyeTexture = createEyeTexture();
 
-    this.world.addChild(this.arenaLayer, this.foodLayer, this.snakeLayer, this.fxLayer, this.borderLayer, this.nameLayer);
+    this.world.addChild(this.arenaLayer, this.arenaDecor, this.foodLayer, this.snakeLayer, this.fxLayer, this.borderLayer, this.nameLayer);
     this.fxLayer.addChild(this.fxGfx);
+    this.arenaDecor.addChild(this.arenaRadar, this.arenaRadarMask);
+    this.arenaDecor.mask = this.arenaRadarMask;
     this.app.stage.addChild(this.world);
     this.ownView = new SnakeRibbon(this.eyeTexture);
     this.snakeLayer.addChild(this.ownView);
@@ -719,14 +725,80 @@ export class Game {
 
   private drawArenaBackground(radius: number): void {
     this.arenaLayer.clear();
-    this.arenaLayer.circle(0, 0, radius).fill({ color: 0x0a1324, alpha: 0.58 });
-    const step = Math.max(300, radius / 28);
-    for (let x = -radius; x <= radius; x += step) {
-      for (let y = -radius; y <= radius; y += step) {
-        if (x * x + y * y > (radius - step * 0.4) * (radius - step * 0.4)) continue;
-        this.arenaLayer.circle(x, y, Math.max(1.2, step * 0.013)).fill({ color: 0x7f9bc7, alpha: 0.13 });
+    if (this.radarRadius !== this.welcome?.arenaRadius) {
+      this.radarRadius = this.welcome?.arenaRadius ?? radius;
+      this.buildArenaRadar(this.radarRadius);
+    }
+    // Base depth bands are cheap to redraw; the radar linework itself is
+    // static for the full arena radius and only its circular mask/resize
+    // ticks follow the dynamic playable circle.
+    const g = this.arenaLayer;
+    g.circle(0, 0, radius).fill({ color: 0x05131d, alpha: 0.85 });
+    g.circle(0, 0, radius * 0.7).fill({ color: 0x081d29, alpha: 0.45 });
+    g.circle(0, 0, radius * 0.35).fill({ color: 0x0b2835, alpha: 0.35 });
+
+    for (let i = 0; i < 96; i++) {
+      const a = (i / 96) * Math.PI * 2;
+      const major = i % 8 === 0;
+      const r0 = radius * (major ? 0.972 : 0.987);
+      g.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+      g.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
+    }
+    g.stroke({ width: 2, color: 0x8bf2ec, alpha: 0.16 });
+
+    this.arenaRadarMask.clear().circle(0, 0, radius).fill(0xffffff);
+  }
+
+  private buildArenaRadar(radius: number): void {
+    const g = this.arenaRadar;
+    g.clear();
+
+    const sweepCenter = 1.8;
+    const sweepHalf = 0.035;
+    const pts: number[] = [0, 0];
+    for (let i = 0; i <= 12; i++) {
+      const a = sweepCenter - sweepHalf + (2 * sweepHalf * i) / 12;
+      pts.push(Math.cos(a) * radius, Math.sin(a) * radius);
+    }
+    g.poly(pts, true).fill({ color: 0x38e0d0, alpha: 0.055 });
+    g.moveTo(0, 0);
+    g.lineTo(Math.cos(sweepCenter + sweepHalf) * radius, Math.sin(sweepCenter + sweepHalf) * radius);
+    g.stroke({ width: 3.4, color: 0x6ff5e8, alpha: 0.16 });
+
+    const ringStep = 240;
+    const rings = Math.floor(radius / ringStep);
+    for (let i = 1; i <= rings; i++) {
+      if (i % 5 !== 0) g.circle(0, 0, i * ringStep);
+    }
+    g.stroke({ width: 1.4, color: 0x58d9d4, alpha: 0.11 });
+    for (let i = 5; i <= rings; i += 5) g.circle(0, 0, i * ringStep);
+    g.stroke({ width: 3, color: 0x58d9d4, alpha: 0.22 });
+
+    for (let i = 0; i < 120; i++) {
+      const a = (i / 120) * Math.PI * 2;
+      if (i % 30 === 0) continue;
+      g.moveTo(Math.cos(a) * 40, Math.sin(a) * 40);
+      g.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
+    }
+    g.stroke({ width: 1.3, color: 0x46c4c8, alpha: 0.085 });
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      g.moveTo(Math.cos(a) * 40, Math.sin(a) * 40);
+      g.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
+    }
+    g.stroke({ width: 2.4, color: 0x46c4c8, alpha: 0.18 });
+
+    g.circle(0, 0, 120).circle(0, 0, 260);
+    g.stroke({ width: 2.6, color: 0x7ff0e8, alpha: 0.24 });
+    g.circle(0, 0, 34).fill({ color: 0x8ff8f0, alpha: 0.35 });
+    for (let i = 5; i <= rings; i += 5) {
+      const r = i * ringStep;
+      for (let j = 0; j < 8; j++) {
+        const a = (j * Math.PI) / 4;
+        g.circle(Math.cos(a) * r, Math.sin(a) * r, 6);
       }
     }
+    g.fill({ color: 0xa4fff6, alpha: 0.28 });
   }
 
   private drawBorder(radius: number): void {
