@@ -29,6 +29,23 @@ interface PopEffect {
   start: number;
 }
 
+interface FoodVisual {
+  sprite: Sprite;
+  baseX: number;
+  baseY: number;
+  baseScale: number;
+  baseAlpha: number;
+  orbitRadius: number;
+  orbitSpeed: number;
+  orbitPhase: number;
+  wobbleSpeed: number;
+  wobblePhase: number;
+  twinkleSpeed: number;
+  twinklePhase: number;
+  spinSpeed: number;
+  spinPhase: number;
+}
+
 // Slightly under one snapshot interval (100 ms at 10 Hz). Render time still
 // falls between the two newest frames; near the end of an interval the remote
 // path is extrapolated forward by up to 20 ms, which cuts the visible lag at
@@ -44,6 +61,31 @@ const MAX_FIXED_STEPS = 60;
 // Must match the server: the bright solid core of a food pellet.
 function foodCoreRadius(value: number): number {
   return Math.min(8, 2.5 + Math.sqrt(Math.max(0.2, value)) * 1.2);
+}
+
+const FOOD_TEXTURE_SIZE = 128;
+
+function seed01(id: number, salt: number): number {
+  let h = (Math.imul(id, 0x9e3779b1) ^ Math.imul(salt + 1, 0x85ebca6b)) >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d) >>> 0;
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x846ca68b) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+// Visual diameter grows clearly with the pellet's point value so bigger food
+// reads as more valuable; a small deterministic jitter keeps equal values
+// from looking stamped out.
+function foodVisualDiameter(food: FoodState): number {
+  const value = Math.max(0.2, food.value);
+  const base = 8 + 15 * Math.pow(value, 0.95);
+  const jitter = 0.94 + seed01(food.id, 1) * 0.12;
+  let size = Math.min(58, base * jitter);
+  if (food.kind === 1) size *= 0.68;
+  else if (food.kind === 2) size *= 1.08;
+  return Math.max(9, size);
 }
 const NAME_STYLE = {
   fontFamily: 'Segoe UI, system-ui, sans-serif',
@@ -106,6 +148,7 @@ export class Game {
   private readonly clock = new SnapshotClock();
   private foodTexture: Texture | null = null;
   private foodSprites = new Map<number, Sprite>();
+  private foodVisuals = new Map<number, FoodVisual>();
   private foodInfo = new Map<number, FoodState>();
   private eatRequestedAt = new Map<number, number>();
   private lastEatScan = 0;
@@ -166,18 +209,39 @@ export class Game {
   }
 
   private createFoodTexture(): Texture {
-    const size = 64;
+    const size = FOOD_TEXTURE_SIZE;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-      g.addColorStop(0, 'rgba(255,255,255,1)');
-      g.addColorStop(0.16, 'rgba(255,255,255,0.95)');
-      g.addColorStop(0.35, 'rgba(255,255,255,0.35)');
-      g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g;
+      const half = size / 2;
+      const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
+      halo.addColorStop(0, 'rgba(255,255,255,1)');
+      halo.addColorStop(0.18, 'rgba(255,255,255,0.98)');
+      halo.addColorStop(0.32, 'rgba(255,255,255,0.62)');
+      halo.addColorStop(0.5, 'rgba(255,255,255,0.24)');
+      halo.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, size, size);
+
+      // Off-centre glints make the slow spin read as a shimmering highlight
+      // orbiting the pellet's axis.
+      const gx = half - size * 0.11;
+      const gy = half - size * 0.13;
+      const glint = ctx.createRadialGradient(gx, gy, 0, gx, gy, size * 0.34);
+      glint.addColorStop(0, 'rgba(255,255,255,0.55)');
+      glint.addColorStop(0.45, 'rgba(255,255,255,0.2)');
+      glint.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = glint;
+      ctx.fillRect(0, 0, size, size);
+
+      const gx2 = half + size * 0.12;
+      const gy2 = half + size * 0.14;
+      const glint2 = ctx.createRadialGradient(gx2, gy2, 0, gx2, gy2, size * 0.2);
+      glint2.addColorStop(0, 'rgba(255,255,255,0.28)');
+      glint2.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = glint2;
       ctx.fillRect(0, 0, size, size);
     }
     return Texture.from(canvas);
@@ -273,18 +337,36 @@ export class Game {
       if (this.foodSprites.has(food.id)) continue;
       const sprite = new Sprite(this.foodTexture!);
       sprite.anchor.set(0.5);
-      sprite.position.set(food.x, food.y);
       sprite.tint = FOOD_COLORS[food.color % FOOD_COLORS.length];
       sprite.blendMode = 'add';
-      const kindScale = food.kind === 1 ? 0.72 : 1;
-      const scale =
-        (18 + Math.min(30, Math.sqrt(Math.max(0.2, food.value)) * 6.5) + (food.id % 3)) * kindScale;
-      sprite.width = scale;
-      sprite.height = scale;
-      sprite.alpha = food.kind === 1 ? 0.8 : 0.9;
+      const baseSize = foodVisualDiameter(food);
+      const baseScale = baseSize / FOOD_TEXTURE_SIZE;
+      const baseAlpha = food.kind === 1 ? 0.8 : food.kind === 2 ? 0.98 : 0.9;
+      const visual: FoodVisual = {
+        sprite,
+        baseX: food.x,
+        baseY: food.y,
+        baseScale,
+        baseAlpha,
+        orbitRadius: 0.4 + baseSize * (0.055 + seed01(food.id, 2) * 0.05),
+        orbitSpeed: 0.9 + seed01(food.id, 3) * 1.1,
+        orbitPhase: seed01(food.id, 4) * Math.PI * 2,
+        wobbleSpeed: 1.8 + seed01(food.id, 5) * 1.8,
+        wobblePhase: seed01(food.id, 6) * Math.PI * 2,
+        twinkleSpeed: 1.5 + seed01(food.id, 7) * 2.1,
+        twinklePhase: seed01(food.id, 8) * Math.PI * 2,
+        spinSpeed: (0.18 + seed01(food.id, 9) * 0.42) * (seed01(food.id, 10) < 0.5 ? -1 : 1),
+        spinPhase: seed01(food.id, 11) * Math.PI * 2,
+      };
+      sprite.position.set(food.x, food.y);
+      sprite.scale.set(baseScale);
+      sprite.alpha = baseAlpha;
+      sprite.rotation = visual.spinPhase;
       this.foodSprites.set(food.id, sprite);
       this.foodInfo.set(food.id, food);
+      this.foodVisuals.set(food.id, visual);
       this.foodLayer.addChild(sprite);
+      this.animateFoodVisual(visual, now * 0.001);
     }
     for (const id of snapshot.foodRemoves) {
       const sprite = this.foodSprites.get(id);
@@ -293,6 +375,7 @@ export class Game {
         this.foodSprites.delete(id);
       }
       this.foodInfo.delete(id);
+      this.foodVisuals.delete(id);
       this.eatRequestedAt.delete(id);
     }
 
@@ -677,8 +760,29 @@ export class Game {
       this.positionName(entry.name, sample.head, sample.radius);
     }
 
+    this.animateFood(now);
     this.drawFx(now);
     this.updateMinimap(now, false);
+  }
+
+  private animateFood(now: number): void {
+    const t = now * 0.001;
+    for (const visual of this.foodVisuals.values()) {
+      this.animateFoodVisual(visual, t);
+    }
+  }
+
+  private animateFoodVisual(visual: FoodVisual, t: number): void {
+    const sprite = visual.sprite;
+    if (!sprite.visible) return;
+    const orbit = t * visual.orbitSpeed + visual.orbitPhase;
+    sprite.x = visual.baseX + Math.cos(orbit) * visual.orbitRadius;
+    sprite.y = visual.baseY + Math.sin(orbit) * visual.orbitRadius * 0.9;
+    const pulse = 1 + Math.sin(t * visual.wobbleSpeed + visual.wobblePhase) * 0.075;
+    sprite.scale.set(visual.baseScale * pulse);
+    const twinkle = 0.5 + 0.5 * Math.sin(t * visual.twinkleSpeed + visual.twinklePhase);
+    sprite.alpha = visual.baseAlpha * (0.79 + 0.21 * twinkle);
+    sprite.rotation = visual.spinPhase + t * visual.spinSpeed;
   }
 
   /** Ask the server to eat pellets that touch the visible predicted head. */
@@ -826,6 +930,7 @@ export class Game {
   private clearFood(): void {
     for (const sprite of this.foodSprites.values()) sprite.destroy();
     this.foodSprites.clear();
+    this.foodVisuals.clear();
     this.foodInfo.clear();
     this.eatRequestedAt.clear();
   }
