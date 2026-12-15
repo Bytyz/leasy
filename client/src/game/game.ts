@@ -30,6 +30,7 @@ interface PopEffect {
 }
 
 interface FoodVisual {
+  id: number;
   sprite: Sprite;
   baseX: number;
   baseY: number;
@@ -46,6 +47,13 @@ interface FoodVisual {
   twinklePhase: number;
   spinSpeed: number;
   spinPhase: number;
+  collecting: boolean;
+  removed: boolean;
+  collectStart: number;
+  collectDuration: number;
+  collectFromX: number;
+  collectFromY: number;
+  collectScale: number;
 }
 
 // Slightly under one snapshot interval (100 ms at 10 Hz). Render time still
@@ -358,6 +366,7 @@ export class Game {
       const baseScale = baseSize / FOOD_TEXTURE_SIZE;
       const kindBrightness = food.kind === 1 ? 0.88 : 1;
       const visual: FoodVisual = {
+        id: food.id,
         sprite,
         baseX: food.x,
         baseY: food.y,
@@ -374,6 +383,13 @@ export class Game {
         twinklePhase: seed01(food.id, 8) * Math.PI * 2,
         spinSpeed: (0.18 + seed01(food.id, 9) * 0.42) * (seed01(food.id, 10) < 0.5 ? -1 : 1),
         spinPhase: seed01(food.id, 11) * Math.PI * 2,
+        collecting: false,
+        removed: false,
+        collectStart: 0,
+        collectDuration: 0,
+        collectFromX: food.x,
+        collectFromY: food.y,
+        collectScale: baseScale,
       };
       sprite.position.set(food.x, food.y);
       sprite.scale.set(baseScale);
@@ -386,17 +402,23 @@ export class Game {
       this.foodInfo.set(food.id, food);
       this.foodVisuals.set(food.id, visual);
       this.foodLayer.addChild(sprite);
-      this.animateFoodVisual(visual, now * 0.001);
+      this.animateFoodVisual(visual, now);
     }
     for (const id of snapshot.foodRemoves) {
       const sprite = this.foodSprites.get(id);
-      if (sprite) {
-        sprite.destroy();
-        this.foodSprites.delete(id);
-      }
+      const visual = this.foodVisuals.get(id);
       this.foodInfo.delete(id);
-      this.foodVisuals.delete(id);
       this.eatRequestedAt.delete(id);
+      if (sprite && visual && visual.collecting) {
+        // Keep the magnet animation running; it cleans up when it finishes.
+        visual.removed = true;
+      } else {
+        if (sprite) {
+          sprite.destroy();
+          this.foodSprites.delete(id);
+        }
+        this.foodVisuals.delete(id);
+      }
     }
 
     if (selfSnap) {
@@ -475,6 +497,8 @@ export class Game {
     for (const id of this.eatRequestedAt.keys()) {
       const sprite = this.foodSprites.get(id);
       if (sprite) sprite.visible = true;
+      const visual = this.foodVisuals.get(id);
+      if (visual) visual.collecting = false;
     }
     this.eatRequestedAt.clear();
     this.fixedAccumulator = 0;
@@ -832,15 +856,64 @@ export class Game {
   }
 
   private animateFood(now: number): void {
-    const t = now * 0.001;
     for (const visual of this.foodVisuals.values()) {
-      this.animateFoodVisual(visual, t);
+      this.animateFoodVisual(visual, now);
     }
   }
 
-  private animateFoodVisual(visual: FoodVisual, t: number): void {
+  private startFoodPull(visual: FoodVisual, now: number): void {
+    if (visual.collecting) return;
+    const sprite = visual.sprite;
+    const headX = this.predicted?.renderX ?? visual.baseX;
+    const headY = this.predicted?.renderY ?? visual.baseY;
+    const dist = Math.hypot(sprite.x - headX, sprite.y - headY);
+    visual.collecting = true;
+    visual.removed = false;
+    visual.collectStart = now;
+    visual.collectDuration = Math.min(260, 170 + dist * 0.9);
+    visual.collectFromX = sprite.x;
+    visual.collectFromY = sprite.y;
+    visual.collectScale = sprite.scale.x || visual.baseScale;
+    sprite.visible = true;
+  }
+
+  private disposeFoodVisual(visual: FoodVisual): void {
+    visual.sprite.destroy();
+    this.foodSprites.delete(visual.id);
+    this.foodVisuals.delete(visual.id);
+    this.foodInfo.delete(visual.id);
+    this.eatRequestedAt.delete(visual.id);
+  }
+
+  private animateFoodVisual(visual: FoodVisual, now: number): void {
     const sprite = visual.sprite;
     if (!sprite.visible) return;
+    const t = now * 0.001;
+
+    if (visual.collecting) {
+      const u = Math.min(1, Math.max(0, (now - visual.collectStart) / visual.collectDuration));
+      const targetX = this.predicted ? this.predicted.renderX : visual.collectFromX;
+      const targetY = this.predicted ? this.predicted.renderY : visual.collectFromY;
+      const pull = u * u;
+      sprite.x = visual.collectFromX + (targetX - visual.collectFromX) * pull;
+      sprite.y = visual.collectFromY + (targetY - visual.collectFromY) * pull;
+      sprite.scale.set(visual.collectScale * (1 - 0.8 * u));
+      const twinkle = 0.5 + 0.5 * Math.sin(t * visual.twinkleSpeed + visual.twinklePhase);
+      const brightness = Math.min(1, 0.84 + 0.16 * twinkle + 0.14 * u);
+      sprite.tint =
+        (Math.round(visual.tintR * brightness) << 16) |
+        (Math.round(visual.tintG * brightness) << 8) |
+        Math.round(visual.tintB * brightness);
+      sprite.alpha = u < 0.72 ? 1 : Math.max(0, 1 - (u - 0.72) / 0.28);
+      sprite.rotation = visual.spinPhase + t * visual.spinSpeed * (1 + u * 2);
+      if (u >= 1) {
+        visual.collecting = false;
+        sprite.visible = false;
+        if (visual.removed) this.disposeFoodVisual(visual);
+      }
+      return;
+    }
+
     const orbit = t * visual.orbitSpeed + visual.orbitPhase;
     sprite.x = visual.baseX + Math.cos(orbit) * visual.orbitRadius;
     sprite.y = visual.baseY + Math.sin(orbit) * visual.orbitRadius * 0.9;
@@ -870,6 +943,8 @@ export class Game {
       this.eatRequestedAt.delete(id);
       const sprite = this.foodSprites.get(id);
       if (sprite) sprite.visible = true;
+      const visual = this.foodVisuals.get(id);
+      if (visual) visual.collecting = false;
     }
     const r = this.predicted.radius;
     const sizeBonus = r * 0.08;
@@ -882,8 +957,13 @@ export class Game {
       const last = this.eatRequestedAt.get(food.id) ?? 0;
       if (now - last < 450) continue;
       this.eatRequestedAt.set(food.id, now);
-      const sprite = this.foodSprites.get(food.id);
-      if (sprite) sprite.visible = false;
+      const visual = this.foodVisuals.get(food.id);
+      if (visual) {
+        this.startFoodPull(visual, now);
+      } else {
+        const sprite = this.foodSprites.get(food.id);
+        if (sprite) sprite.visible = false;
+      }
       this.callbacks.onEatRequest(food.id);
       if (++sent >= 3) break;
     }
