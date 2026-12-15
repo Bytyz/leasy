@@ -224,16 +224,17 @@ export class Game {
     const ctx = canvas.getContext('2d');
     if (ctx) {
       const half = size / 2;
-      // Fully opaque, unblurred core; the soft transition lives only on the
-      // outer rim (roughly the last 18% per side) and fades to transparent.
+      // Opaque, unblurred core; the outer rim keeps a soft blurred transition
+      // plus a visible glow halo that fades to transparent.
       const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
       halo.addColorStop(0, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.64, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.70, 'rgba(255,255,255,0.98)');
-      halo.addColorStop(0.77, 'rgba(255,255,255,0.86)');
-      halo.addColorStop(0.84, 'rgba(255,255,255,0.58)');
-      halo.addColorStop(0.90, 'rgba(255,255,255,0.28)');
-      halo.addColorStop(0.95, 'rgba(255,255,255,0.09)');
+      halo.addColorStop(0.62, 'rgba(255,255,255,1)');
+      halo.addColorStop(0.68, 'rgba(255,255,255,0.98)');
+      halo.addColorStop(0.75, 'rgba(255,255,255,0.88)');
+      halo.addColorStop(0.82, 'rgba(255,255,255,0.66)');
+      halo.addColorStop(0.88, 'rgba(255,255,255,0.42)');
+      halo.addColorStop(0.93, 'rgba(255,255,255,0.22)');
+      halo.addColorStop(0.97, 'rgba(255,255,255,0.08)');
       halo.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = halo;
       ctx.fillRect(0, 0, size, size);
