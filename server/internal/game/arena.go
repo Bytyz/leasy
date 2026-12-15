@@ -841,7 +841,9 @@ func (a *Arena) applyDeaths() {
 			}
 		}
 		if b := a.bots[victimID]; b != nil {
-			b.RespawnAt = a.tick + uint64(a.cfg.TickRate*(2+a.rng.Intn(4)))
+			// Quick respawn keeps the roster close to the configured count even
+			// in the smaller, denser arena.
+			b.RespawnAt = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate))
 		}
 	}
 }
