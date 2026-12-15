@@ -126,6 +126,30 @@ func TestArenaRadiusScaling(t *testing.T) {
 	}
 }
 
+func TestBotsSeekFood(t *testing.T) {
+	for _, difficulty := range []BotDifficulty{BotMedium, BotSmart, BotPro} {
+		a := NewArena(testConfig(), nil)
+		// Clear random ambient food so only the test pellet remains.
+		a.foods = nil
+		a.foodByID = make(map[uint32]*Food)
+		a.foodGrid = newFoodGrid(400)
+		a.foodAlive, a.ambientAlive = 0, 0
+		if a.spawnFood(Vec2{X: 300, Y: 0}, 5, 0, FoodAmbient) == nil {
+			t.Fatal("failed to spawn test food")
+		}
+		s := &Snake{ID: 1, Name: "bot", Head: Vec2{X: 0, Y: 0}, Angle: 0, TargetAngle: 0, Mass: a.cfg.StartMass}
+		b := &Bot{ID: 1, Difficulty: difficulty}
+		a.snakes = map[uint32]*Snake{1: s}
+		a.bots = map[uint32]*Bot{1: b}
+
+		a.updateBots()
+
+		if math.Abs(angleDelta(s.TargetAngle, 0)) > 1e-6 {
+			t.Fatalf("%s bot target angle = %v, want 0 (toward food)", difficulty, s.TargetAngle)
+		}
+	}
+}
+
 func TestStopAbility(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	a.handleJoin(Event{Type: EventJoin, ID: 1, Name: "stopper", Conn: &fakeConn{}})
@@ -212,7 +236,7 @@ func TestBotRoster(t *testing.T) {
 		}
 		names[b.Name] = true
 	}
-	for _, d := range []BotDifficulty{BotDumb, BotMedium, BotSmart} {
+	for _, d := range []BotDifficulty{BotMedium, BotSmart, BotPro} {
 		if counts[d] != 50 {
 			t.Fatalf("%s bots = %d, want 50", d, counts[d])
 		}

@@ -46,7 +46,7 @@ func DefaultConfig() Config {
 		SnapshotRate: 10,
 
 		ArenaRadius: 10000,
-		// Total AI snakes, split evenly between dumb, medium and smart.
+		// Total AI snakes, split evenly between medium, smart and pro.
 		Bots: 150,
 
 		StartMass:       30,

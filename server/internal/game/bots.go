@@ -9,20 +9,20 @@ import (
 type BotDifficulty uint8
 
 const (
-	BotDumb BotDifficulty = iota
-	BotMedium
+	BotMedium BotDifficulty = iota
 	BotSmart
+	BotPro
 	BotDifficultyCount
 )
 
 func (d BotDifficulty) String() string {
 	switch d {
-	case BotDumb:
-		return "dumb"
 	case BotMedium:
 		return "medium"
 	case BotSmart:
 		return "smart"
+	case BotPro:
+		return "pro"
 	default:
 		return "unknown"
 	}
@@ -142,7 +142,7 @@ func (a *Arena) botRoster(n int) []string {
 }
 
 // botDifficultyForIndex spreads the roster evenly across the three skill
-// levels: with 150 bots that is exactly 50 dumb, 50 medium and 50 smart.
+// levels: with 150 bots that is exactly 50 medium, 50 smart and 50 pro.
 func botDifficultyForIndex(i int) BotDifficulty {
 	return BotDifficulty(i % int(BotDifficultyCount))
 }
@@ -177,14 +177,19 @@ func (a *Arena) nearestDanger(s *Snake, lookAhead, clearance, queryR float64) (V
 	return best, bestDist < math.MaxFloat64
 }
 
-// bestFood picks the nearest pellet for simple bots, or the best
-// value-per-distance pellet for smart bots.
-func (a *Arena) bestFood(s *Snake, radius float64, valueAware bool) *Food {
+// bestFood picks the nearest pellet for medium bots, or the best
+// value-per-distance pellet for smart/pro bots. Pellets beyond
+// maxCenterRadius are ignored so bots do not chase food into the wall.
+func (a *Arena) bestFood(s *Snake, radius float64, valueAware bool, maxCenterRadius float64) *Food {
 	items := a.foodGrid.query(s.Head.X, s.Head.Y, radius, a.botFoodScratch)
 	var best *Food
 	bestScore := -math.MaxFloat64
+	maxCenter2 := maxCenterRadius * maxCenterRadius
 	for _, f := range items {
 		if !f.Alive {
+			continue
+		}
+		if maxCenterRadius > 0 && f.Pos.X*f.Pos.X+f.Pos.Y*f.Pos.Y > maxCenter2 {
 			continue
 		}
 		d2 := dist2(s.Head, f.Pos)
@@ -201,20 +206,25 @@ func (a *Arena) bestFood(s *Snake, radius float64, valueAware bool) *Food {
 	return best
 }
 
-// smartEscapeAngle evaluates several escape headings and picks the one with
+var (
+	smartEscapeOffsets = [...]float64{0, -0.35, 0.35, -0.75, 0.75, -1.2, 1.2}
+	proEscapeOffsets   = [...]float64{0, -0.25, 0.25, -0.55, 0.55, -0.9, 0.9, -1.25, 1.25, -1.6, 1.6}
+)
+
+// bestEscapeAngle evaluates several escape headings and picks the one with
 // the most free space, while leaning back toward the arena.
-func (a *Arena) smartEscapeAngle(s *Snake, danger Vec2) float64 {
+func (a *Arena) bestEscapeAngle(s *Snake, danger Vec2, probeDist, probeRadius, wallFrac float64, offsets []float64) float64 {
 	away := math.Atan2(s.Head.Y-danger.Y, s.Head.X-danger.X)
 	radius := s.Radius(a.cfg)
 	bestAngle := away
 	bestClearance := -math.MaxFloat64
-	for _, offset := range [...]float64{0, -0.35, 0.35, -0.75, 0.75, -1.2, 1.2} {
+	for _, offset := range offsets {
 		angle := normalizeAngle(away + offset)
 		probe := Vec2{
-			X: s.Head.X + math.Cos(angle)*(radius+220),
-			Y: s.Head.Y + math.Sin(angle)*(radius+220),
+			X: s.Head.X + math.Cos(angle)*(radius+probeDist),
+			Y: s.Head.Y + math.Sin(angle)*(radius+probeDist),
 		}
-		items := a.segGrid.query(probe.X, probe.Y, 220, a.botSegScratch)
+		items := a.segGrid.query(probe.X, probe.Y, probeRadius, a.botSegScratch)
 		clearance := 1200.0
 		for _, e := range items {
 			if e.SnakeID == s.ID {
@@ -225,8 +235,8 @@ func (a *Arena) smartEscapeAngle(s *Snake, danger Vec2) float64 {
 			}
 		}
 		a.botSegScratch = items[:0]
-		if d := math.Hypot(probe.X, probe.Y); d > a.arenaRadius*0.82 {
-			clearance -= d - a.arenaRadius*0.82
+		if d := math.Hypot(probe.X, probe.Y); d > a.arenaRadius*wallFrac {
+			clearance -= d - a.arenaRadius*wallFrac
 		}
 		if clearance > bestClearance {
 			bestClearance = clearance
@@ -234,42 +244,6 @@ func (a *Arena) smartEscapeAngle(s *Snake, danger Vec2) float64 {
 		}
 	}
 	return bestAngle
-}
-
-func (a *Arena) thinkDumb(b *Bot, s *Snake) {
-	if a.tick < b.NextThink {
-		return
-	}
-	distFromCenter := math.Hypot(s.Head.X, s.Head.Y)
-	if distFromCenter > a.arenaRadius*0.93 {
-		a.turnToCenter(s, 0.9)
-		b.NextThink = a.tick + uint64(a.cfg.TickRate/2)
-		return
-	}
-
-	// Dumb bots often miss the danger right in front of them.
-	if a.rng.Float64() < 0.35 {
-		if danger, ok := a.nearestDanger(s, 45, s.Radius(a.cfg)+40, 100); ok {
-			away := math.Atan2(s.Head.Y-danger.Y, s.Head.X-danger.X)
-			s.TargetAngle = normalizeAngle(away + (a.rng.Float64()-0.5)*1.1)
-			s.Boost = false
-			b.NextThink = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate/2))
-			return
-		}
-	}
-
-	if a.rng.Float64() < 0.45 {
-		if food := a.bestFood(s, 450, false); food != nil {
-			s.TargetAngle = math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X)
-			s.Boost = a.rng.Float64() < 0.04 && s.Mass > a.cfg.MinBoostMass*2
-			b.NextThink = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate))
-			return
-		}
-	}
-
-	s.TargetAngle = normalizeAngle(s.Angle + (a.rng.Float64()-0.5)*2.2)
-	s.Boost = a.rng.Float64() < 0.03 && s.Mass > a.cfg.MinBoostMass*2
-	b.NextThink = a.tick + uint64(a.cfg.TickRate+a.rng.Intn(a.cfg.TickRate*2))
 }
 
 func (a *Arena) thinkMedium(b *Bot, s *Snake) {
@@ -288,7 +262,7 @@ func (a *Arena) thinkMedium(b *Bot, s *Snake) {
 		return
 	}
 
-	if danger, ok := a.nearestDanger(s, 150, s.Radius(a.cfg)+110, 180); ok {
+	if danger, ok := a.nearestDanger(s, 160, s.Radius(a.cfg)+115, 190); ok {
 		away := math.Atan2(s.Head.Y-danger.Y, s.Head.X-danger.X)
 		s.TargetAngle = normalizeAngle(away + (a.rng.Float64()-0.5)*0.55)
 		s.Boost = false
@@ -296,17 +270,16 @@ func (a *Arena) thinkMedium(b *Bot, s *Snake) {
 		return
 	}
 
-	if a.rng.Float64() < 0.7 {
-		if food := a.bestFood(s, 900, false); food != nil {
-			s.TargetAngle = math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X)
-			s.Boost = a.rng.Float64() < 0.1 && s.Mass > a.cfg.MinBoostMass*2
-			b.NextThink = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate))
-			return
-		}
+	// Every bot prefers food over wandering; medium picks the nearest pellet.
+	if food := a.bestFood(s, 1000, false, a.arenaRadius*0.95); food != nil {
+		s.TargetAngle = math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X)
+		s.Boost = a.rng.Float64() < 0.1 && s.Mass > a.cfg.MinBoostMass*2
+		b.NextThink = a.tick + uint64(a.cfg.TickRate/3+a.rng.Intn(a.cfg.TickRate/2))
+		return
 	}
 
 	s.TargetAngle = a.rng.Float64() * 2 * math.Pi
-	s.Boost = a.rng.Float64() < 0.08 && s.Mass > a.cfg.MinBoostMass*2
+	s.Boost = a.rng.Float64() < 0.05 && s.Mass > a.cfg.MinBoostMass*2
 	b.NextThink = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate*2))
 }
 
@@ -328,32 +301,70 @@ func (a *Arena) thinkSmart(b *Bot, s *Snake) {
 
 	radius := s.Radius(a.cfg)
 	if danger, ok := a.nearestDanger(s, 230, radius+160, 260); ok {
-		s.TargetAngle = a.smartEscapeAngle(s, danger)
+		s.TargetAngle = a.bestEscapeAngle(s, danger, 220, 220, 0.82, smartEscapeOffsets[:])
 		s.Boost = s.Mass > a.cfg.MinBoostMass*2 && a.rng.Float64() < 0.5
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/4+a.rng.Intn(a.cfg.TickRate/4))
 		return
 	}
 	if danger, ok := a.nearestDanger(s, 90, radius+90, 160); ok {
-		s.TargetAngle = a.smartEscapeAngle(s, danger)
+		s.TargetAngle = a.bestEscapeAngle(s, danger, 220, 220, 0.82, smartEscapeOffsets[:])
 		s.Boost = s.Mass > a.cfg.MinBoostMass*1.5
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/6)
 		return
 	}
 
-	if a.rng.Float64() < 0.9 {
-		if food := a.bestFood(s, 1500, true); food != nil {
-			if math.Hypot(food.Pos.X, food.Pos.Y) < a.arenaRadius*0.9 {
-				d := math.Sqrt(dist2(s.Head, food.Pos))
-				s.TargetAngle = math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X)
-				s.Boost = s.Mass > a.cfg.MinBoostMass*2.5 && d > 700 && a.rng.Float64() < 0.25
-				b.NextThink = a.tick + uint64(a.cfg.TickRate/3+a.rng.Intn(a.cfg.TickRate/3))
-				return
-			}
-		}
+	if food := a.bestFood(s, 1500, true, a.arenaRadius*0.9); food != nil {
+		d := math.Sqrt(dist2(s.Head, food.Pos))
+		s.TargetAngle = math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X)
+		s.Boost = s.Mass > a.cfg.MinBoostMass*2.5 && d > 700 && a.rng.Float64() < 0.25
+		b.NextThink = a.tick + uint64(a.cfg.TickRate/3+a.rng.Intn(a.cfg.TickRate/3))
+		return
 	}
 
-	// Smooth wander instead of the sharp random turns used by dumber bots.
 	s.TargetAngle = normalizeAngle(s.Angle + (a.rng.Float64()-0.5)*1.1)
 	s.Boost = false
 	b.NextThink = a.tick + uint64(a.cfg.TickRate/3+a.rng.Intn(a.cfg.TickRate/3))
+}
+
+func (a *Arena) thinkPro(b *Bot, s *Snake) {
+	if a.tick < b.NextThink {
+		return
+	}
+	distFromCenter := math.Hypot(s.Head.X, s.Head.Y)
+	if distFromCenter > a.arenaRadius*0.78 {
+		a.turnToCenter(s, 0.25)
+		b.NextThink = a.tick + uint64(a.cfg.TickRate/4)
+		return
+	}
+	if distFromCenter > a.arenaRadius*0.68 {
+		a.turnToCenter(s, 0.4)
+		b.NextThink = a.tick + uint64(a.cfg.TickRate/4)
+		return
+	}
+
+	radius := s.Radius(a.cfg)
+	if danger, ok := a.nearestDanger(s, 320, radius+190, 340); ok {
+		s.TargetAngle = a.bestEscapeAngle(s, danger, 300, 280, 0.78, proEscapeOffsets[:])
+		s.Boost = s.Mass > a.cfg.MinBoostMass*2 && a.rng.Float64() < 0.65
+		b.NextThink = a.tick + uint64(a.cfg.TickRate/5+a.rng.Intn(a.cfg.TickRate/5))
+		return
+	}
+	if danger, ok := a.nearestDanger(s, 110, radius+100, 190); ok {
+		s.TargetAngle = a.bestEscapeAngle(s, danger, 300, 280, 0.78, proEscapeOffsets[:])
+		s.Boost = s.Mass > a.cfg.MinBoostMass*1.5
+		b.NextThink = a.tick + uint64(a.cfg.TickRate/6)
+		return
+	}
+
+	if food := a.bestFood(s, 1900, true, a.arenaRadius*0.88); food != nil {
+		d := math.Sqrt(dist2(s.Head, food.Pos))
+		s.TargetAngle = math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X)
+		s.Boost = s.Mass > a.cfg.MinBoostMass*2.5 && d > 600 && (food.Value >= 3 || a.rng.Float64() < 0.3)
+		b.NextThink = a.tick + uint64(a.cfg.TickRate/4+a.rng.Intn(a.cfg.TickRate/5))
+		return
+	}
+
+	s.TargetAngle = normalizeAngle(s.Angle + (a.rng.Float64()-0.5)*0.9)
+	s.Boost = false
+	b.NextThink = a.tick + uint64(a.cfg.TickRate/4+a.rng.Intn(a.cfg.TickRate/4))
 }

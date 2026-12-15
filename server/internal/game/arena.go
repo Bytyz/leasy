@@ -607,10 +607,10 @@ func (a *Arena) updateBots() {
 			continue
 		}
 		switch b.Difficulty {
-		case BotDumb:
-			a.thinkDumb(b, s)
 		case BotSmart:
 			a.thinkSmart(b, s)
+		case BotPro:
+			a.thinkPro(b, s)
 		default:
 			a.thinkMedium(b, s)
 		}

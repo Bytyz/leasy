@@ -182,7 +182,7 @@ WebSocket проксируется автоматически.
 | Переменная | По умолчанию | Смысл |
 |---|---|---|
 | `JOIN_SECRET` | `dev-secret-change-me` | HMAC-секрет токенов, **обязательно сменить** |
-| `BOTS` | `150` | AI-змеи: по 50 dumb / medium / smart |
+| `BOTS` | `150` | AI-змеи: по 50 medium / smart / pro |
 | `ARENA_RADIUS` | `16000` | радиус арены |
 | `WEB_PORT` | `8091` | внешний порт Caddy |
 
