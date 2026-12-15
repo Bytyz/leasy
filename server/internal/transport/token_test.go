@@ -67,7 +67,7 @@ func TestTokenTypesAreNotInterchangeable(t *testing.T) {
 
 func TestSanitizeName(t *testing.T) {
 	cases := map[string]string{
-		"":                          "Snake",
+		"":                          "leasy.fun",
 		"  Vasya  ":                 "Vasya",
 		"a\nb":                      "ab",
 		"12345678901234567":         "1234567890123456",

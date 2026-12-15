@@ -94,7 +94,7 @@ func (a *Arena) handleJoin(e Event) {
 		return
 	}
 	if e.Name == "" {
-		e.Name = "Snake"
+		e.Name = "leasy.fun"
 	}
 	if _, exists := a.players[e.ID]; exists {
 		// Same player ID twice means a replayed join token. Reject the newcomer;

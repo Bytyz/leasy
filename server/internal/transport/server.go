@@ -520,7 +520,7 @@ func sanitizeName(raw string) string {
 	}
 	name := strings.TrimSpace(b.String())
 	if name == "" {
-		return "Snake"
+		return "leasy.fun"
 	}
 	return name
 }

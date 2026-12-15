@@ -82,8 +82,9 @@ export class UI {
   constructor(handlers: UIHandlers) {
     this.handlers = handlers;
     const storedName = storageGet('leasy.name');
-    // Migrate the old Russian auto-filled default to the new English one.
-    if (storedName && storedName !== 'Змея') this.nameInput.value = storedName;
+    // Old auto-filled defaults are not user input: fall back to the new
+    // default nickname (leasy.fun) when the field is left empty.
+    if (storedName && storedName !== 'Змея' && storedName !== 'Snake') this.nameInput.value = storedName;
     const storedSkin = Number(storageGet('leasy.skin') ?? '0');
     this.skin = Number.isFinite(storedSkin) ? ((storedSkin % SKIN_COLORS.length) + SKIN_COLORS.length) % SKIN_COLORS.length : 0;
 
@@ -121,7 +122,7 @@ export class UI {
 
   get name(): string {
     const value = this.nameInput.value.trim();
-    return value || 'Snake';
+    return value || 'leasy.fun';
   }
 
   get selectedSkin(): number {
