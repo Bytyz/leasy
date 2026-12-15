@@ -34,7 +34,9 @@ interface FoodVisual {
   baseX: number;
   baseY: number;
   baseScale: number;
-  baseAlpha: number;
+  tintR: number;
+  tintG: number;
+  tintB: number;
   orbitRadius: number;
   orbitSpeed: number;
   orbitPhase: number;
@@ -348,17 +350,19 @@ export class Game {
       if (this.foodSprites.has(food.id)) continue;
       const sprite = new Sprite(this.foodTexture!);
       sprite.anchor.set(0.5);
-      sprite.tint = FOOD_COLORS[food.color % FOOD_COLORS.length];
-      sprite.blendMode = 'add';
+      const baseColor = FOOD_COLORS[food.color % FOOD_COLORS.length];
+      sprite.tint = baseColor;
       const baseSize = foodVisualDiameter(food);
       const baseScale = baseSize / FOOD_TEXTURE_SIZE;
-      const baseAlpha = food.kind === 1 ? 0.8 : food.kind === 2 ? 0.98 : 0.9;
+      const kindBrightness = food.kind === 1 ? 0.88 : 1;
       const visual: FoodVisual = {
         sprite,
         baseX: food.x,
         baseY: food.y,
         baseScale,
-        baseAlpha,
+        tintR: ((baseColor >> 16) & 0xff) * kindBrightness,
+        tintG: ((baseColor >> 8) & 0xff) * kindBrightness,
+        tintB: (baseColor & 0xff) * kindBrightness,
         orbitRadius: 0.4 + baseSize * (0.055 + seed01(food.id, 2) * 0.05),
         orbitSpeed: 0.9 + seed01(food.id, 3) * 1.1,
         orbitPhase: seed01(food.id, 4) * Math.PI * 2,
@@ -371,7 +375,10 @@ export class Game {
       };
       sprite.position.set(food.x, food.y);
       sprite.scale.set(baseScale);
-      sprite.alpha = baseAlpha;
+      // Normal alpha blending keeps the solid center fully opaque; only the
+      // texture's outer rim fades to transparent.
+      sprite.alpha = 1;
+      sprite.blendMode = 'normal';
       sprite.rotation = visual.spinPhase;
       this.foodSprites.set(food.id, sprite);
       this.foodInfo.set(food.id, food);
@@ -837,8 +844,15 @@ export class Game {
     sprite.y = visual.baseY + Math.sin(orbit) * visual.orbitRadius * 0.9;
     const pulse = 1 + Math.sin(t * visual.wobbleSpeed + visual.wobblePhase) * 0.075;
     sprite.scale.set(visual.baseScale * pulse);
+    // Flicker via brightness only: alpha stays 1 so the pellet center never
+    // becomes translucent.
     const twinkle = 0.5 + 0.5 * Math.sin(t * visual.twinkleSpeed + visual.twinklePhase);
-    sprite.alpha = visual.baseAlpha * (0.79 + 0.21 * twinkle);
+    const brightness = 0.84 + 0.16 * twinkle;
+    const r = Math.round(visual.tintR * brightness);
+    const g = Math.round(visual.tintG * brightness);
+    const b = Math.round(visual.tintB * brightness);
+    sprite.tint = (r << 16) | (g << 8) | b;
+    sprite.alpha = 1;
     sprite.rotation = visual.spinPhase + t * visual.spinSpeed;
   }
 
