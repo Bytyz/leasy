@@ -58,7 +58,7 @@ const POP_DURATION_MS = 650;
 const FIXED_STEP = 1 / 240;
 const MAX_FIXED_STEPS = 60;
 // Rotating radar sweep: visible in the arena and mirrored on the minimap.
-const RADAR_SWEEP_SPEED = 0.000425; // radians per millisecond (~14.8 s per turn)
+const RADAR_SWEEP_SPEED = (Math.PI * 2) / 20000; // radians per millisecond (20 s per turn)
 const RADAR_SWEEP_TRAIL = 0.62; // trailing wedge width in radians
 
 // Must match the server: the bright solid core of a food pellet.
