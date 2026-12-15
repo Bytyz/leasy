@@ -216,24 +216,26 @@ export class Game {
     const ctx = canvas.getContext('2d');
     if (ctx) {
       const half = size / 2;
-      // Crisp bright core with a tighter falloff than the old soft blob.
+      // Bright core with a slightly softened edge and a restrained halo.
       const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
       halo.addColorStop(0, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.36, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.43, 'rgba(255,255,255,0.9)');
-      halo.addColorStop(0.5, 'rgba(255,255,255,0.3)');
-      halo.addColorStop(0.62, 'rgba(255,255,255,0.09)');
-      halo.addColorStop(0.8, 'rgba(255,255,255,0.02)');
+      halo.addColorStop(0.30, 'rgba(255,255,255,1)');
+      halo.addColorStop(0.37, 'rgba(255,255,255,0.95)');
+      halo.addColorStop(0.45, 'rgba(255,255,255,0.68)');
+      halo.addColorStop(0.53, 'rgba(255,255,255,0.34)');
+      halo.addColorStop(0.63, 'rgba(255,255,255,0.14)');
+      halo.addColorStop(0.75, 'rgba(255,255,255,0.055)');
+      halo.addColorStop(0.88, 'rgba(255,255,255,0.015)');
       halo.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = halo;
       ctx.fillRect(0, 0, size, size);
 
       // Small off-centre glints give the slow spin a readable shimmer without
-      // blurring the crisp edge.
+      // blurring the edge away.
       const gx = half - size * 0.08;
       const gy = half - size * 0.1;
-      const glint = ctx.createRadialGradient(gx, gy, 0, gx, gy, size * 0.19);
-      glint.addColorStop(0, 'rgba(255,255,255,0.38)');
+      const glint = ctx.createRadialGradient(gx, gy, 0, gx, gy, size * 0.22);
+      glint.addColorStop(0, 'rgba(255,255,255,0.4)');
       glint.addColorStop(0.55, 'rgba(255,255,255,0.12)');
       glint.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = glint;
