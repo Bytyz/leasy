@@ -41,6 +41,11 @@ function turnToward(current: number, target: number, maxStep: number): number {
   return current + d;
 }
 
+// Keep the trail decimated independently of the fixed simulation step, so a
+// high tick rate does not multiply trail memory/scan cost.
+const MIN_TRAIL_STEP = 1.2;
+const OFFSET_DECAY_RATE = 14;
+
 export class PredictedSnake {
   x = 0;
   y = 0;
@@ -52,6 +57,11 @@ export class PredictedSnake {
   private cfg: PredictionConfig;
   private trail: Point[] = [];
   private visualMass = 20;
+  // Render-only reconciliation offset: snapshots reconcile the simulation
+  // (x/y + trail) exactly, while this offset decays to zero so the visible
+  // snake glides to the corrected pose instead of jumping.
+  private offX = 0;
+  private offY = 0;
 
   constructor(cfg: PredictionConfig, x: number, y: number, angle: number, mass: number, skin: number, name: string) {
     this.cfg = cfg;
@@ -66,6 +76,8 @@ export class PredictedSnake {
     this.visualMass = mass;
     this.skin = skin;
     this.name = name;
+    this.offX = 0;
+    this.offY = 0;
     this.trail = [];
     const spacing = this.spacing();
     const segments = this.targetSegments();
@@ -84,6 +96,15 @@ export class PredictedSnake {
     return this.cfg.radiusBase + this.cfg.radiusScale * Math.sqrt(Math.max(0, this.mass));
   }
 
+  /** Head position including the decaying reconciliation offset. */
+  get renderX(): number {
+    return this.x + this.offX;
+  }
+
+  get renderY(): number {
+    return this.y + this.offY;
+  }
+
   spacing(): number {
     return Math.max(4, this.radius * this.cfg.spacingFactor);
   }
@@ -93,24 +114,35 @@ export class PredictedSnake {
     return Math.max(8, Math.min(this.cfg.maxSegments, Math.floor(n)));
   }
 
+  /** One fixed simulation step. */
   update(dt: number, targetAngle: number, wantBoost: boolean, slowed = false): void {
-    const step = Math.min(dt, 0.05);
     // Smooth visual mass so growth/shrink does not snap the tail length.
-    this.visualMass += (this.mass - this.visualMass) * Math.min(1, step * 6);
-    this.angle = turnToward(this.angle, targetAngle, this.cfg.turnRate * step);
+    this.visualMass += (this.mass - this.visualMass) * (1 - Math.exp(-dt * 6));
+    this.angle = turnToward(this.angle, targetAngle, this.cfg.turnRate * dt);
     const boosting = wantBoost && this.mass > this.cfg.minBoostMass;
     // RMB slow: movement (base or boost) is halved for 1 second on the server.
     const speed = (boosting ? this.cfg.boostSpeed : this.cfg.baseSpeed) * (slowed ? 0.5 : 1);
-    this.x += Math.cos(this.angle) * speed * step;
-    this.y += Math.sin(this.angle) * speed * step;
+    this.x += Math.cos(this.angle) * speed * dt;
+    this.y += Math.sin(this.angle) * speed * dt;
 
-    this.trail.push({ x: this.x, y: this.y });
-    if (this.trail.length > 16000) {
-      this.trail.splice(0, 8000);
+    const last = this.trail[this.trail.length - 1];
+    if (!last || Math.hypot(this.x - last.x, this.y - last.y) >= MIN_TRAIL_STEP) {
+      this.trail.push({ x: this.x, y: this.y });
+      if (this.trail.length > 8000) this.trail.splice(0, 4000);
+    }
+
+    if (this.offX !== 0 || this.offY !== 0) {
+      const decay = Math.exp(-dt * OFFSET_DECAY_RATE);
+      this.offX *= decay;
+      this.offY *= decay;
+      if (Math.abs(this.offX) + Math.abs(this.offY) < 0.01) {
+        this.offX = 0;
+        this.offY = 0;
+      }
     }
   }
 
-  /** Shifts the whole predicted snake; used for rare reconciliation snaps. */
+  /** Shifts the whole simulated snake (authoritative reconciliation snap). */
   applyCorrection(dx: number, dy: number): void {
     this.x += dx;
     this.y += dy;
@@ -120,11 +152,27 @@ export class PredictedSnake {
     }
   }
 
+  /** Adds render-only correction that glides back to zero over ~0.1-0.2 s. */
+  addVisualOffset(dx: number, dy: number): void {
+    let ox = this.offX + dx;
+    let oy = this.offY + dy;
+    const len = Math.hypot(ox, oy);
+    const maxOffset = 180;
+    if (len > maxOffset) {
+      ox *= maxOffset / len;
+      oy *= maxOffset / len;
+    }
+    this.offX = ox;
+    this.offY = oy;
+  }
+
   /** Returns the body path from head to tail, sampled at body spacing. */
   sampleBody(): Point[] {
     const spacing = this.spacing();
     const maxPoints = this.targetSegments();
-    const out: Point[] = [{ x: this.x, y: this.y }];
+    const ox = this.offX;
+    const oy = this.offY;
+    const out: Point[] = [{ x: this.x + ox, y: this.y + oy }];
     if (maxPoints <= 1 || this.trail.length === 0) return out;
 
     let prev = { x: this.x, y: this.y };
@@ -140,8 +188,8 @@ export class PredictedSnake {
       while (travelled + segLen >= nextAt && out.length < maxPoints) {
         const t = (nextAt - travelled) / segLen;
         out.push({
-          x: prev.x + (p.x - prev.x) * t,
-          y: prev.y + (p.y - prev.y) * t,
+          x: prev.x + (p.x - prev.x) * t + ox,
+          y: prev.y + (p.y - prev.y) * t + oy,
         });
         nextAt += spacing;
       }

@@ -1,0 +1,457 @@
+import { Container, Mesh, MeshGeometry, Shader, Sprite, Texture, UniformGroup } from 'pixi.js';
+import type { Point } from '../net/protocol';
+
+// One dynamic ribbon per snake. The server and prediction give us a
+// centerline (head -> tail); this class turns it into a triangle strip with
+// round caps and paints it in two passes sharing one geometry buffer:
+//   1) under pass: kill highlight, boost glow, dark outline, bright rim
+//   2) body pass: opaque body + inner highlight stripe, clipped to the radius
+// The opaque body drawn after the full under-layered silhouette is what makes
+// self-overlapping loops/tight bends seamless: interior outline folds are
+// covered, and overlapping body triangles write identical colour. No vector
+// Graphics are rebuilt per frame; only the used prefix of the two vertex
+// buffers is re-uploaded.
+
+const MAX_POINTS = 512;
+const SMOOTH_SUBDIVISIONS = 4;
+const CAP_SEGMENTS = 14;
+const CAP_VERTS = CAP_SEGMENTS + 2; // center + arc points
+const CAPS_VERTS = CAP_VERTS * 2;
+const BODY_BASE = CAPS_VERTS;
+const TOTAL_VERTS = BODY_BASE + MAX_POINTS * 2;
+const CAP_INDICES = CAP_SEGMENTS * 3 * 2;
+const TOTAL_INDICES = CAP_INDICES + (MAX_POINTS - 1) * 6;
+
+// Geometry must extend past the last painted layer by at least the screen
+// space anti-alias margin, otherwise the outline/glow would be cut by the
+// mesh edge at very low zoom.
+const PAD_BASE = 4.5;
+const PAD_BOOST = 11;
+const PAD_HIGHLIGHT = 13;
+
+const VERTEX_SRC = `#version 300 es
+in vec2 aPosition;
+in vec2 aUV;
+out vec2 vUV;
+
+uniform mat3 uProjectionMatrix;
+uniform mat3 uWorldTransformMatrix;
+uniform mat3 uTransformMatrix;
+
+void main() {
+  mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;
+  vec3 pos = mvp * vec3(aPosition, 1.0);
+  gl_Position = vec4(pos.xy, 0.0, 1.0);
+  vUV = aUV;
+}`;
+
+const FRAGMENT_SRC = `#version 300 es
+precision highp float;
+
+in vec2 vUV;
+out vec4 finalColor;
+
+uniform vec4 uColor;
+uniform vec4 uWorldColorAlpha;
+uniform vec4 uSnakeColor;
+uniform float uRadius;
+uniform float uHalfWidth;
+uniform float uBoost;
+uniform float uHighlight;
+uniform float uMode;
+
+float diskMask(float d, float edge, float aa) {
+  return 1.0 - smoothstep(edge - aa, edge + aa, d);
+}
+
+void over(inout vec4 dst, vec3 rgb, float alpha) {
+  alpha = clamp(alpha, 0.0, 1.0);
+  dst.rgb = rgb * alpha + dst.rgb * (1.0 - alpha);
+  dst.a = alpha + dst.a * (1.0 - alpha);
+}
+
+void main() {
+  float r = uRadius;
+  float d = abs(vUV.y) * uHalfWidth;
+  float aa = max(fwidth(d), 0.0005);
+  vec3 body = uSnakeColor.rgb;
+  vec3 dark = vec3(5.0 / 255.0, 8.0 / 255.0, 16.0 / 255.0);
+  vec3 white = vec3(1.0);
+
+  if (uMode > 0.5) {
+    float inside = diskMask(d, r, aa);
+    if (inside <= 0.001) discard;
+    float stripe = diskMask(d, max(1.0, r * 0.275), aa);
+    vec3 c = mix(body, white, stripe * 0.12);
+    finalColor = vec4(c * inside, inside) * uColor * uWorldColorAlpha;
+    return;
+  }
+
+  vec4 col = vec4(0.0);
+  if (uHighlight > 0.001) {
+    float h = clamp(uHighlight, 0.0, 1.0);
+    over(col, vec3(1.0, 95.0 / 255.0, 124.0 / 255.0), diskMask(d, r + 11.0, aa) * 0.45 * h);
+    over(col, white, diskMask(d, r + 5.0, aa) * 0.65 * h);
+  }
+  if (uBoost > 0.001) {
+    float b = clamp(uBoost, 0.0, 1.0);
+    over(col, white, diskMask(d, r + 9.0, aa) * 0.09 * b);
+    over(col, body, diskMask(d, r + 4.0, aa) * 0.22 * b);
+  }
+  over(col, dark, diskMask(d, r + 2.5, aa) * 0.9);
+  over(col, white, diskMask(d, r + 1.0, aa) * 0.22);
+
+  finalColor = col * uColor * uWorldColorAlpha;
+}`;
+
+/** Small white eye with a forward pupil; tinted/rotated by SnakeRibbon. */
+export function createEyeTexture(): Texture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(32, 32, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#080b12';
+    ctx.beginPath();
+    ctx.arc(39.5, 32, 14, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return Texture.from(canvas);
+}
+
+export class SnakeRibbon extends Container {
+  private readonly geometry: MeshGeometry;
+  private readonly underShader: Shader;
+  private readonly bodyShader: Shader;
+  private readonly underParams: UniformGroup;
+  private readonly bodyParams: UniformGroup;
+  private readonly color = new Float32Array([1, 1, 1, 1]);
+  private readonly eyeL: Sprite;
+  private readonly eyeR: Sprite;
+  private disposed = false;
+  private lastColorHex = -1;
+
+  // Scratch buffers reused every frame.
+  private readonly sx = new Float32Array(MAX_POINTS);
+  private readonly sy = new Float32Array(MAX_POINTS);
+  private readonly segLen = new Float32Array(MAX_POINTS);
+  private readonly segDX = new Float32Array(MAX_POINTS);
+  private readonly segDY = new Float32Array(MAX_POINTS);
+  private readonly arc = new Float32Array(MAX_POINTS);
+
+  private readonly positions = new Float32Array(TOTAL_VERTS * 2);
+  private readonly uvs = new Float32Array(TOTAL_VERTS * 2);
+  private totalArc = 0;
+
+  constructor(eyeTexture: Texture) {
+    super();
+    const indices = new Uint32Array(TOTAL_INDICES);
+    let ii = 0;
+    for (let cap = 0; cap < 2; cap++) {
+      const base = cap * CAP_VERTS;
+      for (let k = 0; k < CAP_SEGMENTS; k++) {
+        indices[ii++] = base;
+        indices[ii++] = base + 1 + k;
+        indices[ii++] = base + 2 + k;
+      }
+    }
+    for (let i = 0; i < MAX_POINTS - 1; i++) {
+      const l = BODY_BASE + 2 * i;
+      const r = l + 1;
+      const nl = l + 2;
+      const nr = l + 3;
+      indices[ii++] = l;
+      indices[ii++] = r;
+      indices[ii++] = nl;
+      indices[ii++] = r;
+      indices[ii++] = nr;
+      indices[ii++] = nl;
+    }
+
+    this.geometry = new MeshGeometry({
+      positions: this.positions,
+      uvs: this.uvs,
+      indices,
+    });
+    this.geometry.indexCount = CAP_INDICES;
+
+    const makeParams = (mode: number): UniformGroup =>
+      new UniformGroup({
+        uSnakeColor: { value: this.color, type: 'vec4<f32>' },
+        uRadius: { value: 10, type: 'f32' },
+        uHalfWidth: { value: 14, type: 'f32' },
+        uBoost: { value: 0, type: 'f32' },
+        uHighlight: { value: 0, type: 'f32' },
+        uMode: { value: mode, type: 'f32' },
+      });
+    this.underParams = makeParams(0);
+    this.bodyParams = makeParams(1);
+    this.underShader = Shader.from({
+      gl: { vertex: VERTEX_SRC, fragment: FRAGMENT_SRC },
+      resources: { params: this.underParams },
+    });
+    this.bodyShader = Shader.from({
+      gl: { vertex: VERTEX_SRC, fragment: FRAGMENT_SRC },
+      resources: { params: this.bodyParams },
+    });
+
+    const underMesh = new Mesh({ geometry: this.geometry, shader: this.underShader });
+    const bodyMesh = new Mesh({ geometry: this.geometry, shader: this.bodyShader });
+    this.eyeL = new Sprite(eyeTexture);
+    this.eyeR = new Sprite(eyeTexture);
+    this.eyeL.anchor.set(0.5);
+    this.eyeR.anchor.set(0.5);
+    this.addChild(underMesh, bodyMesh, this.eyeL, this.eyeR);
+    this.visible = false;
+  }
+
+  /** Draw the snake body from a head -> tail centerline. */
+  render(
+    path: Point[],
+    radius: number,
+    colorHex: number,
+    boost: boolean,
+    highlighted: boolean,
+    angle: number,
+  ): void {
+    if (this.disposed) return;
+    const L = path.length;
+    if (L === 0) {
+      this.visible = false;
+      return;
+    }
+    const r = Math.max(radius, 2.5);
+    const W = r + (highlighted ? PAD_HIGHLIGHT : boost ? PAD_BOOST : PAD_BASE);
+
+    if (colorHex !== this.lastColorHex) {
+      this.lastColorHex = colorHex;
+      this.color[0] = ((colorHex >> 16) & 0xff) / 255;
+      this.color[1] = ((colorHex >> 8) & 0xff) / 255;
+      this.color[2] = (colorHex & 0xff) / 255;
+      this.color[3] = 1;
+    }
+
+    const n = this.buildSpine(path);
+    this.writeBody(n, r, W);
+    this.writeCaps(n, angle, r, W);
+
+    const usedVerts = BODY_BASE + 2 * n;
+    this.geometry.indexCount = CAP_INDICES + Math.max(0, n - 1) * 6;
+    const bytes = usedVerts * 2 * 4;
+    this.geometry.getBuffer('aPosition').update(bytes);
+    this.geometry.getBuffer('aUV').update(bytes);
+
+    const under = this.underParams.uniforms;
+    under.uRadius = r;
+    under.uHalfWidth = W;
+    under.uBoost = boost ? 1 : 0;
+    under.uHighlight = highlighted ? 1 : 0;
+    const body = this.bodyParams.uniforms;
+    body.uRadius = r;
+    body.uHalfWidth = W;
+
+    // Eyes: white+pupil sprite rotated along the heading.
+    const headX = path[0].x;
+    const headY = path[0].y;
+    const dirX = Math.cos(angle);
+    const dirY = Math.sin(angle);
+    const perpX = -dirY;
+    const perpY = dirX;
+    const forward = r * 0.32;
+    const side = r * 0.42;
+    const eyeSize = Math.max(1.8, r * 0.3) * (64 / 30);
+    const cx = headX + dirX * forward;
+    const cy = headY + dirY * forward;
+    this.eyeL.position.set(cx - perpX * side, cy - perpY * side);
+    this.eyeR.position.set(cx + perpX * side, cy + perpY * side);
+    this.eyeL.rotation = angle;
+    this.eyeR.rotation = angle;
+    this.eyeL.width = this.eyeL.height = eyeSize;
+    this.eyeR.width = this.eyeR.height = eyeSize;
+    this.visible = true;
+  }
+
+  hide(): void {
+    this.visible = false;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.destroy({ children: true });
+    this.geometry.destroy();
+    this.underShader.destroy(false);
+    this.bodyShader.destroy(false);
+  }
+
+  // Catmull-Rom resample of the input polyline into up to MAX_POINTS samples.
+  // Input arrays from remote interpolation are already arc-length ordered;
+  // smoothing removes visible polygonal corners from coarse LOD outlines.
+  private buildSpine(path: Point[]): number {
+    const L = path.length;
+    const sx = this.sx;
+    const sy = this.sy;
+    if (L === 1) {
+      sx[0] = path[0].x;
+      sy[0] = path[0].y;
+      return 1;
+    }
+    const k = Math.max(1, Math.min(SMOOTH_SUBDIVISIONS, Math.floor((MAX_POINTS - 1) / (L - 1))));
+    let n = 0;
+    for (let i = 0; i < L - 1; i++) {
+      const p0 = path[i > 0 ? i - 1 : 0];
+      const p1 = path[i];
+      const p2 = path[i + 1];
+      const p3 = path[i + 2 < L ? i + 2 : L - 1];
+      for (let j = 0; j < k; j++) {
+        const t = j / k;
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const x =
+          0.5 *
+          (2 * p1.x +
+            (-p0.x + p2.x) * t +
+            (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+            (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
+        const y =
+          0.5 *
+          (2 * p1.y +
+            (-p0.y + p2.y) * t +
+            (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+            (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
+        sx[n] = x;
+        sy[n] = y;
+        n++;
+      }
+    }
+    sx[n] = path[L - 1].x;
+    sy[n] = path[L - 1].y;
+    n++;
+    return n;
+  }
+
+  private writeBody(n: number, r: number, W: number): void {
+    const sx = this.sx;
+    const sy = this.sy;
+    const segLen = this.segLen;
+    const segDX = this.segDX;
+    const segDY = this.segDY;
+    const arc = this.arc;
+    const pos = this.positions;
+    const uv = this.uvs;
+
+    if (n > 1) {
+      for (let i = 0; i < n - 1; i++) {
+        const dx = sx[i + 1] - sx[i];
+        const dy = sy[i + 1] - sy[i];
+        const len = Math.hypot(dx, dy);
+        segLen[i] = len;
+        if (len > 1e-6) {
+          segDX[i] = dx / len;
+          segDY[i] = dy / len;
+        } else if (i > 0) {
+          segDX[i] = segDX[i - 1];
+          segDY[i] = segDY[i - 1];
+        } else {
+          segDX[i] = 1;
+          segDY[i] = 0;
+        }
+      }
+    }
+    arc[0] = 0;
+    for (let i = 1; i < n; i++) arc[i] = arc[i - 1] + segLen[i - 1];
+    const ref = Math.max(1, r);
+
+    for (let i = 0; i < n; i++) {
+      let tx: number;
+      let ty: number;
+      if (n === 1) {
+        tx = 1;
+        ty = 0;
+      } else if (i === 0) {
+        tx = segDX[0];
+        ty = segDY[0];
+      } else if (i === n - 1) {
+        tx = segDX[n - 2];
+        ty = segDY[n - 2];
+      } else {
+        tx = segDX[i - 1] + segDX[i];
+        ty = segDY[i - 1] + segDY[i];
+        const tl = Math.hypot(tx, ty);
+        if (tl < 1e-5) {
+          tx = segDX[i];
+          ty = segDY[i];
+        } else {
+          tx /= tl;
+          ty /= tl;
+        }
+      }
+      const nx = -ty;
+      const ny = tx;
+      const u = arc[i] / ref;
+      const li = BODY_BASE + 2 * i;
+      const ri = li + 1;
+      let o = li * 2;
+      pos[o] = sx[i] + nx * W;
+      pos[o + 1] = sy[i] + ny * W;
+      uv[o] = u;
+      uv[o + 1] = 1;
+      o = ri * 2;
+      pos[o] = sx[i] - nx * W;
+      pos[o + 1] = sy[i] - ny * W;
+      uv[o] = u;
+      uv[o + 1] = -1;
+    }
+    this.totalArc = arc[n - 1];
+  }
+
+  private writeCaps(n: number, angle: number, r: number, W: number): void {
+    const sx = this.sx;
+    const sy = this.sy;
+    const segDX = this.segDX;
+    const segDY = this.segDY;
+    const pos = this.positions;
+    const uv = this.uvs;
+    const ref = Math.max(1, r);
+    const headX = sx[0];
+    const headY = sy[0];
+    const tailX = sx[n - 1];
+    const tailY = sy[n - 1];
+    let headHeading: number;
+    let tailHeading: number;
+    if (n > 1) {
+      headHeading = Math.atan2(-segDY[0], -segDX[0]);
+      tailHeading = Math.atan2(segDY[n - 2], segDX[n - 2]);
+    } else {
+      headHeading = angle;
+      tailHeading = angle + Math.PI;
+    }
+
+    const fillCap = (base: number, cx: number, cy: number, heading: number, uEdge: number) => {
+      let o = base * 2;
+      pos[o] = cx;
+      pos[o + 1] = cy;
+      uv[o] = uEdge;
+      uv[o + 1] = 0;
+      const start = heading - Math.PI / 2;
+      const step = Math.PI / CAP_SEGMENTS;
+      for (let k = 0; k < CAP_SEGMENTS + 1; k++) {
+        const a = start + step * k;
+        const vi = base + 1 + k;
+        o = vi * 2;
+        pos[o] = cx + Math.cos(a) * W;
+        pos[o + 1] = cy + Math.sin(a) * W;
+        uv[o] = uEdge;
+        uv[o + 1] = 1;
+      }
+    };
+    fillCap(0, headX, headY, headHeading, 0);
+    fillCap(CAP_VERTS, tailX, tailY, tailHeading, this.totalArc / ref);
+  }
+}

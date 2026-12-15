@@ -5,7 +5,8 @@ import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js
 import type { FoodState, LeaderboardEntry, Point, Snapshot, Welcome } from '../net/protocol';
 import { FOOD_COLORS, SKIN_COLORS } from './config';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
-import { RemoteSnake } from './remote';
+import { RemoteSnake, SnapshotClock } from './remote';
+import { createEyeTexture, SnakeRibbon } from './ribbon';
 
 export interface GameCallbacks {
   onScore(score: number, mass: number): void;
@@ -16,7 +17,7 @@ export interface GameCallbacks {
 
 interface RemoteEntry {
   entity: RemoteSnake;
-  gfx: Graphics;
+  view: SnakeRibbon;
   name: Text;
 }
 
@@ -30,10 +31,15 @@ interface PopEffect {
 
 // Slightly under one snapshot interval (100 ms at 10 Hz). Render time still
 // falls between the two newest frames; near the end of an interval the remote
-// path is extrapolated forward by up to EXTRAPOLATION_MS, which cuts the
-// visible lag at the remote's head without visible stepping.
+// path is extrapolated forward by up to 20 ms, which cuts the visible lag at
+// the remote's head without visible stepping.
 const INTERP_DELAY_MS = 90;
 const POP_DURATION_MS = 650;
+// Local prediction runs on a fixed 240 Hz step accumulated from real frame
+// time, so slow frames do not slow the snake down and 60/120/144/240 Hz
+// displays all advance smoothly.
+const FIXED_STEP = 1 / 240;
+const MAX_FIXED_STEPS = 60;
 
 // Must match the server: the bright solid core of a food pellet.
 function foodCoreRadius(value: number): number {
@@ -88,9 +94,12 @@ export class Game {
   private lastStopState = '';
 
   private predicted: PredictedSnake | null = null;
-  private ownGfx = new Graphics();
+  private ownView!: SnakeRibbon;
   private ownName = makeName('');
-
+  private eyeTexture: Texture | null = null;
+  private fixedAccumulator = 0;
+  private tickMs = 1000 / 30;
+  private readonly clock = new SnapshotClock();
   private foodTexture: Texture | null = null;
   private foodSprites = new Map<number, Sprite>();
   private foodInfo = new Map<number, FoodState>();
@@ -128,21 +137,25 @@ export class Game {
       resolution: Math.min(window.devicePixelRatio || 1, 2),
       background: 0x060a13,
       backgroundAlpha: 0,
+      // The snake ribbon uses a custom WebGL shader.
+      preference: 'webgl',
     });
     this.app.canvas.style.display = 'block';
     this.root.appendChild(this.app.canvas);
+    this.eyeTexture = createEyeTexture();
 
     this.world.addChild(this.arenaLayer, this.foodLayer, this.snakeLayer, this.fxLayer, this.borderLayer, this.nameLayer);
     this.fxLayer.addChild(this.fxGfx);
     this.app.stage.addChild(this.world);
-    this.snakeLayer.addChild(this.ownGfx);
+    this.ownView = new SnakeRibbon(this.eyeTexture);
+    this.snakeLayer.addChild(this.ownView);
     this.nameLayer.addChild(this.ownName);
-    this.ownGfx.visible = false;
+    this.ownView.hide();
     this.ownName.visible = false;
     this.world.visible = false;
 
     this.foodTexture = this.createFoodTexture();
-    this.app.ticker.add(() => this.frame(Math.min(this.app.ticker.deltaMS / 1000, 0.05)));
+    this.app.ticker.add(() => this.frame(Math.min(this.app.ticker.deltaMS / 1000, 0.25)));
     this.initialized = true;
   }
 
@@ -178,6 +191,9 @@ export class Game {
     this.stopGateUntil = 0;
     this.lastStopState = '';
     this.predicted = null;
+    this.fixedAccumulator = 0;
+    this.tickMs = 1000 / Math.max(1, welcome.tickRate);
+    this.clock.reset();
     this.cameraInitialized = false;
     this.impact = null;
     this.pops = [];
@@ -191,8 +207,7 @@ export class Game {
     this.lastScore = -1;
     this.clearFood();
     this.clearRemotes();
-    this.ownGfx.clear();
-    this.ownGfx.visible = false;
+    this.ownView.hide();
     this.ownName.visible = false;
     this.arenaLayer.clear();
     this.borderLayer.clear();
@@ -213,6 +228,8 @@ export class Game {
     if (!this.cfg) return;
     this.setPlayRadius(snapshot.playRadius);
     const now = performance.now();
+    const serverMs = snapshot.tick * this.tickMs;
+    this.clock.observe(serverMs, now);
     this.stopSnapshotRemaining = snapshot.stopRemaining;
     this.stopSnapshotCooldown = snapshot.stopCooldown;
     this.stopSnapshotAt = now;
@@ -224,21 +241,21 @@ export class Game {
       seen.add(snake.id);
       let entry = this.remotes.get(snake.id);
       if (!entry) {
-        const entity = new RemoteSnake(this.cfg, snake, now);
-        const gfx = new Graphics();
+        const entity = new RemoteSnake(this.cfg, snake, now, serverMs);
+        const view = new SnakeRibbon(this.eyeTexture!);
         const name = makeName(snake.name);
-        this.remotes.set(snake.id, { entity, gfx, name });
-        this.snakeLayer.addChild(gfx);
+        this.remotes.set(snake.id, { entity, view, name });
+        this.snakeLayer.addChild(view);
         this.nameLayer.addChild(name);
       } else {
-        entry.entity.push(snake, now);
+        entry.entity.push(snake, now, serverMs);
         if (entry.name.text !== snake.name) entry.name.text = snake.name;
       }
     }
 
     for (const [id, entry] of this.remotes) {
       if (!seen.has(id) && now - entry.entity.lastSeen > 500) {
-        entry.gfx.destroy();
+        entry.view.dispose();
         entry.name.destroy();
         this.remotes.delete(id);
       }
@@ -298,7 +315,7 @@ export class Game {
         this.predicted.mass = selfSnap.mass;
         this.predicted.name = selfSnap.name;
         this.predicted.skin = selfSnap.skin;
-        if (this.predicted.name !== selfSnap.name) this.ownName.text = selfSnap.name;
+        if (this.ownName.text !== selfSnap.name) this.ownName.text = selfSnap.name;
         const dx = selfSnap.head.x - this.predicted.x;
         const dy = selfSnap.head.y - this.predicted.y;
         const err = Math.hypot(dx, dy);
@@ -311,8 +328,11 @@ export class Game {
             selfSnap.skin,
             selfSnap.name,
           );
-        } else if (err > 90) {
-          this.predicted.applyCorrection(dx * 0.2, dy * 0.2);
+        } else if (err > 0.05) {
+          // Snap the simulation to the authoritative pose, but hide the jump
+          // behind an opposite render offset that decays smoothly each frame.
+          this.predicted.applyCorrection(dx, dy);
+          this.predicted.addVisualOffset(-dx, -dy);
         }
       }
       if (this.lastScore !== score) {
@@ -337,8 +357,8 @@ export class Game {
       if (sprite) sprite.visible = true;
     }
     this.eatRequestedAt.clear();
-    this.ownGfx.clear();
-    this.ownGfx.visible = false;
+    this.fixedAccumulator = 0;
+    this.ownView.hide();
     this.ownName.visible = false;
   }
 
@@ -357,8 +377,8 @@ export class Game {
     this.lastStopState = '';
     this.pops = [];
     this.fxGfx.clear();
-    this.ownGfx.clear();
-    this.ownGfx.visible = false;
+    this.fixedAccumulator = 0;
+    this.ownView.hide();
     this.ownName.visible = false;
   }
 
@@ -386,8 +406,8 @@ export class Game {
 
   /** Shows a short collision burst and outlines the snake that got us. */
   playDeathImpact(killerId: number): void {
-    const x = this.predicted?.x ?? this.cameraX;
-    const y = this.predicted?.y ?? this.cameraY;
+    const x = this.predicted?.renderX ?? this.cameraX;
+    const y = this.predicted?.renderY ?? this.cameraY;
     this.impact = {
       x,
       y,
@@ -403,11 +423,14 @@ export class Game {
     const entry = this.remotes.get(id);
     if (!entry) return;
     const now = performance.now();
-    const sample = entry.entity.sample(now);
+    const sample = entry.entity.sample(this.remoteRenderServerMs(now));
     if (sample && sample.path.length > 0) {
       const step = sample.path.length > 36 ? 2 : 1;
       const path: Point[] = [];
-      for (let i = 0; i < sample.path.length; i += step) path.push(sample.path[i]);
+      for (let i = 0; i < sample.path.length; i += step) {
+        // sample.path is reused by RemoteSnake; copy points for the pop.
+        path.push({ x: sample.path[i].x, y: sample.path[i].y });
+      }
       let cx = 0;
       let cy = 0;
       for (const p of path) {
@@ -425,7 +448,7 @@ export class Game {
       });
       if (this.pops.length > 24) this.pops.splice(0, this.pops.length - 24);
     }
-    entry.gfx.destroy();
+    entry.view.dispose();
     entry.name.destroy();
     this.remotes.delete(id);
   }
@@ -537,35 +560,49 @@ export class Game {
     food: number;
     remotes: { id: number; x: number; y: number; mass: number }[];
   } {
-    const renderTime = performance.now() - INTERP_DELAY_MS;
+    const renderServerMs = this.remoteRenderServerMs(performance.now());
     const remotes: { id: number; x: number; y: number; mass: number }[] = [];
     for (const entry of this.remotes.values()) {
-      const sample = entry.entity.sample(renderTime);
+      const sample = entry.entity.sample(renderServerMs);
       if (sample) {
         remotes.push({ id: entry.entity.id, x: sample.head.x, y: sample.head.y, mass: sample.mass });
       }
     }
     return {
       dead: this.dead,
-      x: this.predicted?.x ?? 0,
-      y: this.predicted?.y ?? 0,
+      x: this.predicted?.renderX ?? 0,
+      y: this.predicted?.renderY ?? 0,
       mass: this.predicted?.mass ?? 0,
       food: this.foodSprites.size,
       remotes,
     };
   }
 
+  private remoteRenderServerMs(now: number): number {
+    return this.clock.serverTimeAt(now) - INTERP_DELAY_MS;
+  }
+
   private frame(dt: number): void {
     if (!this.cfg || !this.welcome) return;
     const now = performance.now();
+    this.clock.advance(dt * 1000);
     const stopElapsed = Math.max(0, (now - this.stopSnapshotAt) / 1000);
     this.stopRemaining = Math.max(0, this.stopSnapshotRemaining - stopElapsed);
     this.stopCooldownRemaining = Math.max(0, this.stopSnapshotCooldown - stopElapsed);
     this.emitStopState();
     const slowed = this.stopRemaining > 0;
     if (this.predicted && !this.dead) {
-      this.predicted.update(dt, this.controlAngle, this.controlBoost, slowed);
+      this.fixedAccumulator += dt;
+      let steps = 0;
+      while (this.fixedAccumulator >= FIXED_STEP && steps < MAX_FIXED_STEPS) {
+        this.predicted.update(FIXED_STEP, this.controlAngle, this.controlBoost, slowed);
+        this.fixedAccumulator -= FIXED_STEP;
+        steps++;
+      }
+      if (steps >= MAX_FIXED_STEPS) this.fixedAccumulator = 0;
       this.scanFood(now);
+    } else {
+      this.fixedAccumulator = 0;
     }
 
     const screenW = this.app.screen.width;
@@ -574,17 +611,17 @@ export class Game {
     const targetWorldWidth = Math.min(1600, Math.max(650, screenW * 0.9));
     const massFactor = 1 / (1 + Math.max(0, mass - 20) / 1800);
     const targetZoom = Math.min(1.8, Math.max(0.5, (screenW / targetWorldWidth) * massFactor));
-    this.zoom += (targetZoom - this.zoom) * Math.min(1, dt * 3);
+    this.zoom += (targetZoom - this.zoom) * (1 - Math.exp(-dt * 3));
 
     if (this.predicted && !this.dead) {
-      const follow = Math.min(1, dt * 9);
+      const follow = 1 - Math.exp(-dt * 9);
       if (!this.cameraInitialized) {
-        this.cameraX = this.predicted.x;
-        this.cameraY = this.predicted.y;
+        this.cameraX = this.predicted.renderX;
+        this.cameraY = this.predicted.renderY;
         this.cameraInitialized = true;
       } else {
-        this.cameraX += (this.predicted.x - this.cameraX) * follow;
-        this.cameraY += (this.predicted.y - this.cameraY) * follow;
+        this.cameraX += (this.predicted.renderX - this.cameraX) * follow;
+        this.cameraY += (this.predicted.renderY - this.cameraY) * follow;
       }
     }
 
@@ -594,37 +631,43 @@ export class Game {
     if (this.predicted && !this.dead) {
       const body = this.predicted.sampleBody();
       const radius = this.predicted.radius;
-      this.drawSnake(
-        this.ownGfx,
+      this.ownView.render(
         body,
         radius,
         SKIN_COLORS[Math.abs(this.predicted.skin) % SKIN_COLORS.length],
         this.controlBoost && this.predicted.mass > this.cfg.minBoostMass,
+        false,
         this.predicted.angle,
       );
-      this.ownGfx.visible = true;
       if (this.ownName.text !== this.predicted.name) this.ownName.text = this.predicted.name;
       this.positionName(this.ownName, body[0], radius);
       this.ownName.visible = true;
+    } else {
+      this.ownView.hide();
+      this.ownName.visible = false;
     }
 
-    const renderTime = now - INTERP_DELAY_MS;
+    const renderServerMs = this.remoteRenderServerMs(now);
     for (const entry of this.remotes.values()) {
       const highlighted = entry.entity.id === this.highlightId && now < this.highlightUntil;
       // During the death beat, snap the killer to its latest authoritative
       // pose so the contact that caused the death is visible.
-      const sample = entry.entity.sample(highlighted ? now : renderTime);
-      if (!sample) continue;
-      this.drawSnake(
-        entry.gfx,
+      const sample = entry.entity.sample(highlighted ? entry.entity.latestServerMs() : renderServerMs);
+      if (!sample) {
+        entry.view.hide();
+        entry.name.visible = false;
+        continue;
+      }
+      entry.view.render(
         sample.path,
         sample.radius,
         SKIN_COLORS[Math.abs(sample.skin) % SKIN_COLORS.length],
         sample.boost,
-        sample.angle,
         highlighted,
+        sample.angle,
       );
       if (entry.name.text !== sample.name) entry.name.text = sample.name;
+      entry.name.visible = true;
       this.positionName(entry.name, sample.head, sample.radius);
     }
 
@@ -666,88 +709,6 @@ export class Game {
   private positionName(label: Text, head: Point, radius: number): void {
     label.position.set(head.x, head.y - radius - 12 / this.zoom);
     label.scale.set(1 / this.zoom);
-  }
-
-  private drawSnake(
-    gfx: Graphics,
-    path: Point[],
-    radius: number,
-    color: number,
-    boost: boolean,
-    angle: number,
-    highlighted = false,
-  ): void {
-    gfx.clear();
-    if (path.length === 0) return;
-    const r = Math.max(radius, 2.5);
-    if (highlighted) {
-      this.strokePath(gfx, path, { width: r * 2 + 22, color: 0xff5f7c, alpha: 0.45 });
-      this.strokePath(gfx, path, { width: r * 2 + 10, color: 0xffffff, alpha: 0.65 });
-    }
-    if (boost) {
-      this.strokePath(gfx, path, { width: r * 2 + 18, color: 0xffffff, alpha: 0.09 });
-      this.strokePath(gfx, path, { width: r * 2 + 8, color, alpha: 0.22 });
-    }
-    this.strokePath(gfx, path, { width: r * 2 + 5, color: 0x050810, alpha: 0.9 });
-    // A thin bright rim makes the actual collision boundary obvious.
-    this.strokePath(gfx, path, { width: r * 2 + 2, color: 0xffffff, alpha: 0.22 });
-    this.strokePath(gfx, path, { width: r * 2, color, alpha: 1 });
-    this.strokePath(gfx, path, { width: Math.max(2, r * 0.55), color: 0xffffff, alpha: 0.12 });
-
-    const head = path[0];
-    gfx.circle(head.x, head.y, r).fill({ color, alpha: 1 });
-    gfx.circle(head.x, head.y, r).stroke({ width: 3, color: 0x050810, alpha: 0.9 });
-    gfx.circle(head.x, head.y, r + 2).stroke({ width: 1.2, color: 0xffffff, alpha: 0.2 });
-
-    const dirX = Math.cos(angle);
-    const dirY = Math.sin(angle);
-    const perpX = -dirY;
-    const perpY = dirX;
-    const forward = r * 0.32;
-    const side = r * 0.42;
-    const eyeR = Math.max(1.8, r * 0.3);
-    const pupilR = Math.max(1, r * 0.14);
-    for (const sign of [-1, 1]) {
-      const ex = head.x + dirX * forward + perpX * side * sign;
-      const ey = head.y + dirY * forward + perpY * side * sign;
-      gfx.circle(ex, ey, eyeR).fill(0xffffff);
-      gfx.circle(ex + dirX * eyeR * 0.25, ey + dirY * eyeR * 0.25, pupilR).fill(0x080b12);
-    }
-  }
-
-  private strokePath(
-    gfx: Graphics,
-    path: Point[],
-    style: { width: number; color: number; alpha: number },
-  ): void {
-    if (path.length === 1) {
-      gfx.circle(path[0].x, path[0].y, Math.max(1, style.width / 2)).fill({
-        color: style.color,
-        alpha: style.alpha,
-      });
-      return;
-    }
-    // Catmull-Rom -> cubic Bezier. This removes the visible corners between
-    // sampled spine points while still passing through the actual body.
-    gfx.moveTo(path[0].x, path[0].y);
-    for (let i = 0; i < path.length - 1; i++) {
-      const p0 = path[i - 1] ?? path[i];
-      const p1 = path[i];
-      const p2 = path[i + 1];
-      const p3 = path[i + 2] ?? p2;
-      const cp1x = p1.x + (p2.x - p0.x) / 6;
-      const cp1y = p1.y + (p2.y - p0.y) / 6;
-      const cp2x = p2.x - (p3.x - p1.x) / 6;
-      const cp2y = p2.y - (p3.y - p1.y) / 6;
-      gfx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
-    }
-    gfx.stroke({
-      width: style.width,
-      color: style.color,
-      alpha: style.alpha,
-      cap: 'round',
-      join: 'round',
-    });
   }
 
   private drawArena(radius: number): void {
@@ -799,7 +760,7 @@ export class Game {
 
   private clearRemotes(): void {
     for (const entry of this.remotes.values()) {
-      entry.gfx.destroy();
+      entry.view.dispose();
       entry.name.destroy();
     }
     this.remotes.clear();
@@ -834,7 +795,7 @@ export class Game {
     }
     if (this.predicted) {
       ctx.beginPath();
-      ctx.arc(cx + this.predicted.x * scale, cy + this.predicted.y * scale, 3.4, 0, Math.PI * 2);
+      ctx.arc(cx + this.predicted.renderX * scale, cy + this.predicted.renderY * scale, 3.4, 0, Math.PI * 2);
       ctx.fillStyle = '#ffffff';
       ctx.fill();
     }
