@@ -57,6 +57,9 @@ const POP_DURATION_MS = 650;
 // displays all advance smoothly.
 const FIXED_STEP = 1 / 240;
 const MAX_FIXED_STEPS = 60;
+// Rotating radar sweep: visible in the arena and mirrored on the minimap.
+const RADAR_SWEEP_SPEED = 0.00085; // radians per millisecond (~7.4 s per turn)
+const RADAR_SWEEP_TRAIL = 0.62; // trailing wedge width in radians
 
 // Must match the server: the bright solid core of a food pellet.
 function foodCoreRadius(value: number): number {
@@ -113,6 +116,7 @@ export class Game {
   private arenaLayer = new Graphics();
   private arenaDecor = new Container();
   private arenaRadar = new Graphics();
+  private arenaSweep = new Graphics();
   private arenaRadarMask = new Graphics();
   private radarRadius = 0;
   private foodLayer = new Container();
@@ -193,7 +197,7 @@ export class Game {
 
     this.world.addChild(this.arenaLayer, this.arenaDecor, this.foodLayer, this.snakeLayer, this.fxLayer, this.borderLayer, this.nameLayer);
     this.fxLayer.addChild(this.fxGfx);
-    this.arenaDecor.addChild(this.arenaRadar, this.arenaRadarMask);
+    this.arenaDecor.addChild(this.arenaRadar, this.arenaSweep, this.arenaRadarMask);
     this.arenaDecor.mask = this.arenaRadarMask;
     this.app.stage.addChild(this.world);
     this.ownView = new SnakeRibbon(this.eyeTexture);
@@ -679,6 +683,7 @@ export class Game {
   private frame(dt: number): void {
     if (!this.cfg || !this.welcome) return;
     const now = performance.now();
+    this.arenaSweep.rotation = this.radarSweepAngle(now);
     this.clock.advance(dt * 1000);
     const stopElapsed = Math.max(0, (now - this.stopSnapshotAt) / 1000);
     this.stopRemaining = Math.max(0, this.stopSnapshotRemaining - stopElapsed);
@@ -858,21 +863,37 @@ export class Game {
     this.arenaRadarMask.clear().circle(0, 0, radius).fill(0xffffff);
   }
 
+  private radarSweepAngle(now: number): number {
+    return (now * RADAR_SWEEP_SPEED) % (Math.PI * 2);
+  }
+
+  private buildArenaSweep(radius: number): void {
+    const g = this.arenaSweep;
+    g.clear();
+    const slices = 16;
+    for (let k = 0; k < slices; k++) {
+      const a0 = (-RADAR_SWEEP_TRAIL * (k + 1)) / slices;
+      const a1 = (-RADAR_SWEEP_TRAIL * k) / slices;
+      const pts: number[] = [0, 0];
+      for (let s = 0; s <= 3; s++) {
+        const a = a0 + ((a1 - a0) * s) / 3;
+        pts.push(Math.cos(a) * radius, Math.sin(a) * radius);
+      }
+      const alpha = 0.004 + 0.085 * Math.pow(1 - (k + 0.5) / slices, 1.6);
+      g.poly(pts, true).fill({ color: 0x4fe5d8, alpha });
+    }
+    g.moveTo(0, 0);
+    g.lineTo(radius, 0);
+    g.stroke({ width: 12, color: 0x6ff5e8, alpha: 0.055 });
+    g.moveTo(0, 0);
+    g.lineTo(radius, 0);
+    g.stroke({ width: 3.6, color: 0x9dfbf1, alpha: 0.36 });
+    g.rotation = this.radarSweepAngle(performance.now());
+  }
+
   private buildArenaRadar(radius: number): void {
     const g = this.arenaRadar;
     g.clear();
-
-    const sweepCenter = 1.8;
-    const sweepHalf = 0.035;
-    const pts: number[] = [0, 0];
-    for (let i = 0; i <= 12; i++) {
-      const a = sweepCenter - sweepHalf + (2 * sweepHalf * i) / 12;
-      pts.push(Math.cos(a) * radius, Math.sin(a) * radius);
-    }
-    g.poly(pts, true).fill({ color: 0x38e0d0, alpha: 0.055 });
-    g.moveTo(0, 0);
-    g.lineTo(Math.cos(sweepCenter + sweepHalf) * radius, Math.sin(sweepCenter + sweepHalf) * radius);
-    g.stroke({ width: 3.4, color: 0x6ff5e8, alpha: 0.16 });
 
     const ringStep = 240;
     const rings = Math.floor(radius / ringStep);
@@ -908,6 +929,7 @@ export class Game {
       }
     }
     g.fill({ color: 0xa4fff6, alpha: 0.28 });
+    this.buildArenaSweep(radius);
   }
 
   private drawBorder(radius: number): void {
@@ -949,7 +971,7 @@ export class Game {
   }
 
   private updateMinimap(now: number, force: boolean): void {
-    if (!force && now - this.lastMinimap < 200) return;
+    if (!force && now - this.lastMinimap < 80) return;
     this.lastMinimap = now;
     const canvas = this.minimap;
     const ctx = canvas.getContext('2d');
@@ -964,6 +986,44 @@ export class Game {
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(6, 12, 24, 0.55)';
     ctx.fill();
+
+    // Rotating radar sweep clipped to the minimap circle, in sync with the
+    // world-space sweep.
+    const sweep = this.radarSweepAngle(now);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.clip();
+    const slices = 8;
+    for (let k = 0; k < slices; k++) {
+      const a1 = sweep - (RADAR_SWEEP_TRAIL * k) / slices;
+      const a0 = sweep - (RADAR_SWEEP_TRAIL * (k + 1)) / slices;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, r, a0, a1, false);
+      ctx.closePath();
+      const alpha = 0.02 + 0.22 * Math.pow(1 - (k + 0.5) / slices, 1.6);
+      ctx.fillStyle = `rgba(79, 229, 216, ${alpha.toFixed(3)})`;
+      ctx.fill();
+    }
+    const ex = cx + Math.cos(sweep) * r;
+    const ey = cy + Math.sin(sweep) * r;
+    ctx.strokeStyle = 'rgba(111, 245, 232, 0.22)';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(175, 255, 246, 0.9)';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(255, 110, 135, 0.55)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
