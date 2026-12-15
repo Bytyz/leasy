@@ -222,35 +222,34 @@ export class Game {
     const ctx = canvas.getContext('2d');
     if (ctx) {
       const half = size / 2;
-      // Bright core with a slightly softened edge and a restrained halo.
+      // Solid, sharp core occupying most of the pellet; only the outer rim is
+      // soft, so the body of the dot stays crisp and the blur lives at edges.
       const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
       halo.addColorStop(0, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.30, 'rgba(255,255,255,1)');
-      halo.addColorStop(0.37, 'rgba(255,255,255,0.95)');
-      halo.addColorStop(0.45, 'rgba(255,255,255,0.68)');
-      halo.addColorStop(0.53, 'rgba(255,255,255,0.34)');
-      halo.addColorStop(0.63, 'rgba(255,255,255,0.14)');
-      halo.addColorStop(0.75, 'rgba(255,255,255,0.055)');
-      halo.addColorStop(0.88, 'rgba(255,255,255,0.015)');
+      halo.addColorStop(0.70, 'rgba(255,255,255,1)');
+      halo.addColorStop(0.76, 'rgba(255,255,255,0.94)');
+      halo.addColorStop(0.83, 'rgba(255,255,255,0.56)');
+      halo.addColorStop(0.90, 'rgba(255,255,255,0.20)');
+      halo.addColorStop(0.96, 'rgba(255,255,255,0.045)');
       halo.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = halo;
       ctx.fillRect(0, 0, size, size);
 
-      // Small off-centre glints give the slow spin a readable shimmer without
-      // blurring the edge away.
+      // Small off-centre glints give the slow spin a readable shimmer inside
+      // the crisp core.
       const gx = half - size * 0.08;
       const gy = half - size * 0.1;
-      const glint = ctx.createRadialGradient(gx, gy, 0, gx, gy, size * 0.22);
-      glint.addColorStop(0, 'rgba(255,255,255,0.4)');
-      glint.addColorStop(0.55, 'rgba(255,255,255,0.12)');
+      const glint = ctx.createRadialGradient(gx, gy, 0, gx, gy, size * 0.16);
+      glint.addColorStop(0, 'rgba(255,255,255,0.34)');
+      glint.addColorStop(0.55, 'rgba(255,255,255,0.1)');
       glint.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = glint;
       ctx.fillRect(0, 0, size, size);
 
       const gx2 = half + size * 0.1;
       const gy2 = half + size * 0.11;
-      const glint2 = ctx.createRadialGradient(gx2, gy2, 0, gx2, gy2, size * 0.12);
-      glint2.addColorStop(0, 'rgba(255,255,255,0.2)');
+      const glint2 = ctx.createRadialGradient(gx2, gy2, 0, gx2, gy2, size * 0.1);
+      glint2.addColorStop(0, 'rgba(255,255,255,0.16)');
       glint2.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = glint2;
       ctx.fillRect(0, 0, size, size);
