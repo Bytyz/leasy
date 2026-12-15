@@ -291,7 +291,7 @@ export class Game {
     return Texture.from(canvas);
   }
 
-  /** Additive sparkle (four-point glint + soft halo) drawn over each pellet. */
+  /** Additive soft halo drawn over each pellet for the twinkle pulse. */
   private createFoodGlintTexture(): Texture {
     const size = FOOD_GLINT_TEXTURE_SIZE;
     const canvas = document.createElement('canvas');
@@ -301,44 +301,12 @@ export class Game {
     if (ctx) {
       const half = size / 2;
       const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
-      halo.addColorStop(0, 'rgba(255,255,255,0.5)');
-      halo.addColorStop(0.35, 'rgba(255,255,255,0.2)');
-      halo.addColorStop(0.7, 'rgba(255,255,255,0.06)');
+      halo.addColorStop(0, 'rgba(255,255,255,0.55)');
+      halo.addColorStop(0.32, 'rgba(255,255,255,0.3)');
+      halo.addColorStop(0.62, 'rgba(255,255,255,0.12)');
+      halo.addColorStop(0.85, 'rgba(255,255,255,0.03)');
       halo.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = halo;
-      ctx.fillRect(0, 0, size, size);
-
-      ctx.save();
-      ctx.translate(half, half);
-      ctx.globalCompositeOperation = 'lighter';
-      const star = (long: number, short: number) => {
-        ctx.beginPath();
-        for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * Math.PI * 2;
-          const rr = i % 2 === 0 ? long : short;
-          const x = Math.cos(a) * rr;
-          const y = Math.sin(a) * rr;
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.closePath();
-        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, long);
-        g.addColorStop(0, 'rgba(255,255,255,0.98)');
-        g.addColorStop(0.45, 'rgba(255,255,255,0.55)');
-        g.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = g;
-        ctx.fill();
-      };
-      star(30, 4.5);
-      ctx.rotate(Math.PI / 4);
-      star(18, 3.5);
-      ctx.restore();
-
-      const core = ctx.createRadialGradient(half, half, 0, half, half, size * 0.16);
-      core.addColorStop(0, 'rgba(255,255,255,0.95)');
-      core.addColorStop(0.5, 'rgba(255,255,255,0.35)');
-      core.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = core;
       ctx.fillRect(0, 0, size, size);
     }
     return Texture.from(canvas);
