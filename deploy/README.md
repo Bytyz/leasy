@@ -22,7 +22,7 @@
 |---|---|
 | `/opt/leasy/releases/<sha>/` | релизы: `game` (Go-бинарник) и `client/` (статика) |
 | `/opt/leasy/current` | симлинк на активный релиз; его используют systemd и Caddy |
-| `/etc/systemd/system/leasy-game.service` | unit игрового сервера (`127.0.0.1:8080`, 1000 игроков, 20 ботов) |
+| `/etc/systemd/system/leasy-game.service` | unit игрового сервера (`127.0.0.1:8080`, 1000 игроков, 150 ботов: 50/50/50) |
 | `/etc/leasy/game.env` | `JOIN_SECRET` (генерируется при провижининге, `chmod 600`) |
 | `/var/lib/leasy/` | `profiles.json` и запасной `join.secret`; единственная записываемая директория сервиса |
 | `/etc/caddy/Caddyfile` | Caddy: статика + reverse proxy `/api/*`, `/ws*` → `127.0.0.1:8080`, HTTPS для `leasy.fun` / `www.leasy.fun` |
