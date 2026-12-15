@@ -757,6 +757,28 @@ func (a *Arena) detectCollisions() {
 	}
 }
 
+// trackBestRanks records the best leaderboard position each snake reached.
+// snakes must already be sorted by mass and limited to the top 10.
+func (a *Arena) trackBestRanks(snakes []*Snake) {
+	for i, s := range snakes {
+		rank := uint8(i + 1)
+		if s.BestRank == 0 || rank < s.BestRank {
+			s.BestRank = rank
+		}
+	}
+}
+
+// currentRank returns the snake's position among all currently alive snakes.
+func (a *Arena) currentRank(target *Snake) int {
+	rank := 1
+	for _, s := range a.snakes {
+		if s != target && s.Mass > target.Mass {
+			rank++
+		}
+	}
+	return rank
+}
+
 func (a *Arena) applyDeaths() {
 	if len(a.deaths) == 0 {
 		return
@@ -770,6 +792,21 @@ func (a *Arena) applyDeaths() {
 		if k := a.snakes[killerID]; k != nil {
 			killerNames[killerID] = k.Name
 		}
+	}
+
+	// Compute ranks before deleting any snakes, so multi-death ticks still
+	// see the full standings.
+	deathRanks := make(map[uint32]uint8, len(a.deaths))
+	for victimID := range a.deaths {
+		s := a.snakes[victimID]
+		if s == nil {
+			continue
+		}
+		rank := s.BestRank
+		if current := a.currentRank(s); current <= 10 && (rank == 0 || uint8(current) < rank) {
+			rank = uint8(current)
+		}
+		deathRanks[victimID] = rank
 	}
 
 	for victimID, killerID := range a.deaths {
@@ -798,7 +835,7 @@ func (a *Arena) applyDeaths() {
 				best, newRecord = a.statsSink.PlayerDied(p.ProfileID, score, killerProfileID)
 			}
 			if p.Conn != nil {
-				msg := a.encodeDeath(victimID, killerID, score, best, newRecord, killerNames[killerID])
+				msg := a.encodeDeath(victimID, killerID, score, best, newRecord, killerNames[killerID], deathRanks[victimID])
 				if !p.Conn.TrySend(msg) {
 					p.Conn.Close()
 				}
@@ -850,6 +887,7 @@ func (a *Arena) sendLeaderboard() {
 	if len(snakes) > 10 {
 		snakes = snakes[:10]
 	}
+	a.trackBestRanks(snakes)
 	msg := a.encodeLeaderboard(snakes)
 	for _, p := range a.players {
 		if p.Conn != nil {

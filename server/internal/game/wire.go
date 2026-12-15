@@ -225,7 +225,7 @@ func (a *Arena) encodeLeaderboard(snakes []*Snake) []byte {
 	return w.B
 }
 
-func (a *Arena) encodeDeath(victimID, killerID, score, bestScore uint32, newRecord bool, killerName string) []byte {
+func (a *Arena) encodeDeath(victimID, killerID, score, bestScore uint32, newRecord bool, killerName string, rank uint8) []byte {
 	w := protocol.NewCap(protocol.MsgDeath, 512)
 	w.U32(victimID)
 	w.U32(killerID)
@@ -237,6 +237,8 @@ func (a *Arena) encodeDeath(victimID, killerID, score, bestScore uint32, newReco
 		w.U8(0)
 	}
 	w.Str(killerName)
+	// Appended after killerName so older clients can still parse the message.
+	w.U8(rank)
 	return w.B
 }
 

@@ -127,7 +127,8 @@ u32 killerId          // 0 = граница арены
 u32 score
 u32 bestScore         // личный рекорд после этой игры
 u8  newRecord         // 1 = рекорд побит
-str killerName
+str killerName        // пусто = граница арены
+u8  rank              // лучшее место в топ-10 за забег, 0 = не попадал
 ```
 
 ### `0x85 Pong`

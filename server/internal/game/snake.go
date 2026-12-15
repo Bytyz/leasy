@@ -23,6 +23,10 @@ type Snake struct {
 	SpawnTick    uint64
 	ProtectUntil uint64
 	BoostAccum   float64
+
+	// BestRank is the best leaderboard position (1..10) reached while this
+	// snake was alive. 0 means it never entered the top 10.
+	BestRank uint8
 }
 
 func (s *Snake) Radius(cfg Config) float64 {

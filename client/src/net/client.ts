@@ -93,7 +93,7 @@ export class GameClient {
       this.connected = false;
       this.stopTimers();
       if (!this.manualClose) {
-        const reason = event.reason || (event.wasClean ? 'Соединение закрыто' : 'Соединение потеряно');
+        const reason = event.reason || (event.wasClean ? 'Connection closed' : 'Connection lost');
         this.callbacks.onClose(reason);
       }
     };
@@ -102,7 +102,7 @@ export class GameClient {
     };
 
     await new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error('Сервер не отвечает')), 10000);
+      const timeout = window.setTimeout(() => reject(new Error('Server is not responding')), 10000);
       const check = () => {
         if (this.gotWelcome) {
           window.clearTimeout(timeout);
@@ -111,7 +111,7 @@ export class GameClient {
           window.setTimeout(check, 50);
         } else {
           window.clearTimeout(timeout);
-          reject(new Error(this.fatalMessage || 'Не удалось подключиться'));
+          reject(new Error(this.fatalMessage || 'Could not connect'));
         }
       };
       window.setTimeout(check, 50);
@@ -169,7 +169,7 @@ export class GameClient {
         this.callbacks.onPong(performance.now() - message.clientTime);
         break;
       case 'error':
-        this.fatalMessage = message.message || 'Ошибка сервера';
+        this.fatalMessage = message.message || 'Server error';
         this.callbacks.onError(this.fatalMessage);
         this.manualClose = true;
         this.ws?.close();

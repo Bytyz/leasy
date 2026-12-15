@@ -9,8 +9,8 @@ export const FOOD_COLORS = [
 ];
 
 export const SKIN_NAMES = [
-  'Коралл', 'Закат', 'Мёд', 'Лайм', 'Аква', 'Небо',
-  'Индиго', 'Неон', 'Роза', 'Лаванда', 'Матрица', 'Лёд',
+  'Coral', 'Sunset', 'Honey', 'Lime', 'Aqua', 'Sky',
+  'Indigo', 'Neon', 'Rose', 'Lavender', 'Matrix', 'Ice',
 ];
 
 export function cssColor(color: number): string {

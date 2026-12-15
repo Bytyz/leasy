@@ -113,7 +113,7 @@ function makeClient(): GameClient {
       audio.click();
       if (!readStored('leasy.tutorialSeen')) {
         writeStored('leasy.tutorialSeen', '1');
-        ui.tip('Ешь светящиеся точки. Голова о чужое тело — смерть. Удерживай ЛКМ для буста.');
+        ui.tip('Eat glowing pellets. Your head hitting another snake is death. Hold LMB to boost.');
       }
       applyControl();
     },
@@ -143,7 +143,7 @@ function makeClient(): GameClient {
       ui.setFinalScore(death.score);
       deathUiTimer = window.setTimeout(() => {
         deathUiTimer = null;
-        ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName);
+        ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName, death.rank);
       }, 550);
     },
     onPong(rtt) {
@@ -165,7 +165,7 @@ function makeClient(): GameClient {
       clearDeathUiTimer();
       audio.setBoosting(false);
       game.markDead();
-      ui.showMenu(reason || 'Соединение потеряно', true);
+      ui.showMenu(reason || 'Connection lost', true);
       void loadRecords();
     },
   });
@@ -192,7 +192,7 @@ async function play(name: string, skin: number): Promise<void> {
     connecting = false;
     next.close();
     ui.setConnecting(false);
-    ui.showMenu(error instanceof Error ? error.message : 'Не удалось подключиться', true);
+    ui.showMenu(error instanceof Error ? error.message : 'Could not connect', true);
   }
 }
 
@@ -324,7 +324,7 @@ async function boot(): Promise<void> {
     }
   } catch (error) {
     console.error(error);
-    ui.showMenu('Браузер не поддерживает WebGL2', true);
+    ui.showMenu('Your browser does not support WebGL2', true);
   }
 }
 

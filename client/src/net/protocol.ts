@@ -97,6 +97,8 @@ export interface Death {
   bestScore: number;
   newRecord: boolean;
   killerName: string;
+  /** Best leaderboard position (1-10) reached this run; 0 if never ranked. */
+  rank: number;
 }
 
 export interface Pong {
@@ -301,16 +303,24 @@ export function decodeServerMessage(buffer: ArrayBuffer, arenaRadius: number): S
       }
       return { type: 'leaderboard', entries };
     }
-    case Msg.Death:
+    case Msg.Death: {
+      const victimId = r.u32();
+      const killerId = r.u32();
+      const score = r.u32();
+      const bestScore = r.u32();
+      const newRecord = r.u8() !== 0;
+      const killerName = r.str();
       return {
         type: 'death',
-        victimId: r.u32(),
-        killerId: r.u32(),
-        score: r.u32(),
-        bestScore: r.u32(),
-        newRecord: r.u8() !== 0,
-        killerName: r.str(),
+        victimId,
+        killerId,
+        score,
+        bestScore,
+        newRecord,
+        killerName,
+        rank: r.u8(),
       };
+    }
     case Msg.Pong:
       return { type: 'pong', clientTime: r.f64() };
     case Msg.Error:

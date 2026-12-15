@@ -603,6 +603,15 @@ h1 span {
   text-shadow: 0 0 18px rgba(255, 209, 102, 0.35);
 }
 
+.death-rank {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--accent-2);
+  text-shadow: 0 0 18px rgba(255, 209, 102, 0.25);
+}
+
 .death-card {
   padding-top: 26px;
 }

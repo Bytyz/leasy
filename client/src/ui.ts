@@ -61,6 +61,7 @@ export class UI {
   private pingEl = byId<HTMLDivElement>('ping');
   private deathScore = byId<HTMLSpanElement>('death-score');
   private deathReason = byId<HTMLParagraphElement>('death-reason');
+  private deathRank = byId<HTMLDivElement>('death-rank');
   private deathRecord = byId<HTMLDivElement>('death-record');
   private toastEl = byId<HTMLDivElement>('toast');
   private damageEl = byId<HTMLDivElement>('damage');
@@ -118,7 +119,7 @@ export class UI {
 
   get name(): string {
     const value = this.nameInput.value.trim();
-    return value || 'Змея';
+    return value || 'Snake';
   }
 
   get selectedSkin(): number {
@@ -143,9 +144,9 @@ export class UI {
       button.type = 'button';
       button.className = 'skin';
       button.style.setProperty('--skin', cssColor(color));
-      button.title = SKIN_NAMES[index] ?? `Скин ${index + 1}`;
+      button.title = SKIN_NAMES[index] ?? `Skin ${index + 1}`;
       button.setAttribute('role', 'radio');
-      button.setAttribute('aria-label', SKIN_NAMES[index] ?? `Скин ${index + 1}`);
+      button.setAttribute('aria-label', SKIN_NAMES[index] ?? `Skin ${index + 1}`);
       button.dataset.skin = String(index);
       button.addEventListener('click', () => {
         this.skin = index;
@@ -175,9 +176,9 @@ export class UI {
 
   setConnecting(connecting: boolean): void {
     this.playButton.disabled = connecting || !this.ready;
-    this.playButton.textContent = connecting ? 'ПОДКЛЮЧЕНИЕ…' : 'ИГРАТЬ';
+    this.playButton.textContent = connecting ? 'CONNECTING…' : 'PLAY';
     if (connecting) {
-      this.menuStatus.textContent = 'Ищем свободную арену…';
+      this.menuStatus.textContent = 'Searching for a free arena…';
       this.menuStatus.classList.remove('error');
     }
   }
@@ -187,7 +188,7 @@ export class UI {
     this.menu.classList.remove('hidden');
     this.hud.classList.add('hidden');
     this.death.classList.add('hidden');
-    this.playButton.textContent = 'ИГРАТЬ';
+    this.playButton.textContent = 'PLAY';
     this.playButton.disabled = !this.ready;
     this.menuStatus.textContent = message;
     this.menuStatus.classList.toggle('error', isError);
@@ -201,19 +202,19 @@ export class UI {
   }
 
   setScore(score: number, mass: number): void {
-    this.scoreEl.textContent = score.toLocaleString('ru-RU');
-    this.massEl.textContent = `масса ${Math.round(mass)}`;
+    this.scoreEl.textContent = score.toLocaleString('en-US');
+    this.massEl.textContent = `mass ${Math.round(mass)}`;
   }
 
   setFinalScore(score: number): void {
-    this.scoreEl.textContent = score.toLocaleString('ru-RU');
-    this.massEl.textContent = 'финальный результат';
+    this.scoreEl.textContent = score.toLocaleString('en-US');
+    this.massEl.textContent = 'final score';
   }
 
   setProfileStats(stats: ProfileStats): void {
-    this.bestScoreEl.textContent = stats.bestScore.toLocaleString('ru-RU');
-    this.gamesEl.textContent = stats.games.toLocaleString('ru-RU');
-    this.killsEl.textContent = stats.kills.toLocaleString('ru-RU');
+    this.bestScoreEl.textContent = stats.bestScore.toLocaleString('en-US');
+    this.gamesEl.textContent = stats.games.toLocaleString('en-US');
+    this.killsEl.textContent = stats.kills.toLocaleString('en-US');
   }
 
   setRecords(records: RecordEntry[]): void {
@@ -221,7 +222,7 @@ export class UI {
     if (records.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'empty';
-      empty.textContent = 'Пока нет рекордов';
+      empty.textContent = 'No records yet';
       fragment.appendChild(empty);
     }
     records.forEach((entry, index) => {
@@ -234,7 +235,7 @@ export class UI {
       name.textContent = entry.name;
       const score = document.createElement('span');
       score.className = 'rec-score';
-      score.textContent = entry.score.toLocaleString('ru-RU');
+      score.textContent = entry.score.toLocaleString('en-US');
       li.append(rank, name, score);
       fragment.appendChild(li);
     });
@@ -246,7 +247,7 @@ export class UI {
     if (entries.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'empty';
-      empty.textContent = 'Пока никого';
+      empty.textContent = 'Nobody here yet';
       fragment.appendChild(empty);
     }
     entries.forEach((entry, index) => {
@@ -260,7 +261,7 @@ export class UI {
       name.textContent = entry.name;
       const score = document.createElement('span');
       score.className = 'lb-score';
-      score.textContent = entry.score.toLocaleString('ru-RU');
+      score.textContent = entry.score.toLocaleString('en-US');
       li.append(rank, name, score);
       fragment.appendChild(li);
     });
@@ -281,17 +282,25 @@ export class UI {
 
   setMuted(muted: boolean): void {
     this.soundButton.textContent = muted ? '🔇' : '🔊';
-    this.menuSoundButton.textContent = muted ? 'ЗВУК: ВЫКЛ' : 'ЗВУК: ВКЛ';
-    this.soundButton.setAttribute('aria-label', muted ? 'Включить звук' : 'Выключить звук');
+    this.menuSoundButton.textContent = muted ? 'SOUND: OFF' : 'SOUND: ON';
+    this.soundButton.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
   }
 
-  showDeath(score: number, bestScore: number, newRecord: boolean, killerName: string): void {
-    this.deathScore.textContent = score.toLocaleString('ru-RU');
-    this.deathReason.textContent = killerName ? `Тебя съел ${killerName}` : 'Ты врезался в границу арены';
+  showDeath(score: number, bestScore: number, newRecord: boolean, killerName: string, rank: number): void {
+    this.deathScore.textContent = score.toLocaleString('en-US');
+    this.deathReason.textContent = killerName
+      ? `You crashed into ${killerName}`
+      : 'You hit the arena border';
     this.deathRecord.textContent = newRecord
-      ? 'НОВЫЙ РЕКОРД!'
-      : `Рекорд: ${bestScore.toLocaleString('ru-RU')}`;
+      ? 'NEW RECORD!'
+      : `Best: ${bestScore.toLocaleString('en-US')}`;
     this.deathRecord.classList.toggle('new', newRecord);
+    if (rank >= 1 && rank <= 10) {
+      this.deathRank.textContent = `You reached #${rank} on the leaderboard`;
+      this.deathRank.classList.remove('hidden');
+    } else {
+      this.deathRank.classList.add('hidden');
+    }
     this.death.classList.remove('hidden');
   }
 

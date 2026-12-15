@@ -2,7 +2,10 @@ package game
 
 import (
 	"math"
+	"sort"
 	"testing"
+
+	"leasy/server/internal/protocol"
 )
 
 func testConfig() Config {
@@ -51,10 +54,15 @@ func TestTurnToward(t *testing.T) {
 type fakeConn struct {
 	closed bool
 	sent   int
+	msgs   [][]byte
 }
 
-func (c *fakeConn) TrySend([]byte) bool { c.sent++; return true }
-func (c *fakeConn) Close()              { c.closed = true }
+func (c *fakeConn) TrySend(msg []byte) bool {
+	c.sent++
+	c.msgs = append(c.msgs, append([]byte(nil), msg...))
+	return true
+}
+func (c *fakeConn) Close() { c.closed = true }
 
 func TestProfileTakeover(t *testing.T) {
 	a := NewArena(testConfig(), nil)
@@ -145,6 +153,77 @@ func TestEatRequest(t *testing.T) {
 	a.handleEat(Event{Type: EventEat, ID: 1, FoodID: far.ID})
 	if s.Mass != before || !far.Alive {
 		t.Fatal("far eat request should be rejected")
+	}
+}
+
+func TestBestRankTracking(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	snakes := make([]*Snake, 0, 12)
+	for i := 0; i < 12; i++ {
+		snakes = append(snakes, &Snake{ID: uint32(i + 1), Mass: float64(i + 1)})
+	}
+	sort.Slice(snakes, func(i, j int) bool { return snakes[i].Mass > snakes[j].Mass })
+	a.trackBestRanks(snakes[:10])
+	if snakes[0].BestRank != 1 {
+		t.Fatalf("leader rank = %d, want 1", snakes[0].BestRank)
+	}
+	if snakes[9].BestRank != 10 {
+		t.Fatalf("tenth rank = %d, want 10", snakes[9].BestRank)
+	}
+	if snakes[10].BestRank != 0 {
+		t.Fatalf("eleventh snake rank = %d, want 0", snakes[10].BestRank)
+	}
+
+	climber := snakes[9]
+	a.trackBestRanks([]*Snake{climber, snakes[0]})
+	if climber.BestRank != 1 {
+		t.Fatalf("climber rank = %d, want 1", climber.BestRank)
+	}
+}
+
+func TestDeathMessageCauseAndRank(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	victim := &Snake{ID: 1, Name: "Victim", Mass: 100}
+	killer := &Snake{ID: 2, Name: "Killer", Mass: 200}
+	high := &Snake{ID: 3, Name: "High", Mass: 300}
+	a.snakes = map[uint32]*Snake{1: victim, 2: killer, 3: high}
+	a.players = map[uint32]*Player{1: {ID: 1, Conn: conn, Alive: true}}
+	a.deaths = map[uint32]uint32{1: 2}
+
+	a.applyDeaths()
+
+	if len(conn.msgs) != 1 {
+		t.Fatalf("death messages = %d, want 1", len(conn.msgs))
+	}
+	msg := conn.msgs[0]
+	if msg[0] != protocol.MsgDeath {
+		t.Fatalf("message type = %d, want death", msg[0])
+	}
+	off := 1 + 4 + 4 + 4 + 4 + 1 // type, victim, killer, score, best, newRecord
+	nameLen := int(msg[off])
+	off++
+	name := string(msg[off : off+nameLen])
+	off += nameLen
+	if name != "Killer" {
+		t.Fatalf("killer name = %q, want Killer", name)
+	}
+	if rank := msg[off]; rank != 3 {
+		t.Fatalf("rank = %d, want 3", rank)
+	}
+}
+
+func TestCurrentRank(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	low := &Snake{ID: 1, Mass: 100}
+	mid := &Snake{ID: 2, Mass: 200}
+	high := &Snake{ID: 3, Mass: 300}
+	a.snakes = map[uint32]*Snake{1: low, 2: mid, 3: high}
+	if got := a.currentRank(low); got != 3 {
+		t.Fatalf("low rank = %d, want 3", got)
+	}
+	if got := a.currentRank(high); got != 1 {
+		t.Fatalf("high rank = %d, want 1", got)
 	}
 }
 

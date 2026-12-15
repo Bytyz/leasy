@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#060a13" />
-    <meta name="description" content="Браузерная арена змей: ешь, расти, бустись и не врезайся в других." />
+    <meta name="description" content="Browser snake arena: eat, grow, boost, and don't crash into other snakes." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>LEasy Snake — браузерная арена</title>
+    <title>LEasy Snake — Browser Arena</title>
   </head>
   <body>
     <div id="app">
@@ -16,55 +16,55 @@
 
       <div id="hud" class="hidden">
         <div class="hud-top-left panel">
-          <div class="score-label">ДЛИНА</div>
+          <div class="score-label">LENGTH</div>
           <div id="score" class="score">0</div>
-          <div id="mass" class="mass">масса 0</div>
+          <div id="mass" class="mass">mass 0</div>
         </div>
 
         <div class="hud-top-right panel">
-          <div class="panel-title">ЛИДЕРБОРД</div>
+          <div class="panel-title">LEADERBOARD</div>
           <ol id="leaderboard" class="leaderboard"></ol>
         </div>
 
         <div class="hud-bottom-left panel mini-panel">
-          <canvas id="minimap" width="180" height="180" aria-label="Мини-карта"></canvas>
+          <canvas id="minimap" width="180" height="180" aria-label="Minimap"></canvas>
         </div>
 
         <div class="hud-bottom-right">
-          <button id="sound-btn" class="sound-btn" type="button" aria-label="Звук">🔊</button>
+          <button id="sound-btn" class="sound-btn" type="button" aria-label="Sound">🔊</button>
           <div id="ping" class="ping">— ms</div>
-          <button id="boost-btn" class="boost-btn" type="button">БУСТ</button>
+          <button id="boost-btn" class="boost-btn" type="button">BOOST</button>
         </div>
 
-        <div class="hint">Мышь — поворот · ЛКМ / Пробел — буст</div>
+        <div class="hint">Mouse — steer · LMB / Space — boost</div>
       </div>
 
       <div id="menu" class="overlay">
         <div class="menu-card">
           <h1>LEASY <span>SNAKE</span></h1>
-          <p class="subtitle">Арена до 1000 змей. Ешь, расти, не врезайся.</p>
+          <p class="subtitle">An arena of up to 1000 snakes. Eat, grow, don't crash.</p>
 
           <div class="profile-strip">
-            <div><span>РЕКОРД</span><b id="best-score">0</b></div>
-            <div><span>ИГР</span><b id="games-count">0</b></div>
-            <div><span>УБИЙСТВ</span><b id="kills-count">0</b></div>
+            <div><span>BEST</span><b id="best-score">0</b></div>
+            <div><span>GAMES</span><b id="games-count">0</b></div>
+            <div><span>KILLS</span><b id="kills-count">0</b></div>
           </div>
 
-          <label class="field-label" for="name">ИМЯ</label>
-          <input id="name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Безымянная змея" />
+          <label class="field-label" for="name">NAME</label>
+          <input id="name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Anonymous snake" />
 
-          <div class="field-label">СКИН</div>
-          <div id="skins" class="skins" role="radiogroup" aria-label="Выбор скина"></div>
+          <div class="field-label">SKIN</div>
+          <div id="skins" class="skins" role="radiogroup" aria-label="Choose a skin"></div>
 
-          <button id="play" class="play-btn" type="button" disabled>ИГРАТЬ</button>
-          <div id="menu-status" class="menu-status">Загрузка…</div>
-          <button id="menu-sound" class="sound-toggle" type="button">ЗВУК: ВКЛ</button>
-          <div class="controls">Мышь / палец — направление · ЛКМ / Пробел / кнопка — буст</div>
+          <button id="play" class="play-btn" type="button" disabled>PLAY</button>
+          <div id="menu-status" class="menu-status">Loading…</div>
+          <button id="menu-sound" class="sound-toggle" type="button">SOUND: ON</button>
+          <div class="controls">Mouse / finger — steer · LMB / Space / button — boost</div>
 
           <details class="records">
-            <summary>ТОП ЗА ВСЁ ВРЕМЯ</summary>
+            <summary>ALL-TIME TOP</summary>
             <ol id="records" class="records-list">
-              <li class="empty">Пока нет рекордов</li>
+              <li class="empty">No records yet</li>
             </ol>
           </details>
         </div>
@@ -72,14 +72,15 @@
 
       <div id="death" class="overlay hidden">
         <div class="menu-card death-card">
-          <div class="death-kicker">ЗМЕЯ ПОГИБЛА</div>
+          <div class="death-kicker">YOU DIED</div>
           <div class="death-score"><span id="death-score">0</span></div>
           <div id="death-record" class="death-record"></div>
-          <p id="death-reason" class="subtitle">Тебя съели</p>
-          <div id="death-skins" class="skins death-skins" role="radiogroup" aria-label="Скин для респавна"></div>
-          <button id="respawn" class="play-btn" type="button">РЕСПАВН</button>
-          <button id="death-menu" class="ghost-btn" type="button">В МЕНЮ</button>
-          <div class="controls">Новый спавн — новая змея · скин можно сменить выше</div>
+          <p id="death-reason" class="subtitle">You crashed</p>
+          <div id="death-rank" class="death-rank hidden"></div>
+          <div id="death-skins" class="skins death-skins" role="radiogroup" aria-label="Skin for respawn"></div>
+          <button id="respawn" class="play-btn" type="button">RESPAWN</button>
+          <button id="death-menu" class="ghost-btn" type="button">MENU</button>
+          <div class="controls">A new spawn is a new snake · you can change the skin above</div>
         </div>
       </div>
 
