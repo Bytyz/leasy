@@ -52,11 +52,6 @@ type Store struct {
 	dirty    bool
 	version  uint64
 
-	// Finished games arrive from the arena goroutine and are applied here, so
-	// the simulation never waits for the store mutex.
-	results chan game.GameResult
-	dropped uint64
-
 	topMu      sync.Mutex
 	topCache   []Profile
 	topN       int
@@ -80,7 +75,6 @@ func New(path string, logger *slog.Logger) (*Store, error) {
 		path:     path,
 		logger:   logger,
 		profiles: make(map[uint32]*Profile),
-		results:  make(chan game.GameResult, 65536),
 	}
 	if path == "" {
 		return s, nil
@@ -130,35 +124,44 @@ func (s *Store) NewID() uint32 {
 	return s.newIDLocked()
 }
 
-// RecordGame implements game.PlayerStats. It never blocks the caller.
+// RecordGame implements game.PlayerStats. Applying a result only updates the
+// in-memory maps under a short mutex (no disk I/O), so profile reads see new
+// kills/games immediately while the arena never waits for persistence.
 func (s *Store) RecordGame(r game.GameResult) {
-	select {
-	case s.results <- r:
-	default:
-		s.mu.Lock()
-		s.dropped++
-		s.mu.Unlock()
+	s.applyResult(r)
+}
+
+// profileLocked returns the profile for id, creating or updating its public
+// identity as needed. Caller holds s.mu.
+func (s *Store) profileLocked(id uint32, name string, skin uint8) *Profile {
+	p, ok := s.profiles[id]
+	if !ok {
+		p = &Profile{ID: id, CreatedAt: now()}
+		s.profiles[id] = p
 	}
+	if name != "" {
+		p.Name = name
+		p.Skin = skin
+	}
+	p.UpdatedAt = now()
+	return p
 }
 
 func (s *Store) applyResult(r game.GameResult) {
 	s.mu.Lock()
-	if _, ok := s.profiles[r.ProfileID]; !ok && r.ProfileID != 0 {
-		s.profiles[r.ProfileID] = &Profile{ID: r.ProfileID, Name: r.Name, Skin: r.Skin, CreatedAt: now()}
-	}
-	s.mu.Unlock()
-	s.PlayerDied(r.ProfileID, r.Score, r.KillerProfileID)
-}
-
-// DrainResults applies every queued game result (used by Run and tests).
-func (s *Store) DrainResults() {
-	for {
-		select {
-		case r := <-s.results:
-			s.applyResult(r)
-		default:
-			return
+	defer s.mu.Unlock()
+	if r.ProfileID != 0 {
+		p := s.profileLocked(r.ProfileID, r.Name, r.Skin)
+		p.Games++
+		if r.Score > p.BestScore {
+			p.BestScore = r.Score
 		}
+		s.markDirtyLocked()
+	}
+	if r.KillerProfileID != 0 && r.KillerProfileID != r.ProfileID {
+		killer := s.profileLocked(r.KillerProfileID, r.KillerName, r.KillerSkin)
+		killer.Kills++
+		s.markDirtyLocked()
 	}
 }
 
@@ -257,11 +260,14 @@ func (s *Store) PlayerDied(profileID uint32, score uint32, killerProfileID uint3
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if killerProfileID != 0 && killerProfileID != profileID {
-		if killer, ok := s.profiles[killerProfileID]; ok {
-			killer.Kills++
-			killer.UpdatedAt = now()
-			s.markDirtyLocked()
+		killer, ok := s.profiles[killerProfileID]
+		if !ok {
+			killer = &Profile{ID: killerProfileID, CreatedAt: now()}
+			s.profiles[killerProfileID] = killer
 		}
+		killer.Kills++
+		killer.UpdatedAt = now()
+		s.markDirtyLocked()
 	}
 	p, ok := s.profiles[profileID]
 	if !ok {
@@ -333,11 +339,8 @@ func (s *Store) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			s.DrainResults()
 			_ = s.Flush()
 			return
-		case r := <-s.results:
-			s.applyResult(r)
 		case <-ticker.C:
 			if err := s.Flush(); err != nil {
 				s.logger.Error("profile flush failed", "err", err)

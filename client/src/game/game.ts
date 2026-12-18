@@ -69,6 +69,9 @@ interface FoodVisual {
   collectFromX: number;
   collectFromY: number;
   collectScale: number;
+  fadeStart: number;
+  fadeDuration: number;
+  fadeGlintAlpha: number;
 }
 
 // Slightly under one snapshot interval (100 ms at 10 Hz). Render time still
@@ -94,6 +97,8 @@ function foodCoreRadius(value: number): number {
 
 const FOOD_TEXTURE_SIZE = 128;
 const FOOD_GLINT_TEXTURE_SIZE = 64;
+// Removed/expired pellets fade their opacity to zero before disposal.
+const FOOD_FADE_MS = 420;
 // Visual suction starts this far (world units) beyond normal eat reach so the
 // pellet visibly flies into the mouth instead of vanishing under the head.
 const FOOD_MAGNET_MARGIN = 46;
@@ -192,6 +197,7 @@ export class Game {
   private foodGlintTexture: Texture | null = null;
   private foodSprites = new Map<number, Sprite>();
   private foodVisuals = new Map<number, FoodVisual>();
+  private fadingFoods = new Set<FoodVisual>();
   private foodInfo = new Map<number, FoodState>();
   private eatRequestedAt = new Map<number, number>();
   private lastEatScan = 0;
@@ -620,6 +626,9 @@ export class Game {
         collectFromX: food.x,
         collectFromY: food.y,
         collectScale: baseScale,
+        fadeStart: 0,
+        fadeDuration: 0,
+        fadeGlintAlpha: 0,
       };
       sprite.position.set(food.x, food.y);
       sprite.scale.set(baseScale);
@@ -647,6 +656,14 @@ export class Game {
       if (sprite && visual && visual.collecting) {
         // Keep the magnet animation running; it cleans up when it finishes.
         visual.removed = true;
+      } else if (sprite && visual) {
+        // Drop it from gameplay/maps immediately, then fade the sprite out.
+        this.foodSprites.delete(id);
+        this.foodVisuals.delete(id);
+        visual.fadeStart = now;
+        visual.fadeDuration = FOOD_FADE_MS;
+        visual.fadeGlintAlpha = visual.glint.alpha;
+        this.fadingFoods.add(visual);
       } else {
         if (sprite) {
           sprite.destroy();
@@ -1126,6 +1143,25 @@ export class Game {
     for (const visual of this.foodVisuals.values()) {
       this.animateFoodVisual(visual, now);
     }
+    for (const visual of this.fadingFoods) {
+      this.animateFadingFood(visual, now);
+    }
+  }
+
+  private animateFadingFood(visual: FoodVisual, now: number): void {
+    const u =
+      visual.fadeDuration > 0
+        ? Math.min(1, Math.max(0, (now - visual.fadeStart) / visual.fadeDuration))
+        : 1;
+    const eased = u * u * (3 - 2 * u);
+    const alpha = 1 - eased;
+    visual.sprite.alpha = alpha;
+    visual.glint.alpha = visual.fadeGlintAlpha * alpha;
+    if (u >= 1) {
+      visual.sprite.destroy();
+      visual.glint.destroy();
+      this.fadingFoods.delete(visual);
+    }
   }
 
   /** Point midway between the snake's eyes, where eaten food is pulled. */
@@ -1159,6 +1195,7 @@ export class Game {
   private disposeFoodVisual(visual: FoodVisual): void {
     visual.sprite.destroy();
     visual.glint.destroy();
+    this.fadingFoods.delete(visual);
     this.foodSprites.delete(visual.id);
     this.foodVisuals.delete(visual.id);
     this.foodInfo.delete(visual.id);
@@ -1465,6 +1502,11 @@ export class Game {
   private clearFood(): void {
     for (const visual of this.foodVisuals.values()) visual.glint.destroy();
     for (const sprite of this.foodSprites.values()) sprite.destroy();
+    for (const visual of this.fadingFoods) {
+      visual.sprite.destroy();
+      visual.glint.destroy();
+    }
+    this.fadingFoods.clear();
     this.foodSprites.clear();
     this.foodVisuals.clear();
     this.foodInfo.clear();

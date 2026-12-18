@@ -14,12 +14,21 @@ const (
 	corpseFoodMinValue  = 0.1
 	corpseFoodMaxValue  = 5.0
 
-	// Every food pellet slowly shrinks by 1 displayed point (0.1 raw mass)
-	// every 5 seconds, but never drops below 10 displayed points (raw 1.0).
-	// Pellets already at or below 10 points are left untouched.
-	foodDecayIntervalSeconds = 5
-	foodDecayFloorUnits      = 10
-	foodValueUnit            = 0.1
+	// The base food target is doubled; the underlying area/online formulas do
+	// not change.
+	foodBaseMultiplier = 2
+
+	// Hard ceiling for any food spawn. Even the +20% overflow corridor is
+	// clipped here: above this count nothing new is added to the map.
+	foodSpawnCap = 150000
+
+	// Pellets worth more than 10 displayed units get a random lifetime of
+	// 30..60 seconds.
+	foodExpiryMinSeconds = 30
+	foodExpiryMaxSeconds = 60
+	foodExpiryValueUnits = 10
+	foodTrimValueBuckets = 64
+	foodTrimRingBands    = 16
 
 	// Food overflow handling: allow a 20% surplus over the base target. Above
 	// the target pellets are removed slowly at first, then very fast as the
@@ -46,34 +55,6 @@ func foodWireValue(value float64) uint16 {
 		return 65535
 	}
 	return uint16(n)
-}
-
-// decayFoodValue lowers a pellet by 1 displayed point (0.1 raw mass). It
-// returns changed=false once the pellet is at or below 10 displayed units.
-func decayFoodValue(value float64) (float64, bool) {
-	units := int(math.Floor(value*10 + 1e-9))
-	if units <= foodDecayFloorUnits {
-		return value, false
-	}
-	return float64(units-1) * foodValueUnit, true
-}
-
-// decayFoods ages every pellet one decay step. Snapshot food sync detects
-// changed values through the bumped cell version.
-func (a *Arena) decayFoods() {
-	for _, f := range a.foods {
-		if f == nil || !f.Alive {
-			continue
-		}
-		next, changed := decayFoodValue(f.Value)
-		if !changed {
-			continue
-		}
-		f.Value = next
-		if f.cell >= 0 && int(f.cell) < len(a.foodGrid.cells) {
-			a.foodGrid.cells[f.cell].version++
-		}
-	}
 }
 
 // foodRadiusForValue is the full visual radius of a pellet (diameter =
@@ -122,6 +103,10 @@ type Food struct {
 	Kind  FoodKind
 	Alive bool
 
+	// expireTick is non-zero only for pellets worth more than 10 displayed
+	// units; they vanish after 30..60 seconds.
+	expireTick uint64
+
 	cell int32 // index in foodGrid.cells, -1 when removed
 	cidx int32 // position inside the cell slice
 	gidx int32 // position inside Arena.foods
@@ -133,7 +118,24 @@ type Food struct {
 const foodHardCapFactor = 3
 
 func (a *Arena) foodHardCap() int {
-	return a.foodTarget*foodHardCapFactor + 500
+	n := a.foodTarget*foodHardCapFactor + 500
+	if n > foodSpawnCap {
+		n = foodSpawnCap
+	}
+	return n
+}
+
+// foodAmbientCap is the ambient spawn cap: twice the base target, clipped by
+// the absolute spawn ceiling.
+func (a *Arena) foodAmbientCap() int {
+	n := a.foodTarget * 2
+	if n > foodSpawnCap {
+		n = foodSpawnCap
+	}
+	if n < 500 {
+		n = 500
+	}
+	return n
 }
 
 // reserveFoodSlots frees room for a new corpse trail so a full food cap never
@@ -193,6 +195,16 @@ func (a *Arena) spawnFood(pos Vec2, value float64, color uint8, kind FoodKind) *
 		gidx:  int32(len(a.foods)),
 	}
 	a.nextFoodID++
+	if foodWireValue(value) > foodExpiryValueUnits {
+		minTicks := uint64(a.cfg.TickRate * foodExpiryMinSeconds)
+		span := uint64(a.cfg.TickRate * (foodExpiryMaxSeconds - foodExpiryMinSeconds))
+		if span > 0 {
+			f.expireTick = a.tick + minTicks + uint64(a.rng.Intn(int(span)+1))
+		} else {
+			f.expireTick = a.tick + minTicks
+		}
+		a.foodExpiry.push(foodExpiryEntry{at: f.expireTick, food: f})
+	}
 	a.foods = append(a.foods, f)
 	a.foodByID[f.ID] = f
 	a.foodGrid.insert(f)
@@ -245,7 +257,8 @@ const foodPerOnlinePlayer = 25
 
 // foodTargetForRadius keeps the base food density over the current playable
 // circle and adds a linear online bonus (humans only; bots are a fixed
-// baseline). The ambient cap and the hard food cap scale with this target.
+// baseline). The base result is doubled; its ambient cap and hard food cap
+// scale with it.
 func (a *Arena) foodTargetForRadius(radius float64, online int) int {
 	area := math.Pi * radius * radius
 	n := int(area / a.cfg.FoodDensity)
@@ -258,7 +271,7 @@ func (a *Arena) foodTargetForRadius(radius float64, online int) int {
 		online = a.cfg.MaxPlayers
 	}
 	n += online * foodPerOnlinePlayer
-	return n
+	return n * foodBaseMultiplier
 }
 
 // foodOverflowBuffer is the 20% surplus of pellets allowed above foodTarget.
@@ -273,11 +286,11 @@ func (a *Arena) foodOverflowBuffer() int {
 // trimExcessFood removes pellets when total food is above the base target.
 // A 20% surplus is tolerated: just above the target removal is slow, and as
 // the count nears the +20% ceiling the rate rises sharply. The fractional
-// budget is accumulated between one-second calls so slow trimming still makes
-// steady progress. Removal prefers unseen non-ambient drops, then edge drops,
-// then any non-ambient drops, and only trims ambient food while it is above
-// its own target.
-func (a *Arena) trimExcessFood() {
+// budget is accumulated each tick so slow trimming still makes steady
+// progress. Removal chooses the smallest pellets first, preferring those
+// closest to the arena edge, and picks random points inside each tier so a
+// single clump is never wiped out at once.
+func (a *Arena) trimExcessFood(dt float64) {
 	excess := a.foodAlive - a.foodTarget
 	if excess <= 0 {
 		a.foodTrimAccum = 0
@@ -290,7 +303,7 @@ func (a *Arena) trimExcessFood() {
 	if rate > float64(excess) {
 		rate = float64(excess)
 	}
-	a.foodTrimAccum += rate
+	a.foodTrimAccum += rate * dt
 	budget := int(a.foodTrimAccum)
 	if budget <= 0 {
 		return
@@ -301,86 +314,123 @@ func (a *Arena) trimExcessFood() {
 	} else {
 		a.foodTrimAccum -= float64(budget)
 	}
-
-	visible := make([]bool, len(a.foodGrid.cells))
-	for id, p := range a.players {
-		if !p.Alive || p.Conn == nil || a.snakes[id] == nil {
-			continue
-		}
-		for idx := range p.foodSubs {
-			if int(idx) >= 0 && int(idx) < len(visible) {
-				visible[idx] = true
-			}
-		}
-	}
-	unseen := func(f *Food) bool {
-		return f.cell < 0 || int(f.cell) >= len(visible) || !visible[f.cell]
-	}
-	edge2 := (a.arenaRadius * 0.8) * (a.arenaRadius * 0.8)
-	atEdge := func(f *Food) bool {
-		return f.Pos.X*f.Pos.X+f.Pos.Y*f.Pos.Y > edge2
-	}
-	removeWhere := func(limit int, pred func(*Food) bool) int {
-		for i := 0; i < len(a.foods) && limit > 0; {
-			f := a.foods[i]
-			if pred(f) {
-				a.removeFood(f)
-				limit--
-			} else {
-				i++
-			}
-		}
-		return limit
-	}
-
-	// 1) Unseen corpse/boost drops, 2) edge corpse/boost drops, 3) any
-	// remaining non-ambient drops so visible spawn-camping piles cannot grow
-	// past the overflow ceiling.
-	budget = removeWhere(budget, func(f *Food) bool {
-		return f.Kind != FoodAmbient && unseen(f)
-	})
-	if budget > 0 {
-		budget = removeWhere(budget, func(f *Food) bool {
-			return f.Kind != FoodAmbient && atEdge(f)
-		})
-	}
-	if budget > 0 {
-		budget = removeWhere(budget, func(f *Food) bool {
-			return f.Kind != FoodAmbient
-		})
-	}
-	if budget <= 0 {
-		return
-	}
-	// 4) Only if ambient itself exceeds its target (e.g. target shrank), trim
-	// the surplus ambient pellets too, preferring unseen/edge ones first.
-	ambientOver := a.ambientAlive - a.foodTarget
-	if ambientOver <= 0 {
-		return
-	}
-	if ambientOver > budget {
-		ambientOver = budget
-	}
-	left := removeWhere(ambientOver, func(f *Food) bool {
-		return f.Kind == FoodAmbient && unseen(f)
-	})
-	if left > 0 {
-		left = removeWhere(left, func(f *Food) bool {
-			return f.Kind == FoodAmbient && atEdge(f)
-		})
-	}
-	if left > 0 {
-		removeWhere(left, func(f *Food) bool {
-			return f.Kind == FoodAmbient
-		})
-	}
+	a.removeExcessFood(budget)
 }
 
-// trimFoodOutsideArena removes pellets that ended up outside the circle after
-// it shrank. It runs once per second.
+// removeExcessFood picks budget pellets by priority and removes them:
+// value tier ascending (smallest first), then arena ring from the edge inward,
+// uniformly at random inside each tier.
+func (a *Arena) removeExcessFood(budget int) {
+	if budget <= 0 || a.foodAlive == 0 {
+		return
+	}
+	if budget > a.foodAlive {
+		budget = a.foodAlive
+	}
+	const bucketCount = foodTrimValueBuckets * foodTrimRingBands
+	var counts [bucketCount]int
+	invR2 := 1.0
+	if a.arenaRadius > 0 {
+		invR2 = 1 / (a.arenaRadius * a.arenaRadius)
+	}
+	bucketOf := func(f *Food) int {
+		tier := int(foodWireValue(f.Value))
+		if tier < 1 {
+			tier = 1
+		} else if tier > foodTrimValueBuckets {
+			tier = foodTrimValueBuckets
+		}
+		ring := int((f.Pos.X*f.Pos.X + f.Pos.Y*f.Pos.Y) * invR2 * foodTrimRingBands)
+		if ring < 0 {
+			ring = 0
+		} else if ring >= foodTrimRingBands {
+			ring = foodTrimRingBands - 1
+		}
+		return (tier-1)*foodTrimRingBands + ring
+	}
+
+	alive := 0
+	for _, f := range a.foods {
+		if f == nil || !f.Alive {
+			continue
+		}
+		counts[bucketOf(f)]++
+		alive++
+	}
+	if alive == 0 {
+		return
+	}
+	if budget > alive {
+		budget = alive
+	}
+
+	var quotas [bucketCount]int
+	remaining := budget
+	for tier := 0; tier < foodTrimValueBuckets && remaining > 0; tier++ {
+		for ring := foodTrimRingBands - 1; ring >= 0 && remaining > 0; ring-- {
+			idx := tier*foodTrimRingBands + ring
+			n := counts[idx]
+			if n == 0 {
+				continue
+			}
+			q := n
+			if q > remaining {
+				q = remaining
+			}
+			quotas[idx] = q
+			remaining -= q
+		}
+	}
+
+	var starts [bucketCount]int
+	offset := 0
+	for idx, q := range quotas {
+		if q > 0 {
+			starts[idx] = offset
+			offset += q
+		}
+	}
+	if offset == 0 {
+		return
+	}
+	if cap(a.foodTrimSelected) < offset {
+		a.foodTrimSelected = make([]*Food, offset)
+	} else {
+		a.foodTrimSelected = a.foodTrimSelected[:offset]
+	}
+	selected := a.foodTrimSelected
+
+	// Two-pass reservoir sampling inside every selected bucket.
+	var seen [bucketCount]int
+	for _, f := range a.foods {
+		if f == nil || !f.Alive {
+			continue
+		}
+		idx := bucketOf(f)
+		q := quotas[idx]
+		if q == 0 {
+			continue
+		}
+		seen[idx]++
+		if seen[idx] <= q {
+			selected[starts[idx]+seen[idx]-1] = f
+		} else if pick := a.rng.Intn(seen[idx]); pick < q {
+			selected[starts[idx]+pick] = f
+		}
+	}
+	for _, f := range selected {
+		if f != nil && f.Alive {
+			a.removeFood(f)
+		}
+	}
+	clear(selected)
+	a.foodTrimSelected = selected[:0]
+}
+
+// trimFoodOutsideArena removes pellets outside the current playable circle
+// (the zone line is arenaRadius). It is called when the arena shrinks.
 func (a *Arena) trimFoodOutsideArena() {
-	limit := a.arenaRadius * 0.97
-	limit2 := limit * limit
+	limit2 := a.arenaRadius * a.arenaRadius
 	// Walk backwards: removeFood swaps the last pellet into the hole.
 	for i := len(a.foods) - 1; i >= 0; i-- {
 		if i >= len(a.foods) {
@@ -427,8 +477,10 @@ func (a *Arena) pickAmbientSpawnPos() Vec2 {
 }
 
 func (a *Arena) fillFoodToTarget() {
-	for i := 0; i < 200 && a.ambientAlive < a.foodTarget && a.foodAlive < a.maxFood; i++ {
-		a.spawnFood(a.pickAmbientSpawnPos(), a.randomAmbientFoodValue(), uint8(a.rng.Intn(foodColorCount)), FoodAmbient)
+	for i := 0; i < 200 && a.foodAlive < a.foodTarget && a.foodAlive < a.maxFood; i++ {
+		if a.spawnFood(a.pickAmbientSpawnPos(), a.randomAmbientFoodValue(), uint8(a.rng.Intn(foodColorCount)), FoodAmbient) == nil {
+			break
+		}
 	}
 }
 

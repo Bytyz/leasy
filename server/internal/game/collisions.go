@@ -47,16 +47,20 @@ func (c *collisionScratch) reset() {
 }
 
 type deathScratch struct {
-	killerNames map[uint32]string
-	ranks       map[uint32]uint8
-	board       []*Snake
+	killerNames    map[uint32]string
+	killerProfiles map[uint32]uint32
+	killerSkins    map[uint32]uint8
+	ranks          map[uint32]uint8
+	board          []*Snake
 }
 
 func newDeathScratch() deathScratch {
 	return deathScratch{
-		killerNames: make(map[uint32]string, 16),
-		ranks:       make(map[uint32]uint8, 16),
-		board:       make([]*Snake, 0, 1024),
+		killerNames:    make(map[uint32]string, 16),
+		killerProfiles: make(map[uint32]uint32, 16),
+		killerSkins:    make(map[uint32]uint8, 16),
+		ranks:          make(map[uint32]uint8, 16),
+		board:          make([]*Snake, 0, 1024),
 	}
 }
 
@@ -213,6 +217,8 @@ func (a *Arena) applyDeaths() {
 	}
 	ds := &a.deathScratch
 	clear(ds.killerNames)
+	clear(ds.killerProfiles)
+	clear(ds.killerSkins)
 	clear(ds.ranks)
 
 	for _, killerID := range a.deaths {
@@ -221,6 +227,14 @@ func (a *Arena) applyDeaths() {
 		}
 		if k := a.snakes[killerID]; k != nil {
 			ds.killerNames[killerID] = k.Name
+			ds.killerSkins[killerID] = k.Skin
+		}
+		if kp := a.players[killerID]; kp != nil {
+			ds.killerProfiles[killerID] = kp.ProfileID
+			if kp.Name != "" {
+				ds.killerNames[killerID] = kp.Name
+			}
+			ds.killerSkins[killerID] = kp.Skin
 		}
 	}
 
@@ -246,6 +260,9 @@ func (a *Arena) applyDeaths() {
 		score := s.Score()
 		a.deathsTotal++
 		a.spawnCorpseFood(s)
+		killerProfileID := ds.killerProfiles[killerID]
+		killerName := ds.killerNames[killerID]
+		killerSkin := ds.killerSkins[killerID]
 		a.removeSnake(victimID)
 
 		// Viewers that could see the snake play the pop animation. The victim
@@ -270,12 +287,6 @@ func (a *Arena) applyDeaths() {
 			p.DiedAt = a.tick
 			p.DeathScore = score
 			p.DeathPos = s.Head
-			killerProfileID := uint32(0)
-			if killerID != 0 {
-				if killerPlayer := a.players[killerID]; killerPlayer != nil {
-					killerProfileID = killerPlayer.ProfileID
-				}
-			}
 			newRecord := false
 			if p.ProfileID != 0 && a.statsSink != nil {
 				newRecord = score > p.BestScore
@@ -285,6 +296,8 @@ func (a *Arena) applyDeaths() {
 					Skin:            p.Skin,
 					Score:           score,
 					KillerProfileID: killerProfileID,
+					KillerName:      killerName,
+					KillerSkin:      killerSkin,
 				})
 			}
 			if score > p.BestScore || p.ProfileID == 0 {
@@ -307,6 +320,14 @@ func (a *Arena) applyDeaths() {
 			}
 		}
 		if b := a.bots[victimID]; b != nil {
+			// A human killing a bot still earns a kill on their profile.
+			if killerProfileID != 0 && a.statsSink != nil {
+				a.statsSink.RecordGame(GameResult{
+					KillerProfileID: killerProfileID,
+					KillerName:      killerName,
+					KillerSkin:      killerSkin,
+				})
+			}
 			// Quick respawn keeps the roster close to the configured count even
 			// in the smaller, denser arena.
 			b.RespawnAt = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate))
@@ -331,8 +352,36 @@ func (a *Arena) spawnCorpseFood(s *Snake) {
 	} else if value > corpseFoodMaxValue {
 		value = corpseFoodMaxValue
 	}
+	radius := s.Radius(a.cfg)
+	// Scatter each pellet outward after the death burst by up to two body
+	// thicknesses (body thickness = 2*radius), clamped to the playable zone.
+	center := Vec2{}
+	for _, p := range s.Segments {
+		center.X += p.X
+		center.Y += p.Y
+	}
+	center.X /= float64(n)
+	center.Y /= float64(n)
+	scatterPos := func(pos Vec2) Vec2 {
+		dx, dy := pos.X-center.X, pos.Y-center.Y
+		ang := a.rng.Float64() * 2 * math.Pi
+		if math.Hypot(dx, dy) > 1e-6 {
+			ang = math.Atan2(dy, dx) + (a.rng.Float64()-0.5)*math.Pi*0.8
+		}
+		dist := (4 * radius) * math.Sqrt(a.rng.Float64())
+		x := pos.X + math.Cos(ang)*dist
+		y := pos.Y + math.Sin(ang)*dist
+		if a.arenaRadius > 0 {
+			if d2 := x*x + y*y; d2 > a.arenaRadius*a.arenaRadius {
+				scale := a.arenaRadius / math.Sqrt(d2)
+				x *= scale
+				y *= scale
+			}
+		}
+		return Vec2{X: x, Y: y}
+	}
 	if n == 1 {
-		a.spawnFood(s.Segments[0], value, a.randomSkinFoodColor(s.Skin), FoodCorpse)
+		a.spawnFood(scatterPos(s.Segments[0]), value, a.randomSkinFoodColor(s.Skin), FoodCorpse)
 		return
 	}
 	// Make room up front; otherwise a full food cap drops the tail end of the
@@ -347,10 +396,9 @@ func (a *Arena) spawnCorpseFood(s *Snake) {
 		cum[i] = cum[i-1] + math.Hypot(s.Segments[i].X-s.Segments[i-1].X, s.Segments[i].Y-s.Segments[i-1].Y)
 	}
 	total := cum[n-1]
-	radius := s.Radius(a.cfg)
 	if total < 1e-6 {
 		for i := 0; i < count; i++ {
-			a.spawnFood(s.Segments[0], value, a.randomSkinFoodColor(s.Skin), FoodCorpse)
+			a.spawnFood(scatterPos(s.Segments[0]), value, a.randomSkinFoodColor(s.Skin), FoodCorpse)
 		}
 		return
 	}
@@ -386,6 +434,6 @@ func (a *Arena) spawnCorpseFood(s *Snake) {
 		}
 		// Pick randomly from the snake's bright skin colours so multi-colour
 		// skins leave a matching mix of pellets (dark accents are excluded).
-		a.spawnFood(Vec2{X: x, Y: y}, value, a.randomSkinFoodColor(s.Skin), FoodCorpse)
+		a.spawnFood(scatterPos(Vec2{X: x, Y: y}), value, a.randomSkinFoodColor(s.Skin), FoodCorpse)
 	}
 }

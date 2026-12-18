@@ -87,6 +87,62 @@ func readType(t *testing.T, c *websocket.Conn, want byte) []byte {
 	}
 }
 
+func TestProfileEndpointReturnsUpdatedKills(t *testing.T) {
+	store, err := profiles.New("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := game.DefaultConfig()
+	cfg.Bots = 0
+	cfg.ArenaRadius = 2000
+	cfg.Seed = 1
+	opts := DefaultOptions()
+	opts.Secret = []byte("0123456789abcdef0123456789abcdef")
+	srv := New(game.NewArena(cfg, nil), nil, store, opts)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	killerID := store.NewID()
+	victimID := store.NewID()
+	store.RecordGame(game.GameResult{
+		ProfileID:       victimID,
+		Name:            "Victim",
+		Skin:            1,
+		Score:           120,
+		KillerProfileID: killerID,
+		KillerName:      "Killer",
+		KillerSkin:      2,
+	})
+	token := srv.issueProfileToken(killerID)
+	body := strings.NewReader(`{"profileToken":"` + token + `"}`)
+	resp, err := http.Post(ts.URL+"/api/profile", "application/json", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("profile status = %d", resp.StatusCode)
+	}
+	var out struct {
+		Profile profileResponse `json:"profile"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Profile.Kills != 1 || out.Profile.Games != 0 {
+		t.Fatalf("profile response = %+v, want kills=1 games=0", out.Profile)
+	}
+	// Missing/invalid tokens must not leak profile data.
+	resp2, err := http.Post(ts.URL+"/api/profile", "application/json", strings.NewReader(`{"profileToken":"nope"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("bad token status = %d, want 401", resp2.StatusCode)
+	}
+}
+
 func TestHelloFlowAndSingleUseToken(t *testing.T) {
 	ts, _ := testServer(t, DefaultOptions())
 	join, code := postJoin(t, ts.URL)

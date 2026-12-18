@@ -314,26 +314,6 @@ body {
   background: radial-gradient(circle at 35% 30%, rgba(255, 232, 166, 0.55), rgba(255, 120, 80, 0.25));
 }
 
-.hint {
-  position: absolute;
-  left: 50%;
-  bottom: 20px;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  color: rgba(180, 195, 220, 0.55);
-  font-size: 11px;
-  line-height: 1.35;
-  text-align: center;
-  white-space: nowrap;
-}
-
-.hint span {
-  display: block;
-}
-
 .overlay {
   position: fixed;
   inset: 0;
@@ -965,10 +945,6 @@ h1 span {
   .boost-btn {
     width: 72px;
     height: 72px;
-  }
-
-  .hint {
-    display: none;
   }
 
   .skin-slider {

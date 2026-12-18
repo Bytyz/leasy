@@ -197,5 +197,5 @@ func (c Config) FoodTarget() int {
 	if n < 200 {
 		n = 200
 	}
-	return n
+	return n * foodBaseMultiplier
 }

@@ -97,6 +97,7 @@ func New(arena *game.Arena, logger *slog.Logger, profileStore *profiles.Store, o
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/join", s.handleJoin)
+	mux.HandleFunc("POST /api/profile", s.handleProfile)
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/records", s.handleRecords)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
@@ -116,6 +117,10 @@ func (s *Server) allocPlayerID() uint32 {
 type joinRequest struct {
 	Name         string `json:"name"`
 	Skin         int    `json:"skin"`
+	ProfileToken string `json:"profileToken"`
+}
+
+type profileRequest struct {
 	ProfileToken string `json:"profileToken"`
 }
 
@@ -175,6 +180,41 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 			Kills:     profile.Kills,
 		},
 		ProtocolVersion: protocol.ProtocolVersion,
+	})
+}
+
+// handleProfile returns the current profile stats for a signed profile token.
+// Used by the menu to refresh Kills/Best/Games without minting a new join.
+func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	var req profileRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	profileID, err := s.verifyProfileToken(req.ProfileToken)
+	if err != nil {
+		http.Error(w, "invalid profile token", http.StatusUnauthorized)
+		return
+	}
+	p := profiles.Profile{}
+	if s.profiles != nil {
+		if got, ok := s.profiles.Get(profileID); ok {
+			p = got
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"profile": profileResponse{
+			BestScore: p.BestScore,
+			Games:     p.Games,
+			Kills:     p.Kills,
+		},
 	})
 }
 

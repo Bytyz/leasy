@@ -87,10 +87,43 @@ func TestJoinSpamDoesNotGrowStore(t *testing.T) {
 	}
 	id := store.NewID()
 	store.RecordGame(game.GameResult{ProfileID: id, Name: "Late", Skin: 2, Score: 500})
-	store.DrainResults()
 	p, ok := store.Get(id)
 	if !ok || p.Name != "Late" || p.BestScore != 500 || p.Games != 1 {
 		t.Fatalf("lazy profile = %+v ok=%v", p, ok)
+	}
+
+	// A killer gets credit even when their own profile has not been stored yet.
+	killerID := store.NewID()
+	victimID := store.NewID()
+	store.RecordGame(game.GameResult{
+		ProfileID:       victimID,
+		Name:            "Victim",
+		Skin:            3,
+		Score:           250,
+		KillerProfileID: killerID,
+		KillerName:      "Killer",
+		KillerSkin:      4,
+	})
+	killer, ok := store.Get(killerID)
+	if !ok || killer.Name != "Killer" || killer.Skin != 4 || killer.Kills != 1 || killer.Games != 0 {
+		t.Fatalf("lazy killer profile = %+v ok=%v", killer, ok)
+	}
+	store.RecordGame(game.GameResult{ProfileID: victimID, Name: "Victim", Skin: 3, Score: 300})
+	victim, ok := store.Get(victimID)
+	if !ok || victim.Games != 2 || victim.BestScore != 300 {
+		t.Fatalf("victim profile = %+v ok=%v", victim, ok)
+	}
+	// The killer's own finished game keeps the credited kill and sets identity.
+	store.RecordGame(game.GameResult{ProfileID: killerID, Name: "Killer", Skin: 4, Score: 900})
+	killer, _ = store.Get(killerID)
+	if killer.Kills != 1 || killer.Games != 1 || killer.BestScore != 900 {
+		t.Fatalf("killer after own game = %+v", killer)
+	}
+	// Kill-only results (human killed a bot: no victim profile) still credit.
+	store.RecordGame(game.GameResult{KillerProfileID: killerID, KillerName: "Killer", KillerSkin: 4})
+	killer, _ = store.Get(killerID)
+	if killer.Kills != 2 || killer.Games != 1 {
+		t.Fatalf("killer after bot kill = %+v", killer)
 	}
 }
 

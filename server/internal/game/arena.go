@@ -47,6 +47,8 @@ type GameResult struct {
 	Skin            uint8
 	Score           uint32
 	KillerProfileID uint32
+	KillerName      string
+	KillerSkin      uint8
 }
 
 // PlayerStats receives finished games. RecordGame is called from the arena
@@ -171,17 +173,19 @@ type Arena struct {
 	encoders    []*snapEncoder
 	dueScratch  []*Player
 
-	foods           []*Food
-	foodByID        map[uint32]*Food
-	foodGrid        *foodGrid
-	segGrid         *segGrid
-	foodTarget      int
-	maxFood         int
-	foodAlive       int
-	foodEvictCursor int
-	foodTrimAccum   float64
-	ambientAlive    int
-	nextFoodID      uint32
+	foods            []*Food
+	foodByID         map[uint32]*Food
+	foodGrid         *foodGrid
+	segGrid          *segGrid
+	foodTarget       int
+	maxFood          int
+	foodAlive        int
+	foodEvictCursor  int
+	foodTrimAccum    float64
+	foodTrimSelected []*Food
+	foodExpiry       foodExpiryHeap
+	ambientAlive     int
+	nextFoodID       uint32
 
 	tick          uint64
 	lastHumanTick uint64
@@ -266,13 +270,12 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 	// players are online; it grows above that as the online count rises.
 	a.arenaRadius = cfg.ArenaRadius * arenaMinRadiusRatio
 	a.foodTarget = a.foodTargetForRadius(a.arenaRadius, 0)
-	a.maxFood = a.foodTarget * 2
-	if a.maxFood < 500 {
-		a.maxFood = 500
-	}
+	a.maxFood = a.foodAmbientCap()
 
-	for a.ambientAlive < a.foodTarget {
-		a.spawnFood(a.pickAmbientSpawnPos(), a.randomAmbientFoodValue(), uint8(a.rng.Intn(foodColorCount)), FoodAmbient)
+	for a.foodAlive < a.foodTarget {
+		if a.spawnFood(a.pickAmbientSpawnPos(), a.randomAmbientFoodValue(), uint8(a.rng.Intn(foodColorCount)), FoodAmbient) == nil {
+			break
+		}
 	}
 
 	names := a.botRoster(cfg.Bots)
@@ -731,12 +734,13 @@ func (a *Arena) step() {
 	a.tick++
 	dt := 1.0 / float64(a.cfg.TickRate)
 
+	oldRadius := a.arenaRadius
 	a.updateArenaRadius(dt)
-	a.foodTarget = a.foodTargetForRadius(a.arenaRadius, a.aliveHumanCount())
-	a.maxFood = a.foodTarget * 2
-	if a.maxFood < 500 {
-		a.maxFood = 500
+	if a.arenaRadius < oldRadius {
+		a.trimFoodOutsideArena()
 	}
+	a.foodTarget = a.foodTargetForRadius(a.arenaRadius, a.aliveHumanCount())
+	a.maxFood = a.foodAmbientCap()
 
 	a.rebuildOrder()
 	a.applyInputs()
@@ -796,13 +800,8 @@ func (a *Arena) step() {
 	tIndex := time.Now()
 
 	a.eatFood()
-	if a.tick%uint64(a.cfg.TickRate) == 0 {
-		a.trimFoodOutsideArena()
-		a.trimExcessFood()
-	}
-	if a.tick%uint64(a.cfg.TickRate*foodDecayIntervalSeconds) == 0 {
-		a.decayFoods()
-	}
+	a.expireFoods()
+	a.trimExcessFood(dt)
 	a.fillFoodToTarget()
 	tFood := time.Now()
 

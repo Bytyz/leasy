@@ -144,7 +144,7 @@ func TestFoodTargetGrowsWithOnline(t *testing.T) {
 	prev := base
 	for _, online := range []int{1, 10, 50, 100} {
 		got := a.foodTargetForRadius(a.arenaRadius, online)
-		if want := base + online*foodPerOnlinePlayer; got != want {
+		if want := base + online*foodPerOnlinePlayer*foodBaseMultiplier; got != want {
 			t.Fatalf("food target for %d online = %d, want %d", online, got, want)
 		}
 		if got <= prev {
@@ -153,8 +153,14 @@ func TestFoodTargetGrowsWithOnline(t *testing.T) {
 		prev = got
 	}
 	// Online above MaxPlayers is clamped just like the arena radius.
-	if got, want := a.foodTargetForRadius(a.arenaRadius, 500), base+100*foodPerOnlinePlayer; got != want {
+	if got, want := a.foodTargetForRadius(a.arenaRadius, 500), base+100*foodPerOnlinePlayer*foodBaseMultiplier; got != want {
 		t.Fatalf("over-capacity food target = %d, want %d", got, want)
+	}
+	// The doubled base reaches ~134k at 1000 online on the default arena.
+	cfg := DefaultConfig()
+	ref := &Arena{cfg: cfg}
+	if got := ref.foodTargetForRadius(19200, 1000); got < 132000 || got > 135000 {
+		t.Fatalf("1000-player food target = %d, want ~134000", got)
 	}
 }
 
@@ -583,7 +589,7 @@ func TestCorpseFoodIsBigCluster(t *testing.T) {
 	}
 }
 
-func TestCorpseFoodEvenlySpacedAlongBody(t *testing.T) {
+func TestCorpseFoodScattersNearBody(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	s := a.newSnake(1, "corpse", 12, false, Vec2{}, 0, 500) // Candy Cane striped skin
 	a.foods = nil
@@ -591,37 +597,48 @@ func TestCorpseFoodEvenlySpacedAlongBody(t *testing.T) {
 	a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*1.05+200)
 	a.foodAlive, a.ambientAlive = 0, 0
 	a.spawnCorpseFood(s)
-	var xs []float64
+	radius := s.Radius(a.cfg)
+	maxDist := 4.2 * radius // 2 body thicknesses (4r) + lateral offset
 	parts := map[uint8]int{}
+	drops := 0
+	scattered := 0
 	for _, f := range a.foods {
-		if f.Kind == FoodCorpse && f.Alive {
-			xs = append(xs, f.Pos.X)
-			if f.Color != 24 && f.Color != 25 {
-				t.Fatalf("corpse colour code = %d, want 24/25 for skin 12", f.Color)
+		if f.Kind != FoodCorpse || !f.Alive {
+			continue
+		}
+		drops++
+		if f.Color != 24 && f.Color != 25 {
+			t.Fatalf("corpse colour code = %d, want 24/25 for skin 12", f.Color)
+		}
+		parts[f.Color]++
+		if d2 := f.Pos.X*f.Pos.X + f.Pos.Y*f.Pos.Y; d2 > a.arenaRadius*a.arenaRadius+1e-6 {
+			t.Fatalf("corpse pellet outside arena: dist2=%v", d2)
+		}
+		nearest := math.MaxFloat64
+		for i := 1; i < len(s.Segments); i++ {
+			d := pointSegmentDistance(f.Pos.X, f.Pos.Y, s.Segments[i-1].X, s.Segments[i-1].Y, s.Segments[i].X, s.Segments[i].Y)
+			if d < nearest {
+				nearest = d
 			}
-			parts[f.Color]++
+		}
+		if nearest > maxDist {
+			t.Fatalf("corpse pellet scattered too far from body: %v > %v", nearest, maxDist)
+		}
+		if nearest > radius*0.6 {
+			scattered++
 		}
 	}
 	if parts[24] == 0 || parts[25] == 0 {
 		t.Fatalf("striped corpse did not use both bright colours: %v", parts)
 	}
-	if len(xs) != len(s.Segments) {
-		t.Fatalf("corpse drops = %d, want one per spine segment %d", len(xs), len(s.Segments))
+	if drops != len(s.Segments) {
+		t.Fatalf("corpse drops = %d, want one per spine segment %d", drops, len(s.Segments))
 	}
-	if len(xs) < 3 {
+	if drops < 3 {
 		t.Fatal("not enough corpse drops")
 	}
-	for i := 1; i < len(xs); i++ {
-		for j := i; j > 0 && xs[j] < xs[j-1]; j-- {
-			xs[j], xs[j-1] = xs[j-1], xs[j]
-		}
-	}
-	gap := xs[1] - xs[0]
-	for i := 2; i < len(xs); i++ {
-		d := xs[i] - xs[i-1]
-		if math.Abs(d-gap) > 1e-6 {
-			t.Fatalf("corpse drop gap %v != %v at %d", d, gap, i)
-		}
+	if scattered == 0 {
+		t.Fatal("corpse pellets did not scatter away from the body")
 	}
 }
 
@@ -725,57 +742,218 @@ func TestBoostFoodSkipsDarkAccents(t *testing.T) {
 	}
 }
 
-func TestFoodValueDecaysToFloor(t *testing.T) {
-	cases := []struct {
-		in      float64
-		want    float64
-		changed bool
-	}{
-		{5.0, 4.9, true},
-		{1.1, 1.0, true},
-		{1.0, 1.0, false},
-		{0.5, 0.5, false},
-		{0.1, 0.1, false},
-	}
-	for _, tc := range cases {
-		got, changed := decayFoodValue(tc.in)
-		if changed != tc.changed || math.Abs(got-tc.want) > 1e-9 {
-			t.Fatalf("decayFoodValue(%v) = %v,%v want %v,%v", tc.in, got, changed, tc.want, tc.changed)
-		}
-	}
-	v := 2.0
-	for i := 0; i < 30; i++ {
-		v, _ = decayFoodValue(v)
-	}
-	if math.Abs(v-1.0) > 1e-9 {
-		t.Fatalf("repeated decay stopped at %v, want 1.0", v)
-	}
-}
-
-func TestFoodDecaySendsSnapshotUpdate(t *testing.T) {
+func TestFoodExpiryOnlyForHighValue(t *testing.T) {
 	a := NewArena(testConfig(), nil)
+	minTicks := uint64(a.cfg.TickRate * foodExpiryMinSeconds)
+	maxTicks := uint64(a.cfg.TickRate * foodExpiryMaxSeconds)
+	a.tick = 500
+	low := a.spawnFood(Vec2{X: 10, Y: 10}, 5.0, 0, FoodCorpse) // wire value 50 > 10
+	exactTen := a.spawnFood(Vec2{X: 20, Y: 10}, 1.0, 0, FoodCorpse)
+	ambient := a.spawnFood(Vec2{X: 30, Y: 10}, 0.5, 0, FoodAmbient)
+	if low == nil || exactTen == nil || ambient == nil {
+		t.Fatal("spawn failed")
+	}
+	if low.expireTick < a.tick+minTicks || low.expireTick > a.tick+maxTicks {
+		t.Fatalf("high-value expireTick = %d, want within %d..%d", low.expireTick, a.tick+minTicks, a.tick+maxTicks)
+	}
+	if exactTen.expireTick != 0 || ambient.expireTick != 0 {
+		t.Fatalf("pellets <=10 units must not expire: exact10=%d ambient=%d", exactTen.expireTick, ambient.expireTick)
+	}
+
 	conn := &fakeConn{}
 	p := joinPlayer(a, 1, 0, conn)
-	f := a.spawnFood(Vec2{X: a.snakes[1].Head.X + 40, Y: a.snakes[1].Head.Y}, 5.0, 4, FoodCorpse)
-	if f == nil {
-		t.Fatal("food not spawned")
+	a.snakes[1].Head = Vec2{X: 15, Y: 10}
+	a.sendSnapshot(p)
+	a.tick = low.expireTick
+	a.expireFoods()
+	if low.Alive {
+		t.Fatal("expired pellet is still alive")
+	}
+	if !exactTen.Alive || !ambient.Alive {
+		t.Fatal("low-value pellets were expired")
 	}
 	a.sendSnapshot(p)
 	snap := lastSnapshot(t, conn)
-	if got := snap.addValues[f.ID]; got != 50 {
-		t.Fatalf("initial food value10 = %d, want 50", got)
-	}
-	a.decayFoods()
-	a.sendSnapshot(p)
-	snap = lastSnapshot(t, conn)
 	found := false
-	for _, u := range snap.updates {
-		if u.id == f.ID && u.value == 49 {
+	for _, id := range snap.removes {
+		if id == low.ID {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("decayed food update missing: %+v", snap.updates)
+		t.Fatalf("expired pellet removal missing from snapshot: %v", snap.removes)
+	}
+	// High-value values are not decayed over time; they stay at their spawn value.
+	if math.Abs(low.Value-5.0) > 1e-9 {
+		t.Fatalf("food value changed: %v, want 5.0", low.Value)
+	}
+}
+
+func TestExpiredFoodAlreadyRemovedIsSkipped(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	before := a.foodAlive
+	f := a.spawnFood(Vec2{X: 10, Y: 10}, 5.0, 0, FoodCorpse)
+	if f == nil {
+		t.Fatal("spawn failed")
+	}
+	a.removeFood(f)
+	a.tick = f.expireTick
+	a.expireFoods()
+	if a.foodAlive != before {
+		t.Fatalf("foodAlive = %d, want %d", a.foodAlive, before)
+	}
+}
+
+func TestFoodTargetDoubledAndCappedAt150k(t *testing.T) {
+	a := &Arena{cfg: DefaultConfig()}
+	// 19200 radius / 1000 online: doubled raw target is ~132.7k.
+	got := a.foodTargetForRadius(19200, 1000)
+	if got < 132000 || got > 135000 {
+		t.Fatalf("1000-player target = %d, want ~134000", got)
+	}
+	// The base is doubled at the minimum target too.
+	if low := a.foodTargetForRadius(1000, 0); low != 400 {
+		t.Fatalf("min doubled target = %d, want 400", low)
+	}
+
+	a.foodTarget = 132722
+	if capAmbient := a.foodAmbientCap(); capAmbient != foodSpawnCap {
+		t.Fatalf("ambient cap = %d, want %d", capAmbient, foodSpawnCap)
+	}
+	if capHard := a.foodHardCap(); capHard != foodSpawnCap {
+		t.Fatalf("hard cap = %d, want %d", capHard, foodSpawnCap)
+	}
+	a.foodAlive = foodSpawnCap
+	a.maxFood = foodSpawnCap
+	if f := a.spawnFood(Vec2{}, 1, 0, FoodAmbient); f != nil {
+		t.Fatal("ambient spawn above 150k cap was allowed")
+	}
+	if f := a.spawnFood(Vec2{}, 1, 0, FoodCorpse); f != nil {
+		t.Fatal("corpse spawn above 150k cap was allowed")
+	}
+}
+
+func TestExcessRemovalSmallestThenEdgeRandom(t *testing.T) {
+	setup := func() *Arena {
+		a := NewArena(testConfig(), nil)
+		a.foods = nil
+		a.foodByID = make(map[uint32]*Food)
+		a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*arenaMaxRadiusRatio*1.05+200)
+		a.foodAlive, a.ambientAlive = 0, 0
+		a.arenaRadius = 1000
+		return a
+	}
+
+	// Smallest value wins even if it is closer to the center than a large edge pellet.
+	a := setup()
+	smallCenter := a.spawnFood(Vec2{X: 50, Y: 0}, 0.1, 0, FoodCorpse) // 1 unit
+	bigEdge := a.spawnFood(Vec2{X: 980, Y: 0}, 5.0, 0, FoodCorpse)    // 50 units
+	a.removeExcessFood(1)
+	if smallCenter.Alive || !bigEdge.Alive {
+		t.Fatalf("expected smallest pellet removed first: small=%v big=%v", smallCenter.Alive, bigEdge.Alive)
+	}
+
+	// Same value: outermost ring is removed before the center.
+	a = setup()
+	center := a.spawnFood(Vec2{X: 50, Y: 0}, 0.1, 0, FoodCorpse)
+	edge := a.spawnFood(Vec2{X: 0, Y: 990}, 0.1, 0, FoodCorpse)
+	a.removeExcessFood(1)
+	if !center.Alive || edge.Alive {
+		t.Fatalf("expected edge pellet removed first: center=%v edge=%v", center.Alive, edge.Alive)
+	}
+
+	// A removal batch only removes the requested count and spreads randomly
+	// across the tier instead of deterministically truncating the slice.
+	a = setup()
+	var ring []*Food
+	for i := 0; i < 32; i++ {
+		ang := float64(i) * 2 * math.Pi / 32
+		ring = append(ring, a.spawnFood(Vec2{X: math.Cos(ang) * 990, Y: math.Sin(ang) * 990}, 0.1, 0, FoodCorpse))
+	}
+	a.removeExcessFood(8)
+	removed := 0
+	for _, f := range ring {
+		if !f.Alive {
+			removed++
+		}
+	}
+	if removed != 8 {
+		t.Fatalf("removed %d pellets, want 8", removed)
+	}
+	if a.foodAlive != 24 {
+		t.Fatalf("foodAlive = %d, want 24", a.foodAlive)
+	}
+}
+
+func TestFoodOutsideZoneLineRemoved(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*arenaMaxRadiusRatio*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	a.arenaRadius = 1000
+	inside := a.spawnFood(Vec2{X: 980, Y: 0}, 0.5, 0, FoodAmbient)
+	outside := a.spawnFood(Vec2{X: 1005, Y: 0}, 0.5, 0, FoodAmbient)
+	corpseOutside := a.spawnFood(Vec2{X: 0, Y: -1001}, 5.0, 0, FoodCorpse)
+	if inside == nil || outside == nil || corpseOutside == nil {
+		t.Fatal("spawn failed")
+	}
+	a.trimFoodOutsideArena()
+	if !inside.Alive {
+		t.Fatal("food inside the zone was removed")
+	}
+	if outside.Alive || corpseOutside.Alive {
+		t.Fatal("food outside the zone line was not removed")
+	}
+
+	// Shrinking the arena during a tick removes pellets that fall behind the
+	// moving zone line immediately.
+	a2 := NewArena(testConfig(), nil)
+	a2.foods = nil
+	a2.foodByID = make(map[uint32]*Food)
+	a2.foodGrid = newFoodGrid(400, a2.cfg.ArenaRadius*arenaMaxRadiusRatio*1.05+200)
+	a2.foodAlive, a2.ambientAlive = 0, 0
+	a2.arenaRadius = 1300 // target is 1000, so the next tick shrinks it
+	fallingOut := a2.spawnFood(Vec2{X: 1299.5, Y: 0}, 0.5, 0, FoodAmbient)
+	if fallingOut == nil {
+		t.Fatal("spawn failed")
+	}
+	a2.step()
+	if fallingOut.Alive {
+		t.Fatal("pellet outside the shrunken zone was not removed on tick")
+	}
+}
+
+func TestFillFoodToTargetFillsTotalWithSmallPellets(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*arenaMaxRadiusRatio*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	a.arenaRadius = 1000
+	a.foodTarget = 50
+	a.maxFood = a.foodAmbientCap()
+	for i := 0; i < 10; i++ {
+		if a.spawnFood(Vec2{X: float64(i) * 5, Y: 10}, 2.0, 0, FoodCorpse) == nil {
+			t.Fatalf("corpse spawn %d failed", i)
+		}
+	}
+	a.fillFoodToTarget()
+	if a.foodAlive != 50 || a.ambientAlive != 40 {
+		t.Fatalf("after fill: alive=%d ambient=%d, want 50/40", a.foodAlive, a.ambientAlive)
+	}
+	for _, f := range a.foods {
+		if f.Kind == FoodAmbient && (f.Value < ambientFoodMinValue || f.Value > ambientFoodMaxValue) {
+			t.Fatalf("refill pellet value = %v, want ambient small range", f.Value)
+		}
+	}
+	// At or above the base total, no extra small pellets are spawned.
+	for i := 0; i < 5; i++ {
+		a.spawnFood(Vec2{X: float64(i) * 7, Y: 20}, 2.0, 0, FoodCorpse)
+	}
+	a.fillFoodToTarget()
+	if a.ambientAlive != 40 {
+		t.Fatalf("ambient refilled while above base: %d, want 40", a.ambientAlive)
 	}
 }
 
@@ -793,12 +971,12 @@ func TestFoodOverflowTrimSlowThenFast(t *testing.T) {
 	for i := 0; i < 101; i++ {
 		a.spawnFood(Vec2{X: float64(i%20)*10 - 100, Y: float64(i/20)*10 - 30}, 0.5, 0, FoodCorpse)
 	}
-	a.trimExcessFood()
+	a.trimExcessFood(1.0)
 	if a.foodAlive != 101 {
 		t.Fatalf("slow trim removed immediately: alive=%d, want 101", a.foodAlive)
 	}
 	for i := 0; i < 60; i++ {
-		a.trimExcessFood()
+		a.trimExcessFood(1.0)
 	}
 	if a.foodAlive != 100 {
 		t.Fatalf("slow trim did not clear the 1-pellet excess: alive=%d, want 100", a.foodAlive)
@@ -811,7 +989,7 @@ func TestFoodOverflowTrimSlowThenFast(t *testing.T) {
 	if a.foodAlive != 120 {
 		t.Fatalf("setup alive=%d, want 120", a.foodAlive)
 	}
-	a.trimExcessFood()
+	a.trimExcessFood(1.0)
 	if a.foodAlive != 100 {
 		t.Fatalf("fast trim at +20%% left alive=%d, want 100", a.foodAlive)
 	}
@@ -837,7 +1015,7 @@ func TestFoodOverflowTrimRemovesVisibleAtCeiling(t *testing.T) {
 		}
 	}
 	a.sendSnapshot(p)
-	a.trimExcessFood()
+	a.trimExcessFood(1.0)
 	if a.foodAlive != 100 {
 		t.Fatalf("visible food overflow left alive=%d, want 100", a.foodAlive)
 	}
@@ -850,8 +1028,8 @@ func TestAmbientSpawnAvoidsDenseCenter(t *testing.T) {
 	a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*arenaMaxRadiusRatio*1.05+200)
 	a.foodAlive, a.ambientAlive = 0, 0
 	a.arenaRadius = 1000
-	a.foodTarget = 5
-	a.maxFood = 200
+	a.foodTarget = 105
+	a.maxFood = 300
 	for i := 0; i < 100; i++ {
 		if a.spawnFood(Vec2{X: float64(i%10) - 5, Y: float64(i/10) - 5}, 0.5, 0, FoodCorpse) == nil {
 			t.Fatalf("dense spawn %d failed", i)
@@ -903,7 +1081,7 @@ func TestExcessFoodTrimRemovesUnseenAndEdge(t *testing.T) {
 	a.sendSnapshot(p1)
 	a.sendSnapshot(p2)
 	a.foodTarget = 2 // total 4 -> excess 2
-	a.trimExcessFood()
+	a.trimExcessFood(1.0)
 	if !fA.Alive || !fB.Alive {
 		t.Fatal("visible central food was removed")
 	}

@@ -72,6 +72,31 @@ function saveProfile(clientRef: GameClient | null): void {
   ui.setProfileStats(profileStats);
 }
 
+async function refreshProfile(): Promise<void> {
+  const token = readStored(PROFILE_TOKEN_KEY);
+  if (!token) return;
+  try {
+    const response = await fetch('/api/profile', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ profileToken: token }),
+      cache: 'no-store',
+    });
+    if (!response.ok) return;
+    const data = (await response.json()) as { profile?: Partial<ProfileStats> };
+    if (!data.profile || readStored(PROFILE_TOKEN_KEY) !== token) return;
+    profileStats = {
+      bestScore: Math.max(0, Number(data.profile.bestScore) || 0),
+      games: Math.max(0, Number(data.profile.games) || 0),
+      kills: Math.max(0, Number(data.profile.kills) || 0),
+    };
+    writeStored(PROFILE_STATS_KEY, JSON.stringify(profileStats));
+    ui.setProfileStats(profileStats);
+  } catch {
+    // profile refresh is non-critical
+  }
+}
+
 async function loadRecords(): Promise<void> {
   try {
     const response = await fetch('/api/records', { cache: 'no-store' });
@@ -231,10 +256,12 @@ function makeClient(): GameClient {
       };
       writeStored(PROFILE_STATS_KEY, JSON.stringify(profileStats));
       ui.setProfileStats(profileStats);
+      void refreshProfile();
       ui.setFinalScore(death.score);
       deathUiTimer = window.setTimeout(() => {
         deathUiTimer = null;
         ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName, death.rank);
+        void refreshProfile();
       }, 720);
     },
     onRemoteDeath(id) {
@@ -252,6 +279,7 @@ function makeClient(): GameClient {
       game.markDead();
       ui.showMenu(message, true);
       void loadRecords();
+      void refreshProfile();
     },
     onClose(reason, retryable) {
       if (client !== self) return;
@@ -267,6 +295,7 @@ function makeClient(): GameClient {
       game.markDead();
       ui.showMenu(reason || 'Connection lost', true);
       void loadRecords();
+      void refreshProfile();
     },
   });
   return self;
@@ -306,6 +335,7 @@ async function reconnect(name: string, skin: number): Promise<void> {
     game.markDead();
     ui.showMenu(message, true);
     void loadRecords();
+    void refreshProfile();
   }
 }
 
@@ -363,6 +393,7 @@ function exitToMenu(): void {
   game.markDead();
   ui.showMenu();
   void loadRecords();
+  void refreshProfile();
 }
 
 function isTextInput(target: EventTarget | null): boolean {
@@ -535,6 +566,7 @@ async function boot(): Promise<void> {
   profileStats = loadStoredStats();
   ui.setProfileStats(profileStats);
   void loadRecords();
+  void refreshProfile();
 
   try {
     await game.init();
