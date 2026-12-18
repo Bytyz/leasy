@@ -40,18 +40,29 @@ type fixtureFoodUpdate struct {
 	Value uint16 `json:"value"`
 }
 
+type fixtureOrb struct {
+	ID   uint32 `json:"id"`
+	Type uint8  `json:"type"`
+}
+
 type fixtureMsg struct {
-	Kind      string              `json:"kind"`
-	Data      string              `json:"data"` // base64
-	PlayerID  uint32              `json:"playerId,omitempty"`
-	Version   uint8               `json:"protocolVersion,omitempty"`
-	Rank      uint16              `json:"rank,omitempty"`
-	Total     uint16              `json:"total,omitempty"`
-	FoodReset bool                `json:"foodReset,omitempty"`
-	Snakes    []fixtureSnake      `json:"snakes,omitempty"`
-	Adds      []uint32            `json:"adds,omitempty"`
-	Removes   []uint32            `json:"removes,omitempty"`
-	Updates   []fixtureFoodUpdate `json:"updates,omitempty"`
+	Kind           string              `json:"kind"`
+	Data           string              `json:"data"` // base64
+	PlayerID       uint32              `json:"playerId,omitempty"`
+	Version        uint8               `json:"protocolVersion,omitempty"`
+	Rank           uint16              `json:"rank,omitempty"`
+	Total          uint16              `json:"total,omitempty"`
+	FoodReset      bool                `json:"foodReset,omitempty"`
+	Snakes         []fixtureSnake      `json:"snakes,omitempty"`
+	Adds           []uint32            `json:"adds,omitempty"`
+	Removes        []uint32            `json:"removes,omitempty"`
+	Updates        []fixtureFoodUpdate `json:"updates,omitempty"`
+	Orbs           []fixtureOrb        `json:"orbs,omitempty"`
+	OrbTotal       uint16              `json:"orbTotal,omitempty"`
+	BonusRemaining float32             `json:"bonusRemaining,omitempty"`
+	X              float32             `json:"x,omitempty"`
+	Y              float32             `json:"y,omitempty"`
+	Radius         float32             `json:"radius,omitempty"`
 }
 
 func fixturePath() string {
@@ -79,6 +90,15 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 	a.sendSnapshot(p) // one value update (decayed pellet)
 	a.removeFood(f)
 	a.sendSnapshot(p) // one remove
+	a.orbs = append(a.orbs, &Orb{
+		ID:    77,
+		Pos:   Vec2{X: self.Head.X + 90, Y: self.Head.Y + 30},
+		Type:  OrbTypeBomb,
+		Alive: true,
+	})
+	a.sendSnapshot(p) // one visible orb
+	a.applyOrbSpeedBonus(self, orbSpeedBonusKindUp)
+	a.sendSnapshot(p) // active speed bonus with remaining time
 	conn.fail = 1
 	a.sendSnapshot(p) // dropped -> next one resets food
 	a.sendSnapshot(p)
@@ -108,11 +128,24 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 			for _, u := range d.updates {
 				fm.Updates = append(fm.Updates, fixtureFoodUpdate{ID: u.id, Value: u.value})
 			}
+			for _, o := range d.orbs {
+				fm.Orbs = append(fm.Orbs, fixtureOrb{ID: o.id, Type: o.typ})
+			}
+			fm.OrbTotal = d.orbTotal
+			fm.BonusRemaining = d.bonusRemaining
 		default:
 			continue
 		}
 		out = append(out, fm)
 	}
+	boom := a.encodeOrbBoom(Vec2{X: 12.5, Y: -7.25}, 120)
+	out = append(out, fixtureMsg{
+		Kind:   "orbBoom",
+		Data:   base64.StdEncoding.EncodeToString(boom),
+		X:      12.5,
+		Y:      -7.25,
+		Radius: 120,
+	})
 	return out
 }
 
@@ -145,6 +178,12 @@ func TestProtocolFixtures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if fm.Kind == "orbBoom" {
+			if len(data) != 1+12 || data[0] != protocol.MsgOrbBoom {
+				t.Fatalf("fixture %d bad orbBoom payload", i)
+			}
+			continue
+		}
 		if fm.Kind != "snapshot" {
 			continue
 		}
@@ -156,7 +195,13 @@ func TestProtocolFixtures(t *testing.T) {
 			}
 			snakes = append(snakes, makeFixtureSnake(s.id, identities[s.id], s.flags, s.emote, s.hasEmote, s.points))
 		}
-		if !reflect.DeepEqual(snakes, fm.Snakes) || (d.flags&protocol.SnapFoodReset != 0) != fm.FoodReset ||
+		var orbs []fixtureOrb
+		for _, o := range d.orbs {
+			orbs = append(orbs, fixtureOrb{ID: o.id, Type: o.typ})
+		}
+		if !reflect.DeepEqual(snakes, fm.Snakes) || !reflect.DeepEqual(orbs, fm.Orbs) || d.orbTotal != fm.OrbTotal ||
+			d.bonusRemaining != fm.BonusRemaining ||
+			(d.flags&protocol.SnapFoodReset != 0) != fm.FoodReset ||
 			d.rank != fm.Rank || d.total != fm.Total || len(d.updates) != len(fm.Updates) {
 			t.Fatalf("fixture %d decodes differently: %+v vs %+v (rank %d/%d vs %d/%d)", i, snakes, fm.Snakes, d.rank, d.total, fm.Rank, fm.Total)
 		}
@@ -166,7 +211,9 @@ func TestProtocolFixtures(t *testing.T) {
 		t.Fatalf("encoder now produces %d messages, fixtures have %d: regenerate", len(fresh), len(committed))
 	}
 	for i := range fresh {
-		if fresh[i].Kind != committed[i].Kind || len(fresh[i].Snakes) != len(committed[i].Snakes) {
+		if fresh[i].Kind != committed[i].Kind || len(fresh[i].Snakes) != len(committed[i].Snakes) ||
+			len(fresh[i].Orbs) != len(committed[i].Orbs) || fresh[i].OrbTotal != committed[i].OrbTotal ||
+			fresh[i].BonusRemaining != committed[i].BonusRemaining {
 			t.Fatalf("message %d layout changed: regenerate fixtures and update the client", i)
 		}
 	}

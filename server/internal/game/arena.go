@@ -100,6 +100,9 @@ type Bot struct {
 	HasWant        bool
 	WantBoost      bool
 	BoostLockUntil uint64
+	// Disabled bots stay in the roster (and keep their identity) while the
+	// human count temporarily reduces the desired active bot count.
+	Disabled bool
 }
 
 // PhaseStats are average milliseconds per tick phase over the last second.
@@ -117,6 +120,7 @@ type Stats struct {
 	Players          int        `json:"players"`
 	Connected        int        `json:"connected"`
 	Snakes           int        `json:"snakes"`
+	Orbs             int        `json:"orbs"`
 	Food             int        `json:"food"`
 	FoodTarget       int        `json:"foodTarget"`
 	Tick             uint64     `json:"tick"`
@@ -177,6 +181,11 @@ type Arena struct {
 	foodByID         map[uint32]*Food
 	foodGrid         *foodGrid
 	segGrid          *segGrid
+	orbs             []*Orb
+	nextOrbID        uint32
+	orbSegScratch    []segEntry
+	orbBlastScratch  []segEntry
+	bombVictims      map[uint32]bool
 	foodTarget       int
 	maxFood          int
 	foodAlive        int
@@ -240,32 +249,36 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 	}
 	half := cfg.ArenaRadius*arenaMaxRadiusRatio*1.05 + 200
 	a := &Arena{
-		cfg:            cfg,
-		logger:         logger,
-		events:         make(chan Event, 16384),
-		players:        make(map[uint32]*Player, cfg.MaxPlayers),
-		snakes:         make(map[uint32]*Snake, cfg.MaxPlayers+cfg.Bots),
-		bots:           make(map[uint32]*Bot, cfg.Bots),
-		activeProfiles: make(map[uint32]uint32, cfg.MaxPlayers),
-		foodByID:       make(map[uint32]*Food, 32768),
-		foodGrid:       newFoodGrid(400, half),
-		segGrid:        newSegGrid(300, half),
-		rng:            rand.New(rand.NewSource(seed)),
-		deaths:         make(map[uint32]uint32, 64),
-		foodScratch:    make([]*Food, 0, 1024),
-		segScratch:     make([]segEntry, 0, 512),
-		botFoodScratch: make([]*Food, 0, 64),
-		botSegScratch:  make([]segEntry, 0, 64),
-		rankScratch:    make([]*Snake, 0, cfg.MaxPlayers+cfg.Bots),
-		col:            newCollisionScratch(),
-		deathScratch:   newDeathScratch(),
-		startedAt:      time.Now(),
+		cfg:             cfg,
+		logger:          logger,
+		events:          make(chan Event, 16384),
+		players:         make(map[uint32]*Player, cfg.MaxPlayers),
+		snakes:          make(map[uint32]*Snake, cfg.MaxPlayers+cfg.Bots),
+		bots:            make(map[uint32]*Bot, cfg.Bots),
+		activeProfiles:  make(map[uint32]uint32, cfg.MaxPlayers),
+		foodByID:        make(map[uint32]*Food, 32768),
+		foodGrid:        newFoodGrid(400, half),
+		segGrid:         newSegGrid(300, half),
+		rng:             rand.New(rand.NewSource(seed)),
+		deaths:          make(map[uint32]uint32, 64),
+		bombVictims:     make(map[uint32]bool, 16),
+		nextOrbID:       1,
+		orbSegScratch:   make([]segEntry, 0, 64),
+		orbBlastScratch: make([]segEntry, 0, 128),
+		foodScratch:     make([]*Food, 0, 1024),
+		segScratch:      make([]segEntry, 0, 512),
+		botFoodScratch:  make([]*Food, 0, 64),
+		botSegScratch:   make([]segEntry, 0, 64),
+		rankScratch:     make([]*Snake, 0, cfg.MaxPlayers+cfg.Bots),
+		col:             newCollisionScratch(),
+		deathScratch:    newDeathScratch(),
+		startedAt:       time.Now(),
 	}
 	for i := 0; i < a.encoderCount(); i++ {
 		a.encoders = append(a.encoders, newSnapEncoder())
 	}
 	a.snapshotEvery = cfg.SnapshotEvery()
-	a.leaderboardEvery = maxInt(1, cfg.TickRate*rankUpdateSeconds) // UI values refresh every 3s
+	a.leaderboardEvery = maxInt(1, cfg.TickRate*rankUpdateSeconds) // UI values refresh every second
 	// The arena starts at its minimal (half) radius because fewer than 150
 	// players are online; it grows above that as the online count rises.
 	a.arenaRadius = cfg.ArenaRadius * arenaMinRadiusRatio
@@ -297,8 +310,9 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 }
 
 const (
-	// The HUD place/total values refresh every 3 seconds instead of every tick.
-	rankUpdateSeconds = 3
+	// The HUD place/total and leaderboard values refresh every second instead
+	// of every tick.
+	rankUpdateSeconds = 1
 	// Arena radius scaling: 50% of the configured radius up to 150 online,
 	// then linear growth to 120% at MaxPlayers (1000).
 	arenaMinRadiusRatio   = 0.5
@@ -518,6 +532,7 @@ func (a *Arena) updateStats(tickMS float64) {
 		Players:          len(a.players),
 		Connected:        connected,
 		Snakes:           len(a.snakes),
+		Orbs:             a.aliveOrbCount(),
 		Food:             a.foodAlive,
 		FoodTarget:       a.foodTarget,
 		Tick:             a.tick,
@@ -676,13 +691,91 @@ func (a *Arena) indexSnake(s *Snake) {
 	s.bbMin, s.bbMax = lo, hi
 }
 
+// targetBotCount reduces the configured bot roster by 10 for every full 50
+// alive humans above 100:
+//
+//	<=100 humans -> full roster (150)
+//	150 -> 140, 200 -> 130, 300 -> 110, 500 -> 70, ...
+func (a *Arena) targetBotCount() int {
+	if a.cfg.Bots <= 0 {
+		return 0
+	}
+	humans := a.aliveHumanCount()
+	drop := 0
+	if humans > 100 {
+		drop = ((humans - 100) / 50) * 10
+	}
+	n := a.cfg.Bots - drop
+	if n < 0 {
+		n = 0
+	}
+	if n > a.cfg.Bots {
+		n = a.cfg.Bots
+	}
+	return n
+}
+
+func (a *Arena) activeBotCount() int {
+	count := 0
+	for _, b := range a.botList {
+		if b != nil && !b.Disabled {
+			count++
+		}
+	}
+	return count
+}
+
+// syncBotCount enables/disables bots from the fixed roster to match the
+// current human population without recreating identities.
+func (a *Arena) syncBotCount() {
+	if a.cfg.Bots <= 0 {
+		return
+	}
+	target := a.targetBotCount()
+	active := a.activeBotCount()
+	if active > target {
+		need := active - target
+		for i := len(a.botList) - 1; i >= 0 && need > 0; i-- {
+			b := a.botList[i]
+			if b == nil || b.Disabled {
+				continue
+			}
+			b.Disabled = true
+			b.RespawnAt = 0
+			a.removeSnake(b.ID)
+			need--
+		}
+		return
+	}
+	if active < target {
+		need := target - active
+		delay := uint64(0)
+		for _, b := range a.botList {
+			if need == 0 {
+				break
+			}
+			if b == nil || !b.Disabled {
+				continue
+			}
+			b.Disabled = false
+			b.RespawnAt = a.tick + delay
+			delay++
+			need--
+		}
+	}
+}
+
 func (a *Arena) updateBots() {
+	a.syncBotCount()
 	dt := 1.0 / float64(a.cfg.TickRate)
 	minActionTicks := uint64(math.Ceil(float64(a.cfg.TickRate) / botActionsPerSecond))
 	if minActionTicks < 1 {
 		minActionTicks = 1
 	}
 	for _, b := range a.botList {
+		if b.Disabled {
+			continue
+		}
 		s := a.snakes[b.ID]
 		if s == nil {
 			if a.tick >= b.RespawnAt {
@@ -747,12 +840,15 @@ func (a *Arena) step() {
 
 	a.updateBots()
 	// Do not let bots grow into monsters while the server is empty.
-	if len(a.players) == 0 && len(a.bots) > 0 &&
+	if len(a.players) == 0 && a.activeBotCount() > 0 &&
 		a.tick-a.lastHumanTick > uint64(a.cfg.TickRate*60) {
 		for id := range a.bots {
 			a.removeSnake(id)
 		}
 		for _, b := range a.botList {
+			if b.Disabled {
+				continue
+			}
 			b.NextThink = 0
 			a.spawnBotSnake(b)
 		}
@@ -797,6 +893,7 @@ func (a *Arena) step() {
 	for _, s := range a.order {
 		a.indexSnake(s)
 	}
+	a.updateOrbs(dt)
 	tIndex := time.Now()
 
 	a.eatFood()
@@ -806,7 +903,9 @@ func (a *Arena) step() {
 	tFood := time.Now()
 
 	clear(a.deaths)
+	clear(a.bombVictims)
 	a.detectCollisions()
+	a.detectOrbHits()
 	a.expireDisconnected()
 	a.applyDeaths()
 	if a.tick%uint64(a.cfg.TickRate) == 0 {

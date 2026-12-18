@@ -115,6 +115,7 @@ const game = new Game(gameRoot, minimap, {
   onEat: () => audio.eat(),
   onEatRequest: (foodId) => client?.eat(foodId),
   onStopState: (stopRemaining, cooldownRemaining) => ui?.setStopState(stopRemaining, cooldownRemaining),
+  onBonusTimer: (kind, remainingSeconds) => ui?.setBonusTimer(kind, remainingSeconds),
 });
 
 function clearDeathUiTimer(): void {
@@ -126,9 +127,11 @@ function clearDeathUiTimer(): void {
 
 function applyControl(): void {
   const boost = mouseBoost || spaceBoost || arrowUpBoost || touchBoost;
+  const boosting = boost && !!client && ui?.isInGame && !game.isDead;
   client?.setInput(pointerAngle, boost);
   game.setControl(pointerAngle, boost);
-  audio.setBoosting(boost && !!client && ui?.isInGame && !game.isDead);
+  ui?.setBoostActive(!!boosting);
+  audio.setBoosting(!!boosting);
 }
 
 function normalizeAngle(angle: number): number {
@@ -203,6 +206,8 @@ function startKeyboardSteer(): void {
 function requestStop(): void {
   if (!ui?.isInGame || game.isDead) return;
   if (!game.requestStop()) return;
+  audio.slowPress();
+  ui.setStopState(1, 6);
   client?.stop();
 }
 
@@ -226,6 +231,7 @@ function makeClient(): GameClient {
       connecting = false;
       profileStats = { ...self.profile };
       ui.setProfileStats(profileStats);
+      audio.startMusic();
       audio.click();
       if (!readStored('leasy.tutorialSeen')) {
         writeStored('leasy.tutorialSeen', '1');
@@ -234,6 +240,7 @@ function makeClient(): GameClient {
       applyControl();
     },
     onSnapshot(snapshot) {
+      ui?.setOrbCount(snapshot.orbTotal);
       game.applySnapshot(snapshot);
     },
     onLeaderboard(leaderboard) {
@@ -246,6 +253,7 @@ function makeClient(): GameClient {
       // Show where the head hit first, then the summary slightly later.
       game.playDeathImpact(death.killerId);
       game.markDead();
+      ui.setBoostActive(false);
       audio.setBoosting(false);
       audio.death();
       ui.flashDamage();
@@ -267,6 +275,10 @@ function makeClient(): GameClient {
     onRemoteDeath(id) {
       game.playRemoteDeath(id);
     },
+    onOrbBoom(boom) {
+      game.playOrbBlast(boom.x, boom.y, boom.radius);
+      audio.explosion();
+    },
     onPong(rtt) {
       ui.setPing(rtt);
       game.setRoundTripMs(rtt);
@@ -275,7 +287,9 @@ function makeClient(): GameClient {
       if (client === self) client = null;
       connecting = false;
       clearDeathUiTimer();
+      ui?.setBoostActive(false);
       audio.setBoosting(false);
+      audio.stopMusic();
       game.markDead();
       ui.showMenu(message, true);
       void loadRecords();
@@ -285,6 +299,7 @@ function makeClient(): GameClient {
       if (client !== self) return;
       client = null;
       connecting = false;
+      ui?.setBoostActive(false);
       audio.setBoosting(false);
       // Only a live snake is worth resuming; on the death screen show the menu.
       if (retryable && lastPlay && !game.isDead && reconnectAttempt < RECONNECT_DELAYS_MS.length) {
@@ -293,6 +308,7 @@ function makeClient(): GameClient {
       }
       clearDeathUiTimer();
       game.markDead();
+      audio.stopMusic();
       ui.showMenu(reason || 'Connection lost', true);
       void loadRecords();
       void refreshProfile();
@@ -333,6 +349,7 @@ async function reconnect(name: string, skin: number): Promise<void> {
     }
     clearDeathUiTimer();
     game.markDead();
+    audio.stopMusic();
     ui.showMenu(message, true);
     void loadRecords();
     void refreshProfile();
@@ -346,6 +363,7 @@ async function play(name: string, skin: number): Promise<void> {
   clearDeathUiTimer();
   ui.hideDeath();
   audio.ensure();
+  audio.startMusic(true);
   audio.click();
   connecting = true;
   client?.close();
@@ -360,6 +378,7 @@ async function play(name: string, skin: number): Promise<void> {
     if (client === next) client = null;
     connecting = false;
     next.close();
+    audio.stopMusic();
     ui.setConnecting(false);
     ui.showMenu(error instanceof Error ? error.message : 'Could not connect', true);
   }
@@ -368,6 +387,7 @@ async function play(name: string, skin: number): Promise<void> {
 function respawn(): void {
   clearDeathUiTimer();
   audio.ensure();
+  audio.startMusic(true);
   audio.click();
   ui.hideDeath();
   game.markRespawning();
@@ -385,7 +405,9 @@ function exitToMenu(): void {
   clearDeathUiTimer();
   audio.ensure();
   audio.click();
+  ui?.setBoostActive(false);
   audio.setBoosting(false);
+  audio.stopMusic();
   ui.hideDeath();
   client?.close();
   client = null;
@@ -554,14 +576,21 @@ async function boot(): Promise<void> {
       touchBoost = active;
       applyControl();
     },
-    onToggleSound: () => {
+    onToggleSfx: () => {
       audio.ensure();
-      const muted = audio.toggleMuted();
-      ui.setMuted(muted);
-      if (!muted) audio.click();
+      const enabled = audio.toggleSfx();
+      ui.setSfxEnabled(enabled);
+      if (enabled) audio.click();
+    },
+    onToggleMusic: () => {
+      audio.ensure();
+      const enabled = audio.toggleMusic();
+      ui.setMusicEnabled(enabled);
+      if (audio.sfxEnabled) audio.click();
     },
   });
-  ui.setMuted(audio.muted);
+  ui.setSfxEnabled(audio.sfxEnabled);
+  ui.setMusicEnabled(audio.musicEnabled);
 
   profileStats = loadStoredStats();
   ui.setProfileStats(profileStats);

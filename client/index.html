@@ -129,6 +129,7 @@
         <div class="hud-top-left panel">
           <div class="score-head">
             <div class="score-label">LENGTH</div>
+            <div id="orb-count" class="orb-badge">BONUSES 0</div>
             <div id="rank" class="rank-badge">#- / -</div>
           </div>
           <div id="score" class="score">0</div>
@@ -145,12 +146,19 @@
         </div>
 
         <div class="hud-bottom-right">
-          <div id="stop-indicator" class="stop-indicator ready" aria-live="polite">RMB · SLOW</div>
-          <button id="sound-btn" class="sound-btn" type="button" aria-label="Sound">🔊</button>
-          <div id="ping" class="ping">— ms</div>
+          <div id="stop-indicator" class="stop-indicator ready" aria-live="polite">SLOW</div>
+          <div class="hud-audio">
+            <button id="sound-btn" class="sound-btn" type="button" aria-label="Toggle sound effects">SFX</button>
+            <button id="music-btn" class="sound-btn" type="button" aria-label="Toggle music">MUS</button>
+          </div>
+          <div id="ping" class="ping">- ms</div>
           <button id="boost-btn" class="boost-btn" type="button">BOOST</button>
         </div>
 
+        <div id="bonus-timer" class="bonus-timer hidden" aria-live="polite">
+          <span id="bonus-timer-label">SPEED +20%</span>
+          <b id="bonus-timer-value">10.0s</b>
+        </div>
       </div>
 
       <div id="menu" class="overlay">
@@ -184,12 +192,15 @@
 
           <button id="play" class="play-btn" type="button" disabled>PLAY</button>
           <div id="menu-status" class="menu-status">Loading…</div>
-          <button id="menu-sound" class="sound-toggle" type="button">SOUND: ON</button>
+          <div class="sound-toggles">
+            <button id="menu-sound" class="sound-toggle" type="button">SFX: ON</button>
+            <button id="menu-music" class="sound-toggle" type="button">MUSIC: ON</button>
+          </div>
           <div class="controls">
-            <span>Move &mdash; mouse / finger / &larr; &rarr;</span>
-            <span>Boost &mdash; LMB / Space / &uarr;</span>
-            <span>Slow &mdash; RMB / &darr;</span>
-            <span>Emotes &mdash; 1&ndash;9, 0</span>
+            <span>Move — mouse / Left-Right</span>
+            <span>Boost — LMB / Space / Up</span>
+            <span>Slow — RMB / Down</span>
+            <span>Emotes — 0-9</span>
           </div>
 
           <details class="records">

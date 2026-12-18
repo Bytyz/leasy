@@ -1,19 +1,39 @@
-// Tiny procedural sound engine: no audio assets, works offline.
+// Any .ogg file dropped into ../assets/music is picked up automatically.
+const MUSIC_TRACKS = Object.values(
+  import.meta.glob('../assets/music/*.ogg', {
+    eager: true,
+    query: '?url',
+    import: 'default',
+  }) as Record<string, string>,
+);
+const MUSIC_VOLUME = 0.25;
+const MUSIC_FADE_MS = 700;
+
+// Tiny sound engine: procedural SFX plus random background OGG music.
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private boostGain: GainNode | null = null;
   private boostSource: AudioBufferSourceNode | null = null;
+  private music: HTMLAudioElement | null = null;
+  private musicFadeTimer: number | null = null;
+  private lastTrackIndex = -1;
   private boosting = false;
   private lastEat = 0;
 
-  muted = false;
+  sfxEnabled = true;
+  musicEnabled = true;
 
   constructor() {
     try {
-      this.muted = localStorage.getItem('leasy.muted') === '1';
+      const legacyMuted = localStorage.getItem('leasy.muted') === '1';
+      const sfx = localStorage.getItem('leasy.sfxEnabled');
+      const music = localStorage.getItem('leasy.musicEnabled');
+      this.sfxEnabled = sfx === null ? !legacyMuted : sfx === '1';
+      this.musicEnabled = music === null ? !legacyMuted : music === '1';
     } catch {
-      this.muted = false;
+      this.sfxEnabled = true;
+      this.musicEnabled = true;
     }
   }
 
@@ -26,7 +46,7 @@ export class AudioManager {
       const Ctor = window.AudioContext;
       const ctx = new Ctor();
       const master = ctx.createGain();
-      master.gain.value = this.muted ? 0 : 0.5;
+      master.gain.value = this.sfxEnabled ? 0.5 : 0;
       master.connect(ctx.destination);
       this.ctx = ctx;
       this.master = master;
@@ -36,25 +56,178 @@ export class AudioManager {
     }
   }
 
-  setMuted(muted: boolean): void {
-    this.muted = muted;
+  setSfxEnabled(enabled: boolean): void {
+    this.sfxEnabled = enabled;
     try {
-      localStorage.setItem('leasy.muted', muted ? '1' : '0');
+      localStorage.setItem('leasy.sfxEnabled', enabled ? '1' : '0');
     } catch {
       // ignore
     }
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(muted ? 0 : 0.5, this.ctx.currentTime, 0.03);
+      this.master.gain.setTargetAtTime(enabled ? 0.5 : 0, this.ctx.currentTime, 0.03);
     }
   }
 
-  toggleMuted(): boolean {
-    this.setMuted(!this.muted);
-    return this.muted;
+  toggleSfx(): boolean {
+    this.setSfxEnabled(!this.sfxEnabled);
+    return this.sfxEnabled;
+  }
+
+  setMusicEnabled(enabled: boolean): void {
+    this.musicEnabled = enabled;
+    try {
+      localStorage.setItem('leasy.musicEnabled', enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    if (this.music) this.music.muted = !enabled;
+  }
+
+  toggleMusic(): boolean {
+    this.setMusicEnabled(!this.musicEnabled);
+    return this.musicEnabled;
+  }
+
+  /**
+   * Picks a random OGG track and loops it softly during gameplay.
+   * restart=true is used at the start of a new round (including respawn) and
+   * forces a fresh random selection, avoiding the same track twice in a row.
+   */
+  startMusic(restart = false): void {
+    if (MUSIC_TRACKS.length === 0) return;
+    if (this.music && !this.music.paused && !restart) return;
+    if (this.musicFadeTimer !== null) {
+      window.clearInterval(this.musicFadeTimer);
+      this.musicFadeTimer = null;
+    }
+    if (this.music) {
+      this.music.pause();
+      this.music = null;
+    }
+    let index = Math.floor(Math.random() * MUSIC_TRACKS.length);
+    if (MUSIC_TRACKS.length > 1 && index === this.lastTrackIndex) {
+      index = (index + 1 + Math.floor(Math.random() * (MUSIC_TRACKS.length - 1))) % MUSIC_TRACKS.length;
+    }
+    this.lastTrackIndex = index;
+    const track = MUSIC_TRACKS[index]!;
+    const el = new Audio(track);
+    el.loop = true;
+    el.preload = 'auto';
+    el.volume = 0;
+    el.muted = !this.musicEnabled;
+    this.music = el;
+    el.addEventListener('error', () => {
+      if (this.music === el) this.music = null;
+    });
+    const playing = el.play();
+    if (!playing) return;
+    void playing
+      .then(() => {
+        if (this.music === el) this.fadeMusicIn(el);
+      })
+      .catch(() => {
+        if (this.music === el) this.music = null;
+      });
+  }
+
+  /** Fades the background track out and stops it. */
+  stopMusic(): void {
+    if (this.musicFadeTimer !== null) {
+      window.clearInterval(this.musicFadeTimer);
+      this.musicFadeTimer = null;
+    }
+    const el = this.music;
+    this.music = null;
+    if (!el) return;
+    const from = el.volume;
+    const start = performance.now();
+    const timer = window.setInterval(() => {
+      const t = Math.min(1, (performance.now() - start) / 400);
+      el.volume = Math.max(0, from * (1 - t));
+      if (t >= 1) {
+        window.clearInterval(timer);
+        el.pause();
+      }
+    }, 30);
+  }
+
+  private fadeMusicIn(el: HTMLAudioElement): void {
+    const start = performance.now();
+    this.musicFadeTimer = window.setInterval(() => {
+      if (this.music !== el) {
+        if (this.musicFadeTimer !== null) window.clearInterval(this.musicFadeTimer);
+        this.musicFadeTimer = null;
+        return;
+      }
+      const t = Math.min(1, (performance.now() - start) / MUSIC_FADE_MS);
+      el.volume = MUSIC_VOLUME * t;
+      if (t >= 1 && this.musicFadeTimer !== null) {
+        window.clearInterval(this.musicFadeTimer);
+        this.musicFadeTimer = null;
+      }
+    }, 30);
   }
 
   click(): void {
     this.blip(320, 0.035, 0.04, 'square');
+  }
+
+  /** Deep low thump + noisy blast for a bomb orb explosion. */
+  explosion(): void {
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+
+    // Low pressure wave.
+    const low = ctx.createOscillator();
+    low.type = 'sine';
+    low.frequency.setValueAtTime(105, t);
+    low.frequency.exponentialRampToValueAtTime(32, t + 0.5);
+    const lowGain = ctx.createGain();
+    lowGain.gain.setValueAtTime(0.0001, t);
+    lowGain.gain.exponentialRampToValueAtTime(0.24, t + 0.02);
+    lowGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.62);
+    low.connect(lowGain);
+    lowGain.connect(this.master);
+    low.start(t);
+    low.stop(t + 0.66);
+
+    // Filtered noise burst.
+    const noise = ctx.createBufferSource();
+    const len = Math.max(1, Math.floor(ctx.sampleRate * 0.5));
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1400, t);
+    filter.frequency.exponentialRampToValueAtTime(130, t + 0.5);
+    filter.Q.value = 0.8;
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, t);
+    noiseGain.gain.exponentialRampToValueAtTime(0.19, t + 0.012);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.52);
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(this.master);
+    noise.start(t);
+    noise.stop(t + 0.55);
+
+    // Short bright crack on top.
+    const crack = ctx.createOscillator();
+    crack.type = 'triangle';
+    crack.frequency.setValueAtTime(900, t);
+    crack.frequency.exponentialRampToValueAtTime(180, t + 0.1);
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.0001, t);
+    crackGain.gain.exponentialRampToValueAtTime(0.09, t + 0.008);
+    crackGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+    crack.connect(crackGain);
+    crackGain.connect(this.master);
+    crack.start(t);
+    crack.stop(t + 0.15);
   }
 
   eat(): void {
@@ -62,6 +235,74 @@ export class AudioManager {
     if (now - this.lastEat < 45) return;
     this.lastEat = now;
     this.blip(540 + Math.random() * 280, 0.07, 0.09, 'sine');
+  }
+
+  /** Rising chirp + airy whoosh when boost is engaged (~0.55s). */
+  boostPress(): void {
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(190, t);
+    osc.frequency.exponentialRampToValueAtTime(620, t + 0.3);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.12, t + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.045, t + 0.24);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.56);
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.6);
+
+    const noise = ctx.createBufferSource();
+    const len = Math.max(1, Math.floor(ctx.sampleRate * 0.42));
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(480, t);
+    filter.frequency.exponentialRampToValueAtTime(1450, t + 0.38);
+    filter.Q.value = 0.9;
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, t);
+    noiseGain.gain.exponentialRampToValueAtTime(0.055, t + 0.04);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.46);
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(this.master);
+    noise.start(t);
+    noise.stop(t + 0.5);
+  }
+
+  /** Soft descending tone when the slow ability is pressed (~0.65s). */
+  slowPress(): void {
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(460, t);
+    osc.frequency.exponentialRampToValueAtTime(130, t + 0.6);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1000, t);
+    filter.frequency.exponentialRampToValueAtTime(300, t + 0.6);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.11, t + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.04, t + 0.35);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.66);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.7);
   }
 
   death(): void {
@@ -150,6 +391,7 @@ export class AudioManager {
       }
     }
     this.boostGain.gain.setTargetAtTime(0.055, this.ctx.currentTime, 0.06);
+    this.boostPress();
   }
 
   private blip(freq: number, length: number, volume: number, type: OscillatorType): void {

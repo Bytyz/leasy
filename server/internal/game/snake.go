@@ -19,7 +19,11 @@ type Snake struct {
 	Boost       bool
 	Boosting    bool
 	Speed       float64
-	Segments    []Vec2
+	// SpeedBonusKind/SpeedBonusUntil hold the timed orb speed modifier
+	// (0 = none, 1 = +20% base speed, 2 = -20% base speed).
+	SpeedBonusKind  uint8
+	SpeedBonusUntil uint64
+	Segments        []Vec2
 	// BodyLen is the smoothed total spine length along Trail. It eases toward
 	// bodyLengthForMass(Mass) so sudden mass gains grow the tail gradually.
 	BodyLen float64
@@ -99,6 +103,9 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 			s.Mass -= drain
 			s.BoostAccum += drain
 		}
+	}
+	if factor := a.snakeSpeedFactor(s); factor != 1 {
+		targetSpeed += (factor - 1) * a.cfg.BaseSpeed
 	}
 	// RMB slow: all movement (base or boost) is half speed for 1 second.
 	// Boost stays active and keeps draining mass if the player holds LMB.

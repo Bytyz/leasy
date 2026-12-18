@@ -2,7 +2,7 @@
 // protocol/PROTOCOL.md.
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 7;
 
 export const Msg = {
   Input: 0x01,
@@ -19,6 +19,7 @@ export const Msg = {
   Pong: 0x85,
   Error: 0x86,
   RemoteDeath: 0x87,
+  OrbBoom: 0x88,
 } as const;
 
 export const FlagBoost = 1 << 0;
@@ -28,6 +29,9 @@ export const FlagStopped = 1 << 2;
 export const FlagIdentity = 1 << 3;
 /** The snake record carries a u8 emote id after the optional identity. */
 export const FlagEmote = 1 << 4;
+/** Active orb speed bonus: +20% / -20% of base speed. */
+export const FlagSpeedUp = 1 << 5;
+export const FlagSpeedDown = 1 << 6;
 /** Snapshot header flag: drop every known pellet before applying adds. */
 export const SnapFoodReset = 1 << 0;
 
@@ -77,6 +81,8 @@ export interface SnakeState {
   boost: boolean;
   self: boolean;
   stopped: boolean;
+  speedUp: boolean;
+  speedDown: boolean;
   skin: number;
   mass: number;
   head: Point;
@@ -101,6 +107,13 @@ export interface FoodUpdate {
   value: number;
 }
 
+export interface OrbState {
+  id: number;
+  x: number;
+  y: number;
+  type: number;
+}
+
 export interface Snapshot {
   type: 'snapshot';
   tick: number;
@@ -110,6 +123,8 @@ export interface Snapshot {
   stopRemaining: number;
   /** Remaining RMB slow cooldown in seconds (counts from activation). */
   stopCooldown: number;
+  /** Remaining active orb speed bonus time in seconds (0 = none). */
+  bonusRemaining: number;
   /** 1-based current place among all alive snakes (humans + bots). */
   rank: number;
   /** Total alive snakes in the arena, including bots. */
@@ -120,6 +135,9 @@ export interface Snapshot {
   foodAdds: FoodState[];
   foodRemoves: number[];
   foodUpdates: FoodUpdate[];
+  orbs: OrbState[];
+  /** Total alive orbs on the whole map (not only the visible ones). */
+  orbTotal: number;
 }
 
 export interface LeaderboardEntry {
@@ -152,6 +170,13 @@ export interface RemoteDeath {
   id: number;
 }
 
+export interface OrbBoom {
+  type: 'orbBoom';
+  x: number;
+  y: number;
+  radius: number;
+}
+
 export interface Pong {
   type: 'pong';
   clientTime: number;
@@ -170,6 +195,7 @@ export type ServerMessage =
   | Death
   | RemoteDeath
   | Pong
+  | OrbBoom
   | ErrorMessage;
 
 class Reader {
@@ -299,6 +325,7 @@ export function decodeServerMessage(
       const playRadius = r.f32();
       const stopRemaining = r.f32();
       const stopCooldown = r.f32();
+      const bonusRemaining = r.f32();
       const rank = r.u16();
       const total = r.u16();
       const headerFlags = r.u8();
@@ -335,6 +362,8 @@ export function decodeServerMessage(
           boost: (flags & FlagBoost) !== 0,
           self: (flags & FlagSelf) !== 0,
           stopped: (flags & FlagStopped) !== 0,
+          speedUp: (flags & FlagSpeedUp) !== 0,
+          speedDown: (flags & FlagSpeedDown) !== 0,
           skin,
           mass,
           head: { x: dequantize(hx, arenaRadius), y: dequantize(hy, arenaRadius) },
@@ -366,6 +395,17 @@ export function decodeServerMessage(
       for (let i = 0; i < updateCount; i++) {
         foodUpdates.push({ id: r.u32(), value: r.u16() / 10 });
       }
+      const orbCount = r.u16();
+      const orbs: OrbState[] = [];
+      for (let i = 0; i < orbCount; i++) {
+        orbs.push({
+          id: r.u32(),
+          x: dequantize(r.u16(), arenaRadius),
+          y: dequantize(r.u16(), arenaRadius),
+          type: r.u8(),
+        });
+      }
+      const orbTotal = r.u16();
       return {
         type: 'snapshot',
         tick,
@@ -373,6 +413,7 @@ export function decodeServerMessage(
         playRadius,
         stopRemaining,
         stopCooldown,
+        bonusRemaining,
         rank,
         total,
         foodReset: (headerFlags & SnapFoodReset) !== 0,
@@ -380,6 +421,8 @@ export function decodeServerMessage(
         foodAdds,
         foodRemoves,
         foodUpdates,
+        orbs,
+        orbTotal,
       };
     }
     case Msg.Leaderboard: {
@@ -416,6 +459,8 @@ export function decodeServerMessage(
     }
     case Msg.RemoteDeath:
       return { type: 'remoteDeath', id: r.u32() };
+    case Msg.OrbBoom:
+      return { type: 'orbBoom', x: r.f32(), y: r.f32(), radius: r.f32() };
     case Msg.Pong:
       return { type: 'pong', clientTime: r.f64() };
     case Msg.Error:

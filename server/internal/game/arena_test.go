@@ -215,16 +215,39 @@ func TestSimplifyBodyPreservesBends(t *testing.T) {
 	}
 }
 
+func TestHeadOnWinChanceByMassRatio(t *testing.T) {
+	cases := []struct {
+		name       string
+		firstMass  float64
+		secondMass float64
+		want       float64
+	}{
+		{name: "equal", firstMass: 30, secondMass: 30, want: 0.5},
+		{name: "up to x5 is even", firstMass: 150, secondMass: 30, want: 0.5},
+		{name: "x20 gives 2:1", firstMass: 600, secondMass: 30, want: 2.0 / 3.0},
+		{name: "x50 gives 3:1", firstMass: 1500, secondMass: 30, want: 0.75},
+		{name: "above x50 capped at 3:1", firstMass: 3000, secondMass: 30, want: 0.75},
+		{name: "reverse x20", firstMass: 30, secondMass: 600, want: 1.0 / 3.0},
+		{name: "between x5 and x20", firstMass: 375, secondMass: 30, want: 0.5 + (2.0/3.0-0.5)*0.5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := headOnWinChance(tc.firstMass, tc.secondMass); math.Abs(got-tc.want) > 1e-9 {
+				t.Fatalf("headOnWinChance(%v, %v) = %v, want %v", tc.firstMass, tc.secondMass, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 	cases := []struct {
-		name     string
-		mass1    float64
-		mass2    float64
-		winnerID uint32
+		name  string
+		mass1 float64
+		mass2 float64
 	}{
-		{name: "heavier first snake wins", mass1: 200, mass2: 30, winnerID: 1},
-		{name: "heavier second snake wins", mass1: 30, mass2: 200, winnerID: 2},
-		{name: "equal mass tie broken by lower id", mass1: 30, mass2: 30, winnerID: 1},
+		{name: "heavier first", mass1: 200, mass2: 30},
+		{name: "heavier second", mass1: 30, mass2: 200},
+		{name: "equal mass", mass1: 30, mass2: 30},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -251,9 +274,16 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 			a.detectCollisions()
 			a.applyDeaths()
 
-			loserID := uint32(3) - tc.winnerID
-			if len(a.snakes) != 1 || a.snakes[tc.winnerID] == nil {
-				t.Fatalf("alive snakes = %d, want only winner %d", len(a.snakes), tc.winnerID)
+			if len(a.snakes) != 1 {
+				t.Fatalf("alive snakes = %d, want exactly one winner", len(a.snakes))
+			}
+			winnerID := uint32(1)
+			if a.snakes[2] != nil {
+				winnerID = 2
+			}
+			loserID := uint32(3) - winnerID
+			if winnerID != 1 && winnerID != 2 {
+				t.Fatalf("winner = %d, want 1 or 2", winnerID)
 			}
 			if a.players[loserID].Alive {
 				t.Fatalf("loser %d is still alive", loserID)
@@ -263,9 +293,8 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 			if loserID == 2 {
 				loserConn, winnerConn = conn2, conn1
 			}
-
 			wantName := "One"
-			if tc.winnerID == 2 {
+			if winnerID == 2 {
 				wantName = "Two"
 			}
 			var killerID uint32
@@ -283,8 +312,8 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 					}
 				}
 			}
-			if !sawDeath || killerID != tc.winnerID {
-				t.Fatalf("loser death killer = %d (saw=%v), want %d", killerID, sawDeath, tc.winnerID)
+			if !sawDeath || killerID != winnerID {
+				t.Fatalf("loser death killer = %d (saw=%v), want %d", killerID, sawDeath, winnerID)
 			}
 
 			sawPop := false
@@ -521,6 +550,98 @@ func TestBotRoster(t *testing.T) {
 		if counts[d] != 50 {
 			t.Fatalf("%s bots = %d, want 50", d, counts[d])
 		}
+	}
+}
+
+func TestTargetBotCountScaling(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Bots = 150
+	cfg.MaxPlayers = 1000
+	a := &Arena{cfg: cfg, players: make(map[uint32]*Player)}
+	cases := []struct {
+		humans int
+		want   int
+	}{
+		{0, 150},
+		{100, 150},
+		{149, 150},
+		{150, 140},
+		{199, 140},
+		{200, 130},
+		{249, 130},
+		{250, 120},
+		{299, 120},
+		{300, 110},
+		{349, 110},
+		{350, 100},
+		{400, 90},
+		{450, 80},
+		{500, 70},
+		{550, 60},
+		{600, 50},
+		{650, 40},
+		{700, 30},
+		{750, 20},
+		{800, 10},
+		{849, 10},
+		{850, 0},
+		{1000, 0},
+	}
+	for _, tc := range cases {
+		clear(a.players)
+		for i := 0; i < tc.humans; i++ {
+			id := uint32(i + 1)
+			a.players[id] = &Player{ID: id, Alive: true}
+		}
+		if got := a.targetBotCount(); got != tc.want {
+			t.Fatalf("targetBotCount(%d humans) = %d, want %d", tc.humans, got, tc.want)
+		}
+	}
+}
+
+func TestSyncBotCountDisablesAndRestoresBots(t *testing.T) {
+	cfg := testConfig()
+	cfg.Bots = 5
+	cfg.MaxPlayers = 200
+	a := NewArena(cfg, nil)
+	if got := a.activeBotCount(); got != 5 {
+		t.Fatalf("initial active bots = %d, want 5", got)
+	}
+	for i := 0; i < 150; i++ {
+		id := uint32(1000 + i)
+		a.players[id] = &Player{ID: id, Alive: true}
+	}
+	// 150 humans, base 5 bots: formula drops 10, clamped to 0.
+	a.syncBotCount()
+	if got := a.activeBotCount(); got != 0 {
+		t.Fatalf("active bots with 150 humans = %d, want 0", got)
+	}
+	for _, b := range a.botList {
+		if a.snakes[b.ID] != nil {
+			t.Fatalf("disabled bot %d still has a snake", b.ID)
+		}
+	}
+
+	for i := 100; i < 150; i++ {
+		delete(a.players, uint32(1000+i))
+	}
+	a.tick = 1000
+	a.syncBotCount()
+	if got := a.activeBotCount(); got != 5 {
+		t.Fatalf("active bots with 100 humans = %d, want 5", got)
+	}
+	for i := 0; i < 10; i++ {
+		a.tick++
+		a.updateBots()
+	}
+	botSnakes := 0
+	for _, b := range a.botList {
+		if a.snakes[b.ID] != nil {
+			botSnakes++
+		}
+	}
+	if botSnakes != 5 {
+		t.Fatalf("restored bot snakes = %d, want 5", botSnakes)
 	}
 }
 

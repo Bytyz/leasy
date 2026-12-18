@@ -2,7 +2,7 @@
 // generated sync functions with non-eval equivalents so a strict CSP works).
 import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
-import type { FoodState, LeaderboardEntry, Point, Snapshot, Welcome } from '../net/protocol';
+import type { FoodState, LeaderboardEntry, OrbState, Point, Snapshot, Welcome } from '../net/protocol';
 import { FOOD_COLORS, foodDisplayColor, skinAt } from './config';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
 import { RemoteSnake, SnapshotClock } from './remote';
@@ -14,6 +14,7 @@ export interface GameCallbacks {
   onEat(): void;
   onEatRequest(foodId: number): void;
   onStopState(stopRemaining: number, cooldownRemaining: number): void;
+  onBonusTimer(kind: 'speed' | 'slow' | null, remainingSeconds: number): void;
 }
 
 interface EmoteView {
@@ -35,6 +36,24 @@ interface PopEffect {
   center: Point;
   radius: number;
   color: number;
+  start: number;
+}
+
+interface OrbVisual {
+  id: number;
+  type: number;
+  sprite: Sprite;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  phase: number;
+}
+
+interface BlastEffect {
+  x: number;
+  y: number;
+  radius: number;
   start: number;
 }
 
@@ -97,6 +116,30 @@ function foodCoreRadius(value: number): number {
 
 const FOOD_TEXTURE_SIZE = 128;
 const FOOD_GLINT_TEXTURE_SIZE = 64;
+const ORB_RADIUS = 15; // must match server orbRadius (50% larger than 10)
+const ORB_TEXTURE_SIZE = 128;
+const ORB_SCALE = ORB_RADIUS / (ORB_TEXTURE_SIZE / 2);
+const BLAST_DURATION_MS = 520;
+const ORB_STYLES = [
+  {
+    ball: ['rgba(255,243,205,0.96)', 'rgba(255,166,92,0.72)', 'rgba(126,40,30,0.7)', 'rgba(38,12,18,0.93)'],
+    edge: 'rgba(255,190,110,0.9)',
+    glow: 'rgba(255,205,120,0.85)',
+    emoji: '💣',
+  },
+  {
+    ball: ['rgba(236,255,214,0.96)', 'rgba(120,238,190,0.72)', 'rgba(20,104,92,0.7)', 'rgba(8,32,38,0.93)'],
+    edge: 'rgba(145,255,220,0.9)',
+    glow: 'rgba(160,255,225,0.85)',
+    emoji: '⚡',
+  },
+  {
+    ball: ['rgba(224,244,255,0.96)', 'rgba(122,176,255,0.72)', 'rgba(34,65,138,0.7)', 'rgba(12,20,48,0.93)'],
+    edge: 'rgba(155,205,255,0.9)',
+    glow: 'rgba(170,215,255,0.85)',
+    emoji: '🐌',
+  },
+] as const;
 // Removed/expired pellets fade their opacity to zero before disposal.
 const FOOD_FADE_MS = 420;
 // Visual suction starts this far (world units) beyond normal eat reach so the
@@ -158,6 +201,7 @@ export class Game {
   // in one batch and all additive sparkles in another (no per-food batch
   // switches).
   private foodGlintLayer = new Container();
+  private orbLayer = new Container();
   private snakeLayer = new Container();
   private fxLayer = new Container();
   private fxGfx = new Graphics();
@@ -181,6 +225,10 @@ export class Game {
   private stopSnapshotAt = 0;
   private stopGateUntil = 0;
   private lastStopState = '';
+  private speedBonusFactor = 1;
+  private bonusKind: 'speed' | 'slow' | null = null;
+  private bonusUntil = 0;
+  private lastBonusShown = '';
 
   private predicted: PredictedSnake | null = null;
   private ownView!: SnakeRibbon;
@@ -195,6 +243,9 @@ export class Game {
   private roundTripMs = 0;
   private foodTextures = new Map<number, Texture>();
   private foodGlintTexture: Texture | null = null;
+  private orbTextures = new Map<number, Texture>();
+  private orbVisuals = new Map<number, OrbVisual>();
+  private blasts: BlastEffect[] = [];
   private foodSprites = new Map<number, Sprite>();
   private foodVisuals = new Map<number, FoodVisual>();
   private fadingFoods = new Set<FoodVisual>();
@@ -247,6 +298,7 @@ export class Game {
       this.arenaDecor,
       this.foodLayer,
       this.foodGlintLayer,
+      this.orbLayer,
       this.snakeLayer,
       this.fxLayer,
       this.borderLayer,
@@ -268,6 +320,9 @@ export class Game {
       this.foodTextures.set(color, this.createFoodTexture(color));
     }
     this.foodGlintTexture = this.createFoodGlintTexture();
+    for (let type = 0; type < ORB_STYLES.length; type++) {
+      this.orbTextures.set(type, this.createOrbTexture(type));
+    }
     await this.loadEmoteTextures();
     this.ownEmote = this.createEmoteView();
     this.app.ticker.add(() => this.frame(Math.min(this.app.ticker.deltaMS / 1000, 0.25)));
@@ -476,6 +531,54 @@ export class Game {
     return Texture.from(canvas);
   }
 
+  private createOrbTexture(type: number): Texture {
+    const style = ORB_STYLES[type] ?? ORB_STYLES[0];
+    const size = ORB_TEXTURE_SIZE;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const c = size / 2;
+      const R = c - 3;
+      const ball = ctx.createRadialGradient(c - R * 0.28, c - R * 0.3, R * 0.05, c, c, R);
+      ball.addColorStop(0, style.ball[0]);
+      ball.addColorStop(0.25, style.ball[1]);
+      ball.addColorStop(0.68, style.ball[2]);
+      ball.addColorStop(0.92, style.ball[3]);
+      ball.addColorStop(1, style.edge.replace(/[\d.]+\)$/, '0.12)'));
+      ctx.fillStyle = ball;
+      ctx.beginPath();
+      ctx.arc(c, c, R, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = style.edge;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(c, c, R * 0.92, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255,255,255,0.24)';
+      ctx.beginPath();
+      ctx.ellipse(c - R * 0.34, c - R * 0.42, R * 0.28, R * 0.16, -0.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      // Reset the fill from the translucent highlight above: color emoji glyphs
+      // inherit the canvas alpha, so it must be fully opaque to be visible.
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = style.glow;
+      ctx.shadowBlur = 4;
+      ctx.font = '92px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(style.emoji, c, c + 4);
+      ctx.restore();
+    }
+    return Texture.from(canvas);
+  }
+
   reset(welcome: Welcome): void {
     this.welcome = welcome;
     this.cfg = predictionConfig(welcome);
@@ -489,6 +592,11 @@ export class Game {
     this.stopSnapshotAt = performance.now();
     this.stopGateUntil = 0;
     this.lastStopState = '';
+    this.speedBonusFactor = 1;
+    this.bonusKind = null;
+    this.bonusUntil = 0;
+    this.lastBonusShown = '';
+    this.callbacks.onBonusTimer(null, 0);
     this.predicted = null;
     this.fixedAccumulator = 0;
     this.headHistory = [];
@@ -497,6 +605,7 @@ export class Game {
     this.cameraInitialized = false;
     this.impact = null;
     this.pops = [];
+    this.blasts = [];
     this.highlightId = 0;
     this.highlightUntil = 0;
     this.fxGfx.clear();
@@ -508,6 +617,7 @@ export class Game {
     this.lastRank = -1;
     this.lastTotal = -1;
     this.clearFood();
+    this.clearOrbs();
     this.clearRemotes();
     this.hideEmote(this.ownEmote);
     this.ownView.hide();
@@ -688,8 +798,20 @@ export class Game {
       visual.orbitRadius = 0.4 + baseSize * (0.055 + seed01(food.id, 2) * 0.05);
       if (!visual.collecting) visual.collectScale = baseScale;
     }
+    this.applyOrbs(snapshot.orbs);
 
     if (selfSnap) {
+      this.speedBonusFactor = selfSnap.speedUp ? 1.2 : selfSnap.speedDown ? 0.8 : 1;
+      const bonusKind: 'speed' | 'slow' | null = selfSnap.speedUp ? 'speed' : selfSnap.speedDown ? 'slow' : null;
+      if (bonusKind !== this.bonusKind) {
+        this.bonusKind = bonusKind;
+        this.bonusUntil = 0;
+      }
+      if (bonusKind) {
+        // Authoritative remaining time: collecting the same bonus again
+        // restarts the countdown from the full 10 seconds.
+        this.bonusUntil = now + Math.max(0, snapshot.bonusRemaining) * 1000;
+      }
       if (this.ownEmote) this.applyEmote(this.ownEmote, selfSnap.emote, now);
       const score = Math.round(selfSnap.mass * 10);
       const previousMass = this.predicted?.mass ?? 0;
@@ -770,6 +892,12 @@ export class Game {
     this.dead = true;
     this.predicted = null;
     this.headHistory = [];
+    this.bonusKind = null;
+    this.bonusUntil = 0;
+    if (this.lastBonusShown !== '') {
+      this.lastBonusShown = '';
+      this.callbacks.onBonusTimer(null, 0);
+    }
     for (const id of this.eatRequestedAt.keys()) {
       const sprite = this.foodSprites.get(id);
       if (sprite) sprite.visible = true;
@@ -797,7 +925,13 @@ export class Game {
     this.stopSnapshotAt = performance.now();
     this.stopGateUntil = 0;
     this.lastStopState = '';
+    this.speedBonusFactor = 1;
+    this.bonusKind = null;
+    this.bonusUntil = 0;
+    this.lastBonusShown = '';
+    this.callbacks.onBonusTimer(null, 0);
     this.pops = [];
+    this.blasts = [];
     this.fxGfx.clear();
     this.fixedAccumulator = 0;
     this.zoom = this.targetZoomForMass(this.welcome?.startMass ?? 30);
@@ -819,7 +953,7 @@ export class Game {
   private emitStopState(): void {
     const key =
       this.stopRemaining > 0.05
-        ? `s${this.stopRemaining.toFixed(1)}`
+        ? `s${this.stopCooldownRemaining.toFixed(1)}`
         : this.stopCooldownRemaining > 0.05
           ? `c${this.stopCooldownRemaining.toFixed(1)}`
           : 'ready';
@@ -882,6 +1016,45 @@ export class Game {
     this.fxGfx.clear();
     this.drawImpact(now);
     this.drawPops(now);
+    this.drawBlasts(now);
+  }
+
+  private drawBlasts(now: number): void {
+    if (this.blasts.length === 0) return;
+    let write = 0;
+    for (const blast of this.blasts) {
+      const elapsed = now - blast.start;
+      if (elapsed >= BLAST_DURATION_MS) continue;
+      this.blasts[write++] = blast;
+      const t = elapsed / BLAST_DURATION_MS;
+      const ease = 1 - (1 - t) * (1 - t);
+      const ringR = blast.radius * (0.25 + 0.8 * ease);
+      const fade = 1 - t;
+      this.fxGfx.circle(blast.x, blast.y, ringR).stroke({
+        width: Math.max(1.5, blast.radius * 0.12 * fade),
+        color: 0xffb347,
+        alpha: fade * 0.9,
+      });
+      this.fxGfx.circle(blast.x, blast.y, ringR * 0.72).stroke({
+        width: Math.max(1, blast.radius * 0.065 * fade),
+        color: 0xfff0b8,
+        alpha: fade * 0.8,
+      });
+      this.fxGfx.circle(blast.x, blast.y, ringR * 0.52).fill({
+        color: 0xff8a3d,
+        alpha: fade * fade * 0.3,
+      });
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + 0.35;
+        const r0 = blast.radius * (0.28 + 0.72 * ease);
+        const r1 = r0 + blast.radius * 0.2 * fade;
+        this.fxGfx
+          .moveTo(blast.x + Math.cos(ang) * r0, blast.y + Math.sin(ang) * r0)
+          .lineTo(blast.x + Math.cos(ang) * r1, blast.y + Math.sin(ang) * r1)
+          .stroke({ width: Math.max(1, blast.radius * 0.035 * fade), color: 0xffd166, alpha: fade * 0.85 });
+      }
+    }
+    this.blasts.length = write;
   }
 
   private drawPops(now: number): void {
@@ -1048,12 +1221,28 @@ export class Game {
     this.stopRemaining = Math.max(0, this.stopSnapshotRemaining - stopElapsed);
     this.stopCooldownRemaining = Math.max(0, this.stopSnapshotCooldown - stopElapsed);
     this.emitStopState();
+    if (this.bonusKind) {
+      const remaining = Math.max(0, (this.bonusUntil - now) / 1000);
+      if (remaining > 0) {
+        const key = `${this.bonusKind}:${remaining.toFixed(1)}`;
+        if (key !== this.lastBonusShown) {
+          this.lastBonusShown = key;
+          this.callbacks.onBonusTimer(this.bonusKind, remaining);
+        }
+      } else if (this.lastBonusShown !== '') {
+        this.lastBonusShown = '';
+        this.callbacks.onBonusTimer(null, 0);
+      }
+    } else if (this.lastBonusShown !== '') {
+      this.lastBonusShown = '';
+      this.callbacks.onBonusTimer(null, 0);
+    }
     const slowed = this.stopRemaining > 0;
     if (this.predicted && !this.dead) {
       this.fixedAccumulator += dt;
       let steps = 0;
       while (this.fixedAccumulator >= FIXED_STEP && steps < MAX_FIXED_STEPS) {
-        this.predicted.update(FIXED_STEP, this.controlAngle, this.controlBoost, slowed);
+        this.predicted.update(FIXED_STEP, this.controlAngle, this.controlBoost, slowed, this.speedBonusFactor);
         this.fixedAccumulator -= FIXED_STEP;
         steps++;
       }
@@ -1135,8 +1324,69 @@ export class Game {
     }
 
     this.animateFood(now);
+    this.animateOrbs(now, dt);
     this.drawFx(now);
     this.updateMinimap(now, false);
+  }
+
+  private applyOrbs(orbs: OrbState[]): void {
+    const seen = new Set<number>();
+    for (const orb of orbs) {
+      seen.add(orb.id);
+      const texture = this.orbTextures.get(orb.type) ?? this.orbTextures.get(0);
+      let visual = this.orbVisuals.get(orb.id);
+      if (!visual) {
+        if (!texture) continue;
+        const sprite = new Sprite(texture);
+        sprite.anchor.set(0.5);
+        sprite.scale.set(ORB_SCALE);
+        sprite.position.set(orb.x, orb.y);
+        this.orbLayer.addChild(sprite);
+        visual = {
+          id: orb.id,
+          type: orb.type,
+          sprite,
+          x: orb.x,
+          y: orb.y,
+          targetX: orb.x,
+          targetY: orb.y,
+          phase: seed01(orb.id, 31) * Math.PI * 2,
+        };
+        this.orbVisuals.set(orb.id, visual);
+      } else {
+        if (visual.type !== orb.type && texture) {
+          visual.type = orb.type;
+          visual.sprite.texture = texture;
+        }
+        visual.targetX = orb.x;
+        visual.targetY = orb.y;
+      }
+    }
+    for (const [id, visual] of this.orbVisuals) {
+      if (!seen.has(id)) {
+        visual.sprite.destroy();
+        this.orbVisuals.delete(id);
+      }
+    }
+  }
+
+  private animateOrbs(now: number, dt: number): void {
+    if (this.orbVisuals.size === 0) return;
+    const follow = 1 - Math.exp(-dt * 30);
+    const t = now * 0.001;
+    for (const visual of this.orbVisuals.values()) {
+      visual.x += (visual.targetX - visual.x) * follow;
+      visual.y += (visual.targetY - visual.y) * follow;
+      const pulse = 1 + 0.045 * Math.sin(t * 3.6 + visual.phase);
+      visual.sprite.position.set(visual.x, visual.y);
+      visual.sprite.scale.set(ORB_SCALE * pulse);
+      visual.sprite.rotation = Math.sin(t * 1.8 + visual.phase * 0.7) * 0.08;
+    }
+  }
+
+  playOrbBlast(x: number, y: number, radius: number): void {
+    this.blasts.push({ x, y, radius, start: performance.now() });
+    if (this.blasts.length > 16) this.blasts.splice(0, this.blasts.length - 16);
   }
 
   private animateFood(now: number): void {
@@ -1511,6 +1761,12 @@ export class Game {
     this.foodVisuals.clear();
     this.foodInfo.clear();
     this.eatRequestedAt.clear();
+  }
+
+  private clearOrbs(): void {
+    for (const visual of this.orbVisuals.values()) visual.sprite.destroy();
+    this.orbVisuals.clear();
+    this.blasts = [];
   }
 
   private clearRemotes(): void {

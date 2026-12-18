@@ -46,15 +46,25 @@ type decodedSnake struct {
 	points   int
 }
 
+type decodedOrb struct {
+	id  uint32
+	x   uint16
+	y   uint16
+	typ uint8
+}
+
 type decodedSnapshot struct {
-	flags     uint8
-	rank      uint16
-	total     uint16
-	snakes    []decodedSnake
-	adds      []uint32
-	addValues map[uint32]uint16
-	removes   []uint32
-	updates   []foodRef
+	flags          uint8
+	rank           uint16
+	total          uint16
+	bonusRemaining float32
+	snakes         []decodedSnake
+	adds           []uint32
+	addValues      map[uint32]uint16
+	removes        []uint32
+	updates        []foodRef
+	orbs           []decodedOrb
+	orbTotal       uint16
 }
 
 func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
@@ -68,7 +78,9 @@ func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
 	r.F32()
 	r.F32()
 	r.F32()
+	bonusRemaining := r.F32()
 	var out decodedSnapshot
+	out.bonusRemaining = bonusRemaining
 	out.rank = r.U16()
 	out.total = r.U16()
 	out.flags = r.U8()
@@ -116,6 +128,11 @@ func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
 	for i := 0; i < ups; i++ {
 		out.updates = append(out.updates, foodRef{id: r.U32(), value: r.U16()})
 	}
+	orbCount := int(r.U16())
+	for i := 0; i < orbCount; i++ {
+		out.orbs = append(out.orbs, decodedOrb{id: r.U32(), x: r.U16(), y: r.U16(), typ: r.U8()})
+	}
+	out.orbTotal = r.U16()
 	if r.Remaining() != 0 {
 		t.Fatalf("snapshot has %d trailing bytes", r.Remaining())
 	}
@@ -236,7 +253,7 @@ func TestSnapshotRankAndTotalIncludeBots(t *testing.T) {
 	}
 }
 
-func TestRankRefreshesEveryThreeSeconds(t *testing.T) {
+func TestRankRefreshesEverySecond(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	conn := &fakeConn{}
 	joinPlayer(a, 1, 0, conn)
@@ -247,18 +264,18 @@ func TestRankRefreshesEveryThreeSeconds(t *testing.T) {
 	if a.snakes[1].Rank != 1 || a.snakes[2].Rank != 2 {
 		t.Fatalf("initial ranks = %d/%d, want 1/2", a.snakes[1].Rank, a.snakes[2].Rank)
 	}
-	// Masses swap, but cached ranks must not change before the 3-second tick.
+	// Masses swap, but cached ranks must not change before the 1-second tick.
 	a.snakes[1].Mass = 10
 	a.snakes[2].Mass = 500
 	a.tick = 1
 	a.step() // tick 2
 	if a.snakes[1].Rank != 1 || a.snakes[2].Rank != 2 {
-		t.Fatalf("ranks updated before 3s interval: %d/%d", a.snakes[1].Rank, a.snakes[2].Rank)
+		t.Fatalf("ranks updated before 1s interval: %d/%d", a.snakes[1].Rank, a.snakes[2].Rank)
 	}
 	a.tick = uint64(a.cfg.TickRate*rankUpdateSeconds) - 1
-	a.step() // tick 90 = 3s
+	a.step() // tick 30 = 1s
 	if a.snakes[1].Rank != 2 || a.snakes[2].Rank != 1 {
-		t.Fatalf("ranks after 3s = %d/%d, want 2/1", a.snakes[1].Rank, a.snakes[2].Rank)
+		t.Fatalf("ranks after 1s = %d/%d, want 2/1", a.snakes[1].Rank, a.snakes[2].Rank)
 	}
 	a.sendSnapshot(a.players[1])
 	snap := lastSnapshot(t, conn)

@@ -122,6 +122,14 @@ body {
   white-space: nowrap;
 }
 
+.orb-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--mint);
+  white-space: nowrap;
+}
+
 .score-label,
 .panel-title {
   font-size: 10px;
@@ -151,6 +159,8 @@ body {
   right: 18px;
   width: 230px;
   padding: 12px 14px 10px;
+  /* In-game leaderboard panel is 50% transparent. */
+  background: rgba(9, 15, 28, 0.5);
 }
 
 .leaderboard {
@@ -225,6 +235,11 @@ body {
   gap: 10px;
 }
 
+.hud-audio {
+  display: flex;
+  gap: 6px;
+}
+
 .sound-btn {
   pointer-events: auto;
   width: 34px;
@@ -233,10 +248,18 @@ body {
   border: 1px solid var(--panel-border);
   background: rgba(8, 14, 26, 0.66);
   color: var(--text);
-  font-size: 15px;
+  font: inherit;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
   line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
+}
+
+.sound-btn.off {
+  opacity: 0.45;
+  color: var(--muted);
 }
 
 .sound-btn:hover {
@@ -306,12 +329,60 @@ body {
   cursor: pointer;
   touch-action: none;
   box-shadow: 0 0 24px rgba(255, 166, 80, 0.12);
+  transition:
+    transform 90ms ease,
+    background 120ms ease,
+    box-shadow 120ms ease,
+    color 120ms ease,
+    filter 120ms ease;
+}
+
+.bonus-timer {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 209, 102, 0.45);
+  background: rgba(8, 14, 26, 0.72);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+.bonus-timer.speed {
+  border-color: rgba(92, 226, 178, 0.65);
+  color: #d8fff2;
+}
+
+.bonus-timer.slow {
+  border-color: rgba(140, 170, 255, 0.65);
+  color: #e1ebff;
+}
+
+.bonus-timer b {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: #ffd166;
 }
 
 .boost-btn:active,
 .boost-btn.active {
-  transform: scale(0.95);
-  background: radial-gradient(circle at 35% 30%, rgba(255, 232, 166, 0.55), rgba(255, 120, 80, 0.25));
+  transform: scale(0.92);
+  background: radial-gradient(circle at 35% 30%, rgba(255, 245, 205, 0.82), rgba(255, 130, 76, 0.48));
+  color: #fff8e3;
+  filter: brightness(1.12);
+  box-shadow:
+    0 0 0 4px rgba(255, 209, 102, 0.16),
+    0 0 34px rgba(255, 166, 80, 0.44),
+    inset 0 0 14px rgba(255, 236, 180, 0.24);
 }
 
 .overlay {
@@ -706,8 +777,14 @@ h1 span {
   text-align: left;
 }
 
-.sound-toggle {
+.sound-toggles {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
   margin-top: 12px;
+}
+
+.sound-toggle {
   padding: 7px 12px;
   border-radius: 999px;
   border: 1px solid rgba(134, 165, 215, 0.18);
@@ -945,6 +1022,12 @@ h1 span {
   .boost-btn {
     width: 72px;
     height: 72px;
+  }
+
+  .bonus-timer {
+    bottom: 126px;
+    padding: 6px 11px;
+    font-size: 10px;
   }
 
   .skin-slider {

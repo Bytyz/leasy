@@ -27,6 +27,11 @@ interface FixtureFoodUpdate {
   value: number;
 }
 
+interface FixtureOrb {
+  id: number;
+  type: number;
+}
+
 interface FixtureMsg {
   kind: string;
   data: string;
@@ -39,6 +44,12 @@ interface FixtureMsg {
   adds?: number[];
   removes?: number[];
   updates?: FixtureFoodUpdate[];
+  orbs?: FixtureOrb[];
+  orbTotal?: number;
+  bonusRemaining?: number;
+  x?: number;
+  y?: number;
+  radius?: number;
 }
 
 const fixtures = JSON.parse(
@@ -65,6 +76,14 @@ test('client decoder matches server fixtures', () => {
       assert.equal(msg.protocolVersion, PROTOCOL_VERSION, 'client and server protocol versions differ');
       continue;
     }
+    if (fx.kind === 'orbBoom') {
+      assert.equal(msg.type, 'orbBoom');
+      if (msg.type !== 'orbBoom') continue;
+      assert.ok(Math.abs(msg.x - (fx.x ?? 0)) < 1e-4);
+      assert.ok(Math.abs(msg.y - (fx.y ?? 0)) < 1e-4);
+      assert.ok(Math.abs(msg.radius - (fx.radius ?? 0)) < 1e-4);
+      continue;
+    }
     assert.equal(msg.type, 'snapshot');
     if (msg.type !== 'snapshot') continue;
     assert.equal(msg.foodReset, fx.foodReset ?? false, `fixture ${i} foodReset`);
@@ -81,6 +100,16 @@ test('client decoder matches server fixtures', () => {
       msg.foodUpdates.map((u) => ({ id: u.id, value: Math.round(u.value * 10) })),
       fx.updates ?? [],
       `fixture ${i} food updates`,
+    );
+    assert.deepEqual(
+      msg.orbs.map((o) => ({ id: o.id, type: o.type })),
+      fx.orbs ?? [],
+      `fixture ${i} orbs`,
+    );
+    assert.equal(msg.orbTotal, fx.orbTotal ?? 0, `fixture ${i} orbTotal`);
+    assert.ok(
+      Math.abs(msg.bonusRemaining - (fx.bonusRemaining ?? 0)) < 1e-4,
+      `fixture ${i} bonusRemaining`,
     );
   }
 });

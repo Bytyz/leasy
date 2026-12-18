@@ -41,6 +41,7 @@ type snapEncoder struct {
 	removes []uint32
 	updates []foodRef
 	refs    []foodRef
+	orbs    []*Orb
 	lod     lodScratch
 
 	sent, bytes, dropped, resyncs uint64
@@ -61,6 +62,7 @@ func newSnapEncoder() *snapEncoder {
 		removes: make([]uint32, 0, 512),
 		updates: make([]foodRef, 0, 64),
 		refs:    make([]foodRef, 0, 64),
+		orbs:    make([]*Orb, 0, 32),
 	}
 }
 
@@ -182,13 +184,16 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 		enc.resyncs++
 	}
 
-	var stopRemaining, stopCooldown float64
+	var stopRemaining, stopCooldown, bonusRemaining float64
 	if self != nil {
 		if a.snakeSlowed(self) {
 			stopRemaining = float64(self.StopUntil-a.tick+1) / float64(a.cfg.TickRate)
 		}
 		if self.StopReadyAt > a.tick {
 			stopCooldown = float64(self.StopReadyAt-a.tick) / float64(a.cfg.TickRate)
+		}
+		if a.tick < self.SpeedBonusUntil {
+			bonusRemaining = float64(self.SpeedBonusUntil-a.tick) / float64(a.cfg.TickRate)
 		}
 	}
 
@@ -199,6 +204,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	enc.adds = enc.adds[:0]
 	enc.removes = enc.removes[:0]
 	enc.updates = enc.updates[:0]
+	enc.orbs = enc.orbs[:0]
 	enc.cand = enc.cand[:0]
 	if alive {
 		// While dead the food diff is left untouched: the client keeps a frozen
@@ -213,6 +219,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	w.F32(float32(a.arenaRadius))
 	w.F32(float32(stopRemaining))
 	w.F32(float32(stopCooldown))
+	w.F32(float32(bonusRemaining))
 	rank := uint16(0)
 	if alive && self != nil {
 		rank = self.Rank
@@ -251,6 +258,28 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 		w.U16(u.value)
 	}
 
+	if alive && self != nil {
+		limit := viewR + orbRadius
+		limit2 := limit * limit
+		for _, o := range a.orbs {
+			if o == nil || !o.Alive {
+				continue
+			}
+			dx, dy := o.Pos.X-self.Head.X, o.Pos.Y-self.Head.Y
+			if dx*dx+dy*dy <= limit2 {
+				enc.orbs = append(enc.orbs, o)
+			}
+		}
+	}
+	w.U16(uint16(len(enc.orbs)))
+	for _, o := range enc.orbs {
+		w.U32(o.ID)
+		w.U16(protocol.Quantize(o.Pos.X, radius))
+		w.U16(protocol.Quantize(o.Pos.Y, radius))
+		w.U8(o.Type)
+	}
+	w.U16(uint16(a.aliveOrbCount()))
+
 	// Forget identities of snakes not seen for a while so the map stays small.
 	if p.snapCount%64 == 0 {
 		for id, k := range p.known {
@@ -274,6 +303,14 @@ func (a *Arena) writeSnake(w *protocol.Writer, p *Player, s *Snake, pts []uint16
 	}
 	if a.snakeSlowed(s) {
 		flags |= protocol.FlagStopped
+	}
+	if a.tick < s.SpeedBonusUntil {
+		switch s.SpeedBonusKind {
+		case orbSpeedBonusKindUp:
+			flags |= protocol.FlagSpeedUp
+		case orbSpeedBonusKindDown:
+			flags |= protocol.FlagSpeedDown
+		}
 	}
 	if s.EmoteUntil > a.tick {
 		flags |= protocol.FlagEmote
@@ -491,6 +528,14 @@ func (a *Arena) encodeWelcome(p *Player, s *Snake) []byte {
 	// for coordinate quantization).
 	w.F32(float32(a.arenaRadius))
 	w.U8(protocol.ProtocolVersion)
+	return w.B
+}
+
+func (a *Arena) encodeOrbBoom(center Vec2, radius float64) []byte {
+	w := protocol.NewCap(protocol.MsgOrbBoom, 16)
+	w.F32(float32(center.X))
+	w.F32(float32(center.Y))
+	w.F32(float32(radius))
 	return w.B
 }
 

@@ -1,8 +1,8 @@
 import { SKINS, cssColor, skinIndexAt } from './game/config';
 import type { LeaderboardEntry } from './net/protocol';
 
-// All in-game HUD values refresh together once every 3 seconds.
-const UI_VALUE_REFRESH_MS = 3000;
+// All in-game HUD values refresh together once every second.
+const UI_VALUE_REFRESH_MS = 1000;
 // The very first values after entering a game can appear promptly.
 const UI_INITIAL_VALUE_WINDOW_MS = 600;
 
@@ -11,7 +11,8 @@ export interface UIHandlers {
   onRespawn(): void;
   onExitToMenu(): void;
   onBoostChange(active: boolean): void;
-  onToggleSound(): void;
+  onToggleSfx(): void;
+  onToggleMusic(): void;
 }
 
 export interface ProfileStats {
@@ -63,6 +64,7 @@ export class UI {
   private menuStatus = byId<HTMLDivElement>('menu-status');
   private scoreEl = byId<HTMLDivElement>('score');
   private rankEl = byId<HTMLDivElement>('rank');
+  private orbCountEl = byId<HTMLDivElement>('orb-count');
   private massEl = byId<HTMLDivElement>('mass');
   private leaderboardEl = byId<HTMLOListElement>('leaderboard');
   private pingEl = byId<HTMLDivElement>('ping');
@@ -74,8 +76,13 @@ export class UI {
   private damageEl = byId<HTMLDivElement>('damage');
   private boostButton = byId<HTMLButtonElement>('boost-btn');
   private stopIndicator = byId<HTMLDivElement>('stop-indicator');
+  private bonusTimerEl = byId<HTMLDivElement>('bonus-timer');
+  private bonusTimerLabel = byId<HTMLSpanElement>('bonus-timer-label');
+  private bonusTimerValue = byId<HTMLElement>('bonus-timer-value');
   private soundButton = byId<HTMLButtonElement>('sound-btn');
+  private musicButton = byId<HTMLButtonElement>('music-btn');
   private menuSoundButton = byId<HTMLButtonElement>('menu-sound');
+  private menuMusicButton = byId<HTMLButtonElement>('menu-music');
   private bestScoreEl = byId<HTMLElement>('best-score');
   private gamesEl = byId<HTMLElement>('games-count');
   private killsEl = byId<HTMLElement>('kills-count');
@@ -83,9 +90,9 @@ export class UI {
 
   private pendingScore: { score: number; mass: number } | null = null;
   private pendingRank: { rank: number; total: number } | null = null;
+  private pendingOrbCount: number | null = null;
   private pendingLeaderboard: { entries: LeaderboardEntry[]; selfId: number } | null = null;
   private pendingPing: number | null = null;
-  private pendingStop: { stopRemaining: number; cooldownRemaining: number } | null = null;
   private valueTimer: number | null = null;
   private initialValueUntil = 0;
 
@@ -118,16 +125,15 @@ export class UI {
     this.deathMenuButton.addEventListener('click', () => {
       this.handlers.onExitToMenu();
     });
-    const toggleSound = () => this.handlers.onToggleSound();
-    this.soundButton.addEventListener('click', toggleSound);
-    this.menuSoundButton.addEventListener('click', toggleSound);
+    this.soundButton.addEventListener('click', () => this.handlers.onToggleSfx());
+    this.menuSoundButton.addEventListener('click', () => this.handlers.onToggleSfx());
+    this.musicButton.addEventListener('click', () => this.handlers.onToggleMusic());
+    this.menuMusicButton.addEventListener('click', () => this.handlers.onToggleMusic());
     this.boostButton.addEventListener('pointerdown', (event) => {
       event.preventDefault();
-      this.boostButton.classList.add('active');
       this.handlers.onBoostChange(true);
     });
     const release = () => {
-      this.boostButton.classList.remove('active');
       this.handlers.onBoostChange(false);
     };
     this.boostButton.addEventListener('pointerup', release);
@@ -291,6 +297,11 @@ export class UI {
     this.queueValueUpdate();
   }
 
+  setOrbCount(count: number): void {
+    this.pendingOrbCount = Math.max(0, Math.floor(count));
+    this.queueValueUpdate();
+  }
+
   private queueValueUpdate(): void {
     if (!this.inGame || performance.now() < this.initialValueUntil) {
       this.flushValueUpdates();
@@ -309,6 +320,10 @@ export class UI {
       this.pendingRank = null;
       this.rankEl.textContent = rank >= 1 && total >= 1 ? `#${rank} / ${total}` : '#- / -';
     }
+    if (this.pendingOrbCount !== null) {
+      this.orbCountEl.textContent = `BONUSES ${this.pendingOrbCount}`;
+      this.pendingOrbCount = null;
+    }
     if (this.pendingLeaderboard) {
       const { entries, selfId } = this.pendingLeaderboard;
       this.pendingLeaderboard = null;
@@ -320,11 +335,6 @@ export class UI {
       this.pingEl.textContent = `${Math.round(ms)} ms`;
       this.pingEl.classList.toggle('bad', ms > 150);
     }
-    if (this.pendingStop) {
-      const { stopRemaining, cooldownRemaining } = this.pendingStop;
-      this.pendingStop = null;
-      this.applyStopState(stopRemaining, cooldownRemaining);
-    }
   }
 
   private stopValueUpdates(): void {
@@ -334,9 +344,9 @@ export class UI {
     }
     this.pendingScore = null;
     this.pendingRank = null;
+    this.pendingOrbCount = null;
     this.pendingLeaderboard = null;
     this.pendingPing = null;
-    this.pendingStop = null;
     this.initialValueUntil = 0;
   }
 
@@ -419,37 +429,55 @@ export class UI {
     this.queueValueUpdate();
   }
 
-  setStopState(stopRemaining: number, cooldownRemaining: number): void {
-    this.pendingStop = { stopRemaining, cooldownRemaining };
-    this.queueValueUpdate();
+  /** Boost/slow controls update immediately, never via the 1s HUD batch. */
+  setBoostActive(active: boolean): void {
+    this.boostButton.classList.toggle('active', active);
   }
 
-  private applyStopState(stopRemaining: number, cooldownRemaining: number): void {
-    let state: 'ready' | 'active' | 'cooldown' = 'ready';
-    let text = 'RMB · SLOW';
-    if (stopRemaining > 0.05) {
-      state = 'active';
-      text = `SLOWED ${stopRemaining.toFixed(1)}s`;
-    } else if (cooldownRemaining > 0.05) {
-      state = 'cooldown';
-      text = `SLOW ${cooldownRemaining.toFixed(1)}s`;
+  setBonusTimer(kind: 'speed' | 'slow' | null, remainingSeconds: number): void {
+    if (!kind || remainingSeconds <= 0) {
+      this.bonusTimerEl.classList.add('hidden');
+      this.bonusTimerEl.classList.remove('speed', 'slow');
+      return;
     }
-    this.stopIndicator.textContent = text;
+    this.bonusTimerEl.classList.remove('hidden', 'speed', 'slow');
+    this.bonusTimerEl.classList.add(kind);
+    this.bonusTimerLabel.textContent = kind === 'speed' ? 'SPEED +20%' : 'SLOW -20%';
+    this.bonusTimerValue.textContent = `${Math.max(0, remainingSeconds).toFixed(1)}s`;
+  }
+
+  setStopState(stopRemaining: number, cooldownRemaining: number): void {
+    let state: 'ready' | 'active' | 'cooldown' = 'ready';
+    if (stopRemaining > 0.05) state = 'active';
+    else if (cooldownRemaining > 0.05) state = 'cooldown';
+    const remaining = Math.max(0, cooldownRemaining);
+    this.stopIndicator.textContent = state === 'ready' ? 'SLOW' : `cool ${remaining.toFixed(1)}s`;
     this.stopIndicator.classList.remove('ready', 'active', 'cooldown');
     this.stopIndicator.classList.add(state);
   }
 
-  setMuted(muted: boolean): void {
-    this.soundButton.textContent = muted ? '🔇' : '🔊';
-    this.menuSoundButton.textContent = muted ? 'SOUND: OFF' : 'SOUND: ON';
-    this.soundButton.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
+  setSfxEnabled(enabled: boolean): void {
+    this.soundButton.classList.toggle('off', !enabled);
+    this.soundButton.setAttribute('aria-pressed', String(enabled));
+    this.soundButton.setAttribute('aria-label', enabled ? 'Mute sound effects' : 'Unmute sound effects');
+    this.menuSoundButton.textContent = enabled ? 'SFX: ON' : 'SFX: OFF';
+  }
+
+  setMusicEnabled(enabled: boolean): void {
+    this.musicButton.classList.toggle('off', !enabled);
+    this.musicButton.setAttribute('aria-pressed', String(enabled));
+    this.musicButton.setAttribute('aria-label', enabled ? 'Mute music' : 'Unmute music');
+    this.menuMusicButton.textContent = enabled ? 'MUSIC: ON' : 'MUSIC: OFF';
   }
 
   showDeath(score: number, bestScore: number, newRecord: boolean, killerName: string, rank: number): void {
     this.deathScore.textContent = score.toLocaleString('en-US');
-    this.deathReason.textContent = killerName
-      ? `You crashed into ${killerName}`
-      : 'You hit the arena border';
+    this.deathReason.textContent =
+      killerName === 'Boom-shakalaka!'
+        ? 'Boom-shakalaka!'
+        : killerName
+          ? `You crashed into ${killerName}`
+          : 'You hit the arena border';
     this.deathRecord.textContent = newRecord
       ? 'NEW RECORD!'
       : `Best: ${bestScore.toLocaleString('en-US')}`;

@@ -1,6 +1,9 @@
 package game
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // collisionScratch holds per-tick maps reused across ticks (no allocations in
 // the steady state).
@@ -136,21 +139,48 @@ func (a *Arena) detectCollisions() {
 			if len(c.members) < 2 {
 				continue
 			}
-			winner := uint32(0)
+			// Resolve the head-on cluster with mass-dependent odds. Sort
+			// heaviest first (ID as a stable order for equal mass), then run
+			// pairwise duels: the current candidate survives with the odds
+			// given by headOnWinChance, otherwise the challenger advances.
+			slices.SortFunc(c.members, func(x, y uint32) int {
+				sx, sy := a.snakes[x], a.snakes[y]
+				switch {
+				case sx == nil && sy == nil:
+					return 0
+				case sx == nil:
+					return 1
+				case sy == nil:
+					return -1
+				case sx.Mass > sy.Mass:
+					return -1
+				case sx.Mass < sy.Mass:
+					return 1
+				case x < y:
+					return -1
+				case x > y:
+					return 1
+				}
+				return 0
+			})
 			var w *Snake
 			for _, id := range c.members {
 				s := a.snakes[id]
 				if s == nil {
 					continue
 				}
-				if w == nil || s.Mass > w.Mass || (s.Mass == w.Mass && s.ID < winner) {
-					winner = id
+				if w == nil {
+					w = s
+					continue
+				}
+				if a.rng.Float64() >= headOnWinChance(w.Mass, s.Mass) {
 					w = s
 				}
 			}
 			if w == nil {
 				continue
 			}
+			winner := w.ID
 			for _, id := range c.members {
 				c.clusterOf[id] = clusterIndex
 				c.clusterWinner[id] = winner
@@ -187,6 +217,53 @@ func (a *Arena) detectCollisions() {
 			}
 		}
 	}
+}
+
+// headOnWinChance returns the probability that the first snake wins a head-on
+// collision against the second one. Odds depend on the mass ratio:
+//
+//	ratio <= 5   -> 1:1 (50%)
+//	ratio 20     -> 2:1 (66.7%)
+//	ratio >= 50  -> 3:1 (75%)
+//
+// Between the anchor points the chance changes linearly; below x5 and above
+// x50 it is clamped to 1:1 and 3:1 respectively.
+func headOnWinChance(firstMass, secondMass float64) float64 {
+	if firstMass <= 0 && secondMass <= 0 {
+		return 0.5
+	}
+	if firstMass <= 0 {
+		return 0
+	}
+	if secondMass <= 0 {
+		return 1
+	}
+	if firstMass == secondMass {
+		return 0.5
+	}
+	firstStronger := firstMass > secondMass
+	stronger, weaker := firstMass, secondMass
+	if !firstStronger {
+		stronger, weaker = secondMass, firstMass
+	}
+	ratio := stronger / weaker
+	p := 0.5
+	switch {
+	case ratio <= 5:
+		p = 0.5
+	case ratio < 20:
+		t := (ratio - 5) / (20 - 5)
+		p = 0.5 + (2.0/3.0-0.5)*t
+	case ratio < 50:
+		t := (ratio - 20) / (50 - 20)
+		p = 2.0/3.0 + (3.0/4.0-2.0/3.0)*t
+	default:
+		p = 0.75
+	}
+	if firstStronger {
+		return p
+	}
+	return 1 - p
 }
 
 // trackBestRanks records the best leaderboard position each snake reached.
@@ -287,6 +364,10 @@ func (a *Arena) applyDeaths() {
 			p.DiedAt = a.tick
 			p.DeathScore = score
 			p.DeathPos = s.Head
+			killerLabel := ds.killerNames[killerID]
+			if a.bombVictims[victimID] {
+				killerLabel = bombDeathReason
+			}
 			newRecord := false
 			if p.ProfileID != 0 && a.statsSink != nil {
 				newRecord = score > p.BestScore
@@ -308,7 +389,7 @@ func (a *Arena) applyDeaths() {
 				best = score
 			}
 			if p.Conn != nil {
-				msg := a.encodeDeath(victimID, killerID, score, best, newRecord, ds.killerNames[killerID], ds.ranks[victimID])
+				msg := a.encodeDeath(victimID, killerID, score, best, newRecord, killerLabel, ds.ranks[victimID])
 				if !p.Conn.TrySend(msg) {
 					conn := p.Conn
 					a.disconnectPlayer(p)

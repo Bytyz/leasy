@@ -39,7 +39,7 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 5
+const ProtocolVersion = 7
 
 // Client -> server message types.
 const (
@@ -64,6 +64,8 @@ const (
 	MsgPong        = 0x85
 	MsgError       = 0x86
 	MsgRemoteDeath = 0x87
+	// MsgOrbBoom: [0x88][f32 x][f32 y][f32 blastRadius].
+	MsgOrbBoom = 0x88
 )
 
 // Error codes.
@@ -86,6 +88,9 @@ const (
 	FlagIdentity = 1 << 3
 	// FlagEmote: the record carries a u8 emote id after the optional identity.
 	FlagEmote = 1 << 4
+	// FlagSpeedUp / FlagSpeedDown: active orb speed bonus (+/-20% base speed).
+	FlagSpeedUp   = 1 << 5
+	FlagSpeedDown = 1 << 6
 )
 
 // Snapshot header flags.

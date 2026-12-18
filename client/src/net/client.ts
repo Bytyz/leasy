@@ -12,6 +12,7 @@ import {
   type Death,
   type IdentityCache,
   type Leaderboard,
+  type OrbBoom,
   type Snapshot,
   type Welcome,
 } from './protocol';
@@ -22,6 +23,7 @@ export interface NetCallbacks {
   onLeaderboard(leaderboard: Leaderboard): void;
   onDeath(death: Death): void;
   onRemoteDeath(id: number): void;
+  onOrbBoom(boom: OrbBoom): void;
   onPong(rtt: number): void;
   onError(message: string): void;
   /** retryable: the socket dropped unexpectedly and reconnecting may help. */
@@ -202,6 +204,9 @@ export class GameClient {
         break;
       case 'remoteDeath':
         this.callbacks.onRemoteDeath(message.id);
+        break;
+      case 'orbBoom':
+        this.callbacks.onOrbBoom(message);
         break;
       case 'pong':
         this.callbacks.onPong(performance.now() - message.clientTime);

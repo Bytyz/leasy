@@ -151,7 +151,7 @@ export class PredictedSnake {
   }
 
   /** One fixed simulation step. */
-  update(dt: number, targetAngle: number, wantBoost: boolean, slowed = false): void {
+  update(dt: number, targetAngle: number, wantBoost: boolean, slowed = false, speedFactor = 1): void {
     const targetLen = this.targetBodyLength();
     this.bodyLen = smoothBodyLength(this.bodyLen, targetLen, dt);
     const diff = angleDelta(this.angle, targetAngle);
@@ -163,6 +163,7 @@ export class PredictedSnake {
     const boosting = wantBoost && this.mass > this.cfg.minBoostMass;
     // RMB slow: movement (base or boost) is halved for 1 second on the server.
     let targetSpeed = boosting ? this.cfg.boostSpeed : this.cfg.baseSpeed;
+    if (speedFactor !== 1) targetSpeed += (speedFactor - 1) * this.cfg.baseSpeed;
     if (slowed) targetSpeed *= 0.5;
     if (this.speed <= 0) this.speed = this.cfg.baseSpeed;
     this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-dt * SPEED_RESPONSE_RATE));
