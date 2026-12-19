@@ -42,6 +42,8 @@ export const FlagSpeedDown = 1 << 6;
 export const FlagProtected = 1 << 7;
 /** Invisibility bonus is active (98% transparent). */
 export const FlagInvisible = 1 << 8;
+/** Control inversion bonus is active (show the 💫 icon above the head). */
+export const FlagInverted = 1 << 9;
 /** Snapshot header flag: drop every known pellet before applying adds. */
 export const SnapFoodReset = 1 << 0;
 
@@ -95,6 +97,7 @@ export interface SnakeState {
   speedDown: boolean;
   protected: boolean;
   invisible: boolean;
+  inverted: boolean;
   skin: number;
   mass: number;
   head: Point;
@@ -420,6 +423,7 @@ export function decodeServerMessage(
           speedDown: (flags & FlagSpeedDown) !== 0,
           protected: (flags & FlagProtected) !== 0,
           invisible: (flags & FlagInvisible) !== 0,
+          inverted: (flags & FlagInverted) !== 0,
           skin,
           mass,
           head: { x: dequantize(hx, arenaRadius), y: dequantize(hy, arenaRadius) },

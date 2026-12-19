@@ -141,6 +141,9 @@ func (s *Snake) Score() uint32 {
 // head's travelled path at a fixed spacing: this avoids the classic "tail
 // stuck then snapped" artifact of a segment-follows-segment chain.
 func (a *Arena) moveSnake(s *Snake, dt float64) {
+	if s.Mass > maxSnakeMass {
+		s.Mass = maxSnakeMass
+	}
 	if s.ReversePending {
 		if a.tick < s.ReverseStopUntil {
 			// Hold the old pose while clients animate the head moving along
@@ -325,6 +328,9 @@ func (s *Snake) trimTrail(maxLen float64) {
 func (a *Arena) newSnake(id uint32, name string, skin uint8, isBot bool, pos Vec2, angle float64, mass float64) *Snake {
 	if mass < a.cfg.StartMass {
 		mass = a.cfg.StartMass
+	}
+	if mass > maxSnakeMass {
+		mass = maxSnakeMass
 	}
 	segments := a.segmentCountForMass(mass)
 	spacing := a.spacingForMass(mass)

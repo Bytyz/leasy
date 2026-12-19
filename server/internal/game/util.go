@@ -121,6 +121,14 @@ func turnTowardPlayer(current, target float64, vel *float64, maxRate, dt float64
 	return normalizeAngle(current + *vel*dt)
 }
 
+const (
+	// maxSnakeMass caps both snake length (HUD length = mass * 10, so 50,000)
+	// and growth beyond which food/cake no longer increase mass. Radius and
+	// segment count are additionally capped at maxBodyRadius and MaxSegments.
+	maxSnakeMass   = 5000.0
+	maxSnakeLength = maxSnakeMass * 10
+)
+
 func radiusForMass(cfg Config, mass float64) float64 {
 	if mass < 0 {
 		mass = 0

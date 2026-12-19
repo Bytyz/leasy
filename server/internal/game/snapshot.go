@@ -365,6 +365,9 @@ func (a *Arena) writeSnake(w *protocol.Writer, p *Player, s *Snake, pts []uint16
 	if a.tick < s.InvisUntil {
 		flags |= protocol.FlagInvisible
 	}
+	if a.tick < s.InvertUntil {
+		flags |= protocol.FlagInverted
+	}
 	if s.EmoteUntil > a.tick {
 		flags |= protocol.FlagEmote
 	}

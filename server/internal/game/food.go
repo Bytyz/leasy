@@ -89,7 +89,12 @@ func (a *Arena) consumeFood(s *Snake, f *Food) bool {
 		return false
 	}
 	a.removeFood(f)
-	s.Mass += f.Value
+	if s.Mass < maxSnakeMass {
+		s.Mass += f.Value
+		if s.Mass > maxSnakeMass {
+			s.Mass = maxSnakeMass
+		}
+	}
 	return true
 }
 

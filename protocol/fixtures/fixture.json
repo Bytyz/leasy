@@ -1159,7 +1159,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAAAAAAAAAAAAAAgQQAAIEEAAAAAAAAgQQAAIEEAAAAAAgACAAEAAAIABwAAAKIBAADwQcJ8PXTEvAAALAEAAIAAAAC0QheKYHa+KAEAPn96ZQAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
+    "data": "ggAAAAAAAAAAAAB6RAAAAAAAAAAAAAAgQQAAIEEAAAAAAAAgQQAAIEEAAAAAAgACAAEAAAIABwAAAKIDAADwQcJ8PXTEvAAALAEAAIAAAAC0QheKYHa+KAEAPn96ZQAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -1169,6 +1169,7 @@
         "name": "p",
         "self": true,
         "invisible": true,
+        "inverted": true,
         "points": 0
       },
       {
@@ -1194,7 +1195,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAAAAAAAAAAAAAAgQQAAIEEAAAAAAAAgQQAAIEEAACBBAgACAAEAAAIABwAAAKIBAADwQcJ8PXTEvAAALAEAAIAAAAC0QheKYHa+KAEAPn96ZQAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
+    "data": "ggAAAAAAAAAAAAB6RAAAAAAAAAAAAAAgQQAAIEEAAAAAAAAgQQAAIEEAACBBAgACAAEAAAIABwAAAKIDAADwQcJ8PXTEvAAALAEAAIAAAAC0QheKYHa+KAEAPn96ZQAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -1204,6 +1205,7 @@
         "name": "p",
         "self": true,
         "invisible": true,
+        "inverted": true,
         "points": 0
       },
       {

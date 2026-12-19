@@ -483,14 +483,17 @@ func (a *Arena) applyOrbMagnet(s *Snake) {
 }
 
 // applyOrbCake doubles the snake's HUD length but adds at most 1000 length
-// (100 mass): new mass = mass + min(mass, 100).
+// (100 mass), never exceeding maxSnakeMass: new mass = min(max, mass + min(mass, 100)).
 func (a *Arena) applyOrbCake(s *Snake) {
-	if s == nil {
+	if s == nil || s.Mass >= maxSnakeMass {
 		return
 	}
 	gain := s.Mass
 	if maxGain := orbCakeMaxGainLength / 10.0; gain > maxGain {
 		gain = maxGain
+	}
+	if remaining := maxSnakeMass - s.Mass; gain > remaining {
+		gain = remaining
 	}
 	if gain > 0 {
 		s.Mass += gain

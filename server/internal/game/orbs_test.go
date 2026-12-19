@@ -901,6 +901,37 @@ func TestReverseOrbSwapsHeadAndTailAndReverses(t *testing.T) {
 	}
 }
 
+func TestSnakeMassAndLengthAreCapped(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	s := a.newSnake(1, "giant", 0, false, Vec2{}, 0, maxSnakeMass+1234)
+	if s.Mass != maxSnakeMass {
+		t.Fatalf("new snake mass = %v, want cap %v", s.Mass, maxSnakeMass)
+	}
+	if s.Score() != uint32(maxSnakeLength) {
+		t.Fatalf("capped score/length = %d, want %v", s.Score(), uint32(maxSnakeLength))
+	}
+	// Food is still consumed at the cap but never raises mass above the cap.
+	s.Mass = maxSnakeMass - 5
+	f := a.spawnFood(Vec2{X: 10, Y: 0}, 50, 0, FoodCorpse)
+	if f == nil || !a.consumeFood(s, f) || s.Mass != maxSnakeMass {
+		t.Fatalf("food near cap: mass = %v, want %v", s.Mass, maxSnakeMass)
+	}
+	f2 := a.spawnFood(Vec2{X: 20, Y: 0}, 50, 0, FoodCorpse)
+	if f2 == nil || !a.consumeFood(s, f2) || s.Mass != maxSnakeMass {
+		t.Fatalf("food at cap: mass = %v, want %v", s.Mass, maxSnakeMass)
+	}
+	// Cake also clamps to the cap; near the cap it only adds the remainder.
+	s.Mass = maxSnakeMass - 10
+	a.applyOrbCake(s)
+	if s.Mass != maxSnakeMass {
+		t.Fatalf("cake near cap: mass = %v, want %v", s.Mass, maxSnakeMass)
+	}
+	a.applyOrbCake(s)
+	if s.Mass != maxSnakeMass {
+		t.Fatalf("cake at cap: mass = %v, want %v", s.Mass, maxSnakeMass)
+	}
+}
+
 func TestOrbPickupNoticeSentToHumanCollector(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	conn := &fakeConn{}
@@ -941,6 +972,8 @@ func TestCakeAndPoopOrbsChangeLengthWithCapsAndFloor(t *testing.T) {
 		{OrbTypeCake, 100, 200},
 		{OrbTypeCake, 250, 350},
 		{OrbTypeCake, 600, 700},
+		{OrbTypeCake, 4950, 5000},
+		{OrbTypeCake, 5000, 5000},
 		// Poop: halve mass/length, remove at most 1000 length (100 mass),
 		// never drop below 20 mass.
 		{OrbTypePoop, 30, 20},

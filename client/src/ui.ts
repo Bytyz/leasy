@@ -69,6 +69,7 @@ export class UI {
   private respawnButton = byId<HTMLButtonElement>('respawn');
   private deathMenuButton = byId<HTMLButtonElement>('death-menu');
   private menuStatus = byId<HTMLDivElement>('menu-status');
+  private menuLogo = byId<HTMLHeadingElement>('menu-logo');
   private scoreEl = byId<HTMLDivElement>('score');
   private rankEl = byId<HTMLDivElement>('rank');
   private orbCountEl = byId<HTMLDivElement>('orb-count');
@@ -130,6 +131,13 @@ export class UI {
     this.setupSkinSliders();
 
     this.playButton.addEventListener('click', () => this.startGame());
+    this.menuLogo.addEventListener('click', () => window.location.reload());
+    this.menuLogo.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        window.location.reload();
+      }
+    });
     this.nameInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         this.startGame();

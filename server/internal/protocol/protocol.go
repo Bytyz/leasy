@@ -101,6 +101,9 @@ const (
 	FlagProtected = 1 << 7
 	// FlagInvisible: the snake is 98% transparent while the bonus is active.
 	FlagInvisible = 1 << 8
+	// FlagInverted: left/right control inversion bonus is active (the client
+	// displays the 💫 icon above the snake's head).
+	FlagInverted = 1 << 9
 )
 
 // Snapshot header flags.

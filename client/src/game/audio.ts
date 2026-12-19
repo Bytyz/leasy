@@ -306,7 +306,7 @@ export class AudioManager {
     });
   }
 
-  /** Low descending grumble when a negative bonus orb is collected. */
+  /** Long sinking saw/sub drop when a negative bonus orb is collected (~0.7s). */
   negativeBonus(): void {
     this.ensure();
     if (!this.ctx || !this.master) return;
@@ -314,35 +314,36 @@ export class AudioManager {
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(330, t);
-    osc.frequency.exponentialRampToValueAtTime(110, t + 0.28);
+    osc.frequency.setValueAtTime(220, t);
+    osc.frequency.exponentialRampToValueAtTime(60, t + 0.65);
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(850, t);
-    filter.frequency.exponentialRampToValueAtTime(260, t + 0.28);
-    filter.Q.value = 1.2;
+    filter.frequency.setValueAtTime(1000, t);
+    filter.frequency.exponentialRampToValueAtTime(220, t + 0.65);
+    filter.Q.value = 1;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(0.1, t + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+    gain.gain.exponentialRampToValueAtTime(0.075, t + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.05, t + 0.36);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
     osc.connect(filter);
     filter.connect(gain);
     gain.connect(this.master);
     osc.start(t);
-    osc.stop(t + 0.35);
+    osc.stop(t + 0.72);
 
-    const thunk = ctx.createOscillator();
-    thunk.type = 'sine';
-    thunk.frequency.setValueAtTime(150, t);
-    thunk.frequency.exponentialRampToValueAtTime(70, t + 0.16);
-    const thunkGain = ctx.createGain();
-    thunkGain.gain.setValueAtTime(0.0001, t);
-    thunkGain.gain.exponentialRampToValueAtTime(0.08, t + 0.02);
-    thunkGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
-    thunk.connect(thunkGain);
-    thunkGain.connect(this.master);
-    thunk.start(t);
-    thunk.stop(t + 0.24);
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(110, t);
+    sub.frequency.exponentialRampToValueAtTime(35, t + 0.55);
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.0001, t);
+    subGain.gain.exponentialRampToValueAtTime(0.085, t + 0.03);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    sub.connect(subGain);
+    subGain.connect(this.master);
+    sub.start(t);
+    sub.stop(t + 0.62);
   }
 
   /** Rising chirp + airy whoosh when boost is engaged (~0.55s). */

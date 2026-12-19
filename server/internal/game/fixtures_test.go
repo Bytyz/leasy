@@ -24,6 +24,7 @@ type fixtureSnake struct {
 	Self      bool   `json:"self"`
 	Emote     *uint8 `json:"emote,omitempty"`
 	Invisible bool   `json:"invisible,omitempty"`
+	Inverted  bool   `json:"inverted,omitempty"`
 	Points    int    `json:"points"`
 }
 
@@ -33,6 +34,7 @@ func makeFixtureSnake(id uint32, name string, flags uint16, emote uint8, hasEmot
 		Name:      name,
 		Self:      flags&protocol.FlagSelf != 0,
 		Invisible: flags&protocol.FlagInvisible != 0,
+		Inverted:  flags&protocol.FlagInverted != 0,
 		Points:    points,
 	}
 	if hasEmote {

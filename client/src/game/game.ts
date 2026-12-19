@@ -32,8 +32,10 @@ interface RemoteEntry {
   view: SnakeRibbon;
   name: Text;
   emote: EmoteView;
+  invertIcon: Sprite;
   protected: boolean;
   invisible: boolean;
+  inverted: boolean;
   reverseAnim: ReverseAnim | null;
 }
 
@@ -185,6 +187,10 @@ const ORB_WOBBLE_RADIANS = (15 * Math.PI) / 180;
 const ORB_SPIN_SPEED = 1.8; // rad/s
 const ORB_TYPE_REVERSE = 3;
 const ORB_TYPE_MAGNET = 6;
+const ORB_TYPE_INVERT = 10;
+// On-screen size of the active-inversion icon above the head (the emoji glyph
+// occupies roughly half of the orb texture canvas).
+const INVERT_ICON_SCREEN_PX = 52;
 // Orbs move up to 300 units/s while snapshots arrive at 10 Hz. Render them at
 // the extrapolated current server position (using the velocity sent in the
 // snapshot) so visual contact with the head matches the server's edge-to-edge
@@ -371,6 +377,7 @@ export class Game {
   private ownView!: SnakeRibbon;
   private ownName = makeName('');
   private ownEmote: EmoteView | null = null;
+  private ownInvertIcon!: Sprite;
   private emoteTextures: Texture[] = [];
   private eyeTexture: Texture | null = null;
   private fixedAccumulator = 0;
@@ -466,6 +473,7 @@ export class Game {
     }
     await this.loadEmoteTextures();
     this.ownEmote = this.createEmoteView();
+    this.ownInvertIcon = this.createInvertIcon();
     this.app.ticker.add(() => this.frame(Math.min(this.app.ticker.deltaMS / 1000, 0.25)));
     this.initialized = true;
   }
@@ -590,6 +598,41 @@ export class Game {
     sprite.alpha = 0;
     this.emoteLayer.addChild(sprite);
     return { sprite, id: -1, startedAt: 0, hideAt: 0 };
+  }
+
+  private createInvertIcon(): Sprite {
+    const texture = this.orbTextures.get(ORB_TYPE_INVERT) ?? this.orbTextures.get(0);
+    const sprite = new Sprite(texture);
+    sprite.anchor.set(0.5, 0.5);
+    sprite.visible = false;
+    sprite.alpha = 0;
+    this.emoteLayer.addChild(sprite);
+    return sprite;
+  }
+
+  private updateInvertIcon(
+    icon: Sprite,
+    head: Point,
+    radius: number,
+    active: boolean,
+    now: number,
+    opacity = 1,
+    hasEmote = false,
+  ): void {
+    if (!active) {
+      icon.visible = false;
+      icon.alpha = 0;
+      return;
+    }
+    const texWidth = icon.texture.width || ORB_TEXTURE_SIZE;
+    const pulse = 1 + Math.sin(now * 0.006 + 1.3) * 0.06;
+    const scale = (INVERT_ICON_SCREEN_PX / texWidth) / this.zoom * pulse;
+    icon.visible = true;
+    icon.scale.set(scale);
+    const bob = Math.sin(now * 0.005 + 1.3) * 2 / this.zoom;
+    const lift = (hasEmote ? 86 : 52) / this.zoom;
+    icon.position.set(head.x, head.y - radius - lift + bob);
+    icon.alpha = opacity;
   }
 
   private applyEmote(view: EmoteView, id: number | null, now: number): void {
@@ -775,6 +818,7 @@ export class Game {
     this.clearOrbs();
     this.clearRemotes();
     this.hideEmote(this.ownEmote);
+    if (this.ownInvertIcon) this.ownInvertIcon.visible = false;
     this.ownView.hide();
     this.ownName.visible = false;
     this.arenaLayer.clear();
@@ -815,13 +859,16 @@ export class Game {
         const view = new SnakeRibbon(this.eyeTexture!);
         const name = makeName(snake.name);
         const emote = this.createEmoteView();
+        const invertIcon = this.createInvertIcon();
         const entry: RemoteEntry = {
           entity,
           view,
           name,
           emote,
+          invertIcon,
           protected: snake.protected,
           invisible: snake.invisible,
+          inverted: snake.inverted,
           reverseAnim: null,
         };
         this.remotes.set(snake.id, entry);
@@ -832,6 +879,7 @@ export class Game {
         entry.entity.push(snake, now, serverMs);
         entry.protected = snake.protected;
         entry.invisible = snake.invisible;
+        entry.inverted = snake.inverted;
         if (entry.name.text !== snake.name) entry.name.text = snake.name;
         this.applyEmote(entry.emote, snake.emote, now);
       }
@@ -842,6 +890,7 @@ export class Game {
         entry.view.dispose();
         entry.name.destroy();
         entry.emote.sprite.destroy();
+        entry.invertIcon.destroy();
         this.remotes.delete(id);
       }
     }
@@ -1209,6 +1258,7 @@ export class Game {
     this.eatRequestedAt.clear();
     this.fixedAccumulator = 0;
     this.hideEmote(this.ownEmote);
+    if (this.ownInvertIcon) this.ownInvertIcon.visible = false;
     this.ownView.hide();
     this.ownName.visible = false;
   }
@@ -1247,6 +1297,7 @@ export class Game {
     this.fixedAccumulator = 0;
     this.zoom = this.targetZoomForMass(this.welcome?.startMass ?? 30);
     this.hideEmote(this.ownEmote);
+    if (this.ownInvertIcon) this.ownInvertIcon.visible = false;
     this.ownView.hide();
     this.ownName.visible = false;
   }
@@ -1320,6 +1371,7 @@ export class Game {
     entry.view.dispose();
     entry.name.destroy();
     entry.emote.sprite.destroy();
+    entry.invertIcon.destroy();
     this.remotes.delete(id);
   }
 
@@ -1641,10 +1693,20 @@ export class Game {
       this.ownName.alpha = invisAlpha;
       this.ownName.visible = true;
       if (this.ownEmote) this.updateEmote(this.ownEmote, ownEye, radius, now, invisAlpha);
+      this.updateInvertIcon(
+        this.ownInvertIcon,
+        ownEye,
+        radius,
+        now < this.invertUntil,
+        now,
+        invisAlpha,
+        this.ownEmote?.sprite.visible ?? false,
+      );
     } else {
       this.ownView.hide();
       this.ownName.visible = false;
       if (this.ownEmote) this.ownEmote.sprite.visible = false;
+      this.ownInvertIcon.visible = false;
     }
 
     const renderServerMs = this.remoteRenderServerMs(now);
@@ -1664,6 +1726,7 @@ export class Game {
         entry.view.hide();
         entry.name.visible = false;
         entry.emote.sprite.visible = false;
+        entry.invertIcon.visible = false;
         continue;
       }
       let eyePoint = sample.head;
@@ -1694,6 +1757,15 @@ export class Game {
       entry.name.visible = true;
       this.positionName(entry.name, eyePoint, sample.radius);
       this.updateEmote(entry.emote, eyePoint, sample.radius, now, invisAlpha);
+      this.updateInvertIcon(
+        entry.invertIcon,
+        eyePoint,
+        sample.radius,
+        entry.inverted,
+        now,
+        invisAlpha,
+        entry.emote.sprite.visible,
+      );
     }
 
     this.animateFood(now);
@@ -2259,6 +2331,7 @@ export class Game {
       entry.view.dispose();
       entry.name.destroy();
       entry.emote.sprite.destroy();
+      entry.invertIcon.destroy();
     }
     this.remotes.clear();
   }

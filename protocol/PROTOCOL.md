@@ -153,7 +153,7 @@ u8  flags               // bit0 foodReset: забыть всю известну�
 u16 snakeCount
 repeat snakeCount:
   u32 id
-  u16 flags             // bit0 boost, bit1 self, bit2 slowed, bit3 identity, bit4 emote, bit5 speedUp, bit6 speedDown, bit7 protected, bit8 invisible
+  u16 flags             // bit0 boost, bit1 self, bit2 slowed, bit3 identity, bit4 emote, bit5 speedUp, bit6 speedDown, bit7 protected, bit8 invisible, bit9 inverted
   if flags & identity:
     u8  skin
     str name
@@ -385,7 +385,9 @@ str victimName        // имя убитой змеи (u8 длина + UTF-8)
   оба бонуса: оба таймера снимаются, одновременно они не действуют;
   `10` — инверсия управления (💫): на 10 секунд меняет лево и право местами
   (мышь/палец зеркалятся по горизонтали, стрелки Left/Right меняются);
-  остаток приходит в `invertRemaining`, повторный сбор сбрасывает таймер.
+  у змей с активной инверсией в снапшоте стоит флаг `bit9` (`inverted`),
+  и клиент рисует эмодзи 💫 над головой; остаток приходит в
+  `invertRemaining`, повторный сбор сбрасывает таймер.
   Бонусы скорости применяются к базовой скорости змеи и отражаются в её флагах
   снапшота (`bit5`/`bit6`); при повторной поимке таймер сбрасывается на полные
   10 секунд. Оставшееся время приходит в `bonusRemaining` снапшота, и клиент

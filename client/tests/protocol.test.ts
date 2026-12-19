@@ -20,6 +20,7 @@ interface FixtureSnake {
   self: boolean;
   emote?: number;
   invisible?: boolean;
+  inverted?: boolean;
   points: number;
 }
 
@@ -133,6 +134,7 @@ test('client decoder matches server fixtures', () => {
         self: s.self,
         emote: s.emote,
         invisible: s.invisible,
+        inverted: s.inverted,
         points: s.points.length,
       })),
       (fx.snakes ?? []).map((s) => ({
@@ -141,6 +143,7 @@ test('client decoder matches server fixtures', () => {
         self: s.self,
         emote: s.emote ?? null,
         invisible: s.invisible ?? false,
+        inverted: s.inverted ?? false,
         points: s.points,
       })),
       `fixture ${i} snakes`,
