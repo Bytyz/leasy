@@ -39,7 +39,7 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 13
+const ProtocolVersion = 14
 
 // Client -> server message types.
 const (
@@ -155,6 +155,20 @@ func (w *Writer) F64(v float64) {
 	w.B = binary.LittleEndian.AppendUint64(w.B, math.Float64bits(v))
 }
 
+// Uvarint appends an unsigned LEB128 varint.
+func (w *Writer) Uvarint(v uint64) {
+	w.B = binary.AppendUvarint(w.B, v)
+}
+
+// SignedVarint appends a zigzag-encoded signed LEB128 varint.
+func (w *Writer) SignedVarint(v int32) {
+	u := uint32(v) << 1
+	if v < 0 {
+		u = ^u
+	}
+	w.Uvarint(uint64(u))
+}
+
 // Str writes a length-prefixed UTF-8 string (max 255 bytes).
 func (w *Writer) Str(s string) {
 	if len(s) > 255 {
@@ -216,6 +230,30 @@ func (r *Reader) F64() float64 {
 	v := binary.LittleEndian.Uint64(r.B[r.Off:])
 	r.Off += 8
 	return math.Float64frombits(v)
+}
+
+// Uvarint reads an unsigned LEB128 varint.
+func (r *Reader) Uvarint() uint64 {
+	if r.Off >= len(r.B) {
+		return 0
+	}
+	v, n := binary.Uvarint(r.B[r.Off:])
+	if n <= 0 {
+		r.Off = len(r.B)
+		return 0
+	}
+	r.Off += n
+	return v
+}
+
+// SignedVarint reads a zigzag-encoded signed LEB128 varint.
+func (r *Reader) SignedVarint() int32 {
+	u := uint32(r.Uvarint())
+	v := int32(u >> 1)
+	if u&1 != 0 {
+		v = ^v
+	}
+	return v
 }
 
 // Str16 writes a string with a u16 length prefix.

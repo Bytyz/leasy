@@ -4,7 +4,7 @@
 Квантованные координаты — `uint16` в диапазоне `[-arenaRadius, +arenaRadius]`,
 угол — `uint16` в диапазоне `[0, 2π)`.
 
-**Версия протокола: 13** (`ProtocolVersion` в `server/internal/protocol`,
+**Версия протокола: 14** (`ProtocolVersion` в `server/internal/protocol`,
 `PROTOCOL_VERSION` в `client/src/net/protocol.ts`).
 
 Код-эталон: `server/internal/protocol/protocol.go` и `client/src/net/protocol.ts`.
@@ -36,7 +36,7 @@ cd ../client && npm test      # TS-декодер должен совпасть 
 | Поле | Тип |
 |---|---|
 | type | u8 |
-| version | u8 (= 13) |
+| version | u8 (= 14) |
 | tokenLength | u16 |
 | token | UTF-8 |
 
@@ -129,7 +129,7 @@ f32 segmentsPerMass
 u16 baseSegments
 u16 maxSegments
 f32 playRadius          // текущий игровой радиус зоны
-u8  protocolVersion     // = 13
+u8  protocolVersion     // = 14
 ```
 
 ### `0x82 Snapshot`
@@ -138,14 +138,11 @@ u8  type
 u32 tick
 u32 ackSeq
 f32 playRadius          // текущий игровой радиус зоны
-f32 stopRemaining       // остаток замедления своей змеи, сек (0 = не замедлена)
-f32 stopCooldown        // остаток кулдауна замедления, сек (от активации)
-f32 bonusRemaining      // остаток бонуса скорости/замедления, сек (0 = нет)
-f32 invisRemaining      // остаток невидимости своей змеи, сек (0 = нет)
-f32 zoomRemaining       // остаток бонуса зума (+50% к отдалению, максимум +50%), сек (0 = нет)
-f32 antiZoomRemaining   // остаток анти-зума (сужение обзора до -50%), сек (0 = нет)
-f32 invertRemaining     // остаток инверсии управления (лево/право), сек (0 = нет)
-f32 magnetRemaining     // остаток бонуса магнита (радиус сбора 200), сек (0 = нет)
+u8  timerMask           // битовая маска ненулевых таймеров ниже (0 = все нули)
+// далее f32 идут только для выставленных битов timerMask, в этом порядке:
+//   bit0 stopRemaining, bit1 stopCooldown, bit2 bonusRemaining,
+//   bit3 invisRemaining, bit4 zoomRemaining, bit5 antiZoomRemaining,
+//   bit6 invertRemaining, bit7 magnetRemaining (секунды)
 u16 rank                // текущее место своей змеи среди всех живых (люди + боты)
 u16 total               // всего живых змей в игре (включая ботов)
 u16 realPlayers         // живых реальных игроков (люди, без ботов)
@@ -163,25 +160,27 @@ repeat snakeCount:
   u16 headX
   u16 headY
   u16 angle
-  u16 pointCount
-  repeat pointCount:    // тело от шеи к хвосту; у своей змеи 0 точек
-    u16 x
-    u16 y
+  uvarint pointCount    // тело от шеи к хвосту; у своей змеи 0 точек
+  repeat pointCount:    // дельта от предыдущей точки (первая — от головы),
+    svarint dx          // zigzag + unsigned LEB128; координаты те же, что u16
+    svarint dy
 u16 foodAddCount
+// добавляемые пеллеты отсортированы по id; id — дельта от предыдущего (первый от 0)
 repeat foodAddCount:
-  u32 id
+  uvarint idDelta
   u16 x
   u16 y
-  u8  color
-  u8  kind             // 0 ambient, 1 boost crumb, 2 corpse chunk
-  u16 value10          // масса × 10; задаёт визуальный размер
+  u8  colorKind         // младшие 6 бит = color (0..39), старшие 2 бита = kind
+                        // kind: 0 ambient, 1 boost crumb, 2 corpse chunk
+  uvarint value10       // масса × 10; задаёт визуальный размер
 u16 foodRemoveCount
+// удаляемые id отсортированы; id — дельта от предыдущего (первый от 0)
 repeat foodRemoveCount:
-  u32 id
+  uvarint idDelta
 u16 foodUpdateCount
 repeat foodUpdateCount:
   u32 id
-  u16 value10          // зарезервировано (изменение массы еды; сейчас затухания нет)
+  u16 value10           // зарезервировано (изменение массы еды; сейчас затухания нет)
 u16 orbCount
 repeat orbCount:       // видимые летающие шарики в радиусе обзора игрока
   u32 id

@@ -2,7 +2,7 @@
 // protocol/PROTOCOL.md.
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 
 /** Must match orbSpeedMax in server/internal/game/orbs.go. */
 export const ORB_SPEED_MAX = 300;
@@ -309,6 +309,23 @@ class Reader {
     return v;
   }
 
+  uvarint(): number {
+    let result = 0;
+    let mult = 1;
+    for (let i = 0; i < 10; i++) {
+      const b = this.u8();
+      result += (b & 0x7f) * mult;
+      if ((b & 0x80) === 0) return result;
+      mult *= 128;
+    }
+    return result;
+  }
+
+  svarint(): number {
+    const u = this.uvarint();
+    return u % 2 === 0 ? u / 2 : -(u + 1) / 2;
+  }
+
   str(): string {
     const len = this.u8();
     if (this.remaining < len) {
@@ -374,14 +391,15 @@ export function decodeServerMessage(
       const tick = r.u32();
       const ackSeq = r.u32();
       const playRadius = r.f32();
-      const stopRemaining = r.f32();
-      const stopCooldown = r.f32();
-      const bonusRemaining = r.f32();
-      const invisRemaining = r.f32();
-      const zoomRemaining = r.f32();
-      const antiZoomRemaining = r.f32();
-      const invertRemaining = r.f32();
-      const magnetRemaining = r.f32();
+      const timerMask = r.u8();
+      const stopRemaining = (timerMask & 1) !== 0 ? r.f32() : 0;
+      const stopCooldown = (timerMask & 2) !== 0 ? r.f32() : 0;
+      const bonusRemaining = (timerMask & 4) !== 0 ? r.f32() : 0;
+      const invisRemaining = (timerMask & 8) !== 0 ? r.f32() : 0;
+      const zoomRemaining = (timerMask & 16) !== 0 ? r.f32() : 0;
+      const antiZoomRemaining = (timerMask & 32) !== 0 ? r.f32() : 0;
+      const invertRemaining = (timerMask & 64) !== 0 ? r.f32() : 0;
+      const magnetRemaining = (timerMask & 128) !== 0 ? r.f32() : 0;
       const rank = r.u16();
       const total = r.u16();
       const realPlayers = r.u16();
@@ -405,12 +423,16 @@ export function decodeServerMessage(
         const hx = r.u16();
         const hy = r.u16();
         const angle = dequantizeAngle(r.u16());
-        const pointCount = r.u16();
+        const pointCount = r.uvarint();
         const points: Point[] = [];
+        let prevX = hx;
+        let prevY = hy;
         for (let p = 0; p < pointCount; p++) {
+          prevX += r.svarint();
+          prevY += r.svarint();
           points.push({
-            x: dequantize(r.u16(), arenaRadius),
-            y: dequantize(r.u16(), arenaRadius),
+            x: dequantize(prevX, arenaRadius),
+            y: dequantize(prevY, arenaRadius),
           });
         }
         snakes.push({
@@ -435,20 +457,27 @@ export function decodeServerMessage(
       }
       const addCount = r.u16();
       const foodAdds: FoodState[] = [];
+      let prevFoodId = 0;
       for (let i = 0; i < addCount; i++) {
+        prevFoodId += r.uvarint();
+        const x = dequantize(r.u16(), arenaRadius);
+        const y = dequantize(r.u16(), arenaRadius);
+        const packed = r.u8();
         foodAdds.push({
-          id: r.u32(),
-          x: dequantize(r.u16(), arenaRadius),
-          y: dequantize(r.u16(), arenaRadius),
-          color: r.u8(),
-          kind: r.u8(),
-          value: r.u16() / 10,
+          id: prevFoodId,
+          x,
+          y,
+          color: packed & 0x3f,
+          kind: (packed >>> 6) & 0x03,
+          value: r.uvarint() / 10,
         });
       }
       const removeCount = r.u16();
       const foodRemoves: number[] = [];
+      prevFoodId = 0;
       for (let i = 0; i < removeCount; i++) {
-        foodRemoves.push(r.u32());
+        prevFoodId += r.uvarint();
+        foodRemoves.push(prevFoodId);
       }
       const updateCount = r.u16();
       const foodUpdates: FoodUpdate[] = [];

@@ -84,21 +84,20 @@ func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
 	r.U32()
 	r.U32()
 	r.F32()
-	r.F32()
-	r.F32()
-	bonusRemaining := r.F32()
-	invisRemaining := r.F32()
-	zoomRemaining := r.F32()
-	antiZoomRemaining := r.F32()
-	invertRemaining := r.F32()
-	magnetRemaining := r.F32()
+	timerMask := r.U8()
+	var timers [8]float32
+	for i := range timers {
+		if timerMask&(1<<uint(i)) != 0 {
+			timers[i] = r.F32()
+		}
+	}
 	var out decodedSnapshot
-	out.bonusRemaining = bonusRemaining
-	out.invisRemaining = invisRemaining
-	out.zoomRemaining = zoomRemaining
-	out.antiZoomRemaining = antiZoomRemaining
-	out.invertRemaining = invertRemaining
-	out.magnetRemaining = magnetRemaining
+	out.bonusRemaining = timers[2]
+	out.invisRemaining = timers[3]
+	out.zoomRemaining = timers[4]
+	out.antiZoomRemaining = timers[5]
+	out.invertRemaining = timers[6]
+	out.magnetRemaining = timers[7]
 	out.rank = r.U16()
 	out.total = r.U16()
 	out.realPlayers = r.U16()
@@ -118,30 +117,34 @@ func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
 			s.emote = r.U8()
 		}
 		r.F32()
-		r.U16()
-		r.U16()
-		r.U16()
-		s.points = int(r.U16())
+		hx := r.U16()
+		hy := r.U16()
+		r.U16() // angle
+		s.points = int(r.Uvarint())
+		prevX, prevY := int32(hx), int32(hy)
 		for p := 0; p < s.points; p++ {
-			r.U16()
-			r.U16()
+			prevX += r.SignedVarint()
+			prevY += r.SignedVarint()
 		}
 		out.snakes = append(out.snakes, s)
 	}
 	adds := int(r.U16())
 	out.addValues = make(map[uint32]uint16, adds)
+	prevFoodID := uint32(0)
 	for i := 0; i < adds; i++ {
-		id := r.U32()
+		prevFoodID += uint32(r.Uvarint())
+		id := prevFoodID
 		out.adds = append(out.adds, id)
 		r.U16()
 		r.U16()
 		r.U8()
-		r.U8()
-		out.addValues[id] = r.U16()
+		out.addValues[id] = uint16(r.Uvarint())
 	}
 	rem := int(r.U16())
+	prevFoodID = 0
 	for i := 0; i < rem; i++ {
-		out.removes = append(out.removes, r.U32())
+		prevFoodID += uint32(r.Uvarint())
+		out.removes = append(out.removes, prevFoodID)
 	}
 	ups := int(r.U16())
 	for i := 0; i < ups; i++ {

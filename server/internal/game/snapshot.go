@@ -109,7 +109,9 @@ func (a *Arena) sendSnapshots() {
 	every := uint64(a.snapshotEvery)
 	due := a.dueScratch[:0]
 	for _, p := range a.players {
-		if p.Conn != nil && a.tick%every == p.SnapshotOffset%every {
+		// Dead players keep their frozen view under the death overlay; the
+		// next snapshot they need is sent immediately on respawn.
+		if p.Conn != nil && p.Alive && a.tick%every == p.SnapshotOffset%every {
 			due = append(due, p)
 		}
 	}
@@ -255,14 +257,30 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	w.U32(uint32(a.tick))
 	w.U32(p.LastSeq)
 	w.F32(float32(a.arenaRadius))
-	w.F32(float32(stopRemaining))
-	w.F32(float32(stopCooldown))
-	w.F32(float32(bonusRemaining))
-	w.F32(float32(invisRemaining))
-	w.F32(float32(zoomRemaining))
-	w.F32(float32(antiZoomRemaining))
-	w.F32(float32(invertRemaining))
-	w.F32(float32(magnetRemaining))
+	// Compact timer header: bitmask of non-zero timers + f32 only for set bits
+	// in this fixed order (lossless, typically saves ~31 bytes per snapshot).
+	timers := [8]float32{
+		float32(stopRemaining),
+		float32(stopCooldown),
+		float32(bonusRemaining),
+		float32(invisRemaining),
+		float32(zoomRemaining),
+		float32(antiZoomRemaining),
+		float32(invertRemaining),
+		float32(magnetRemaining),
+	}
+	var timerMask uint8
+	for i, v := range timers {
+		if v > 0 {
+			timerMask |= 1 << uint(i)
+		}
+	}
+	w.U8(timerMask)
+	for i, v := range timers {
+		if timerMask&(1<<uint(i)) != 0 {
+			w.F32(v)
+		}
+	}
 	rank := uint16(0)
 	if alive && self != nil {
 		rank = self.Rank
@@ -283,18 +301,34 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 		a.writeSnake(w, p, enc.cand[i].snake, enc.cand[i].pts)
 	}
 
+	// Sort by food ID so adds/removes can use small delta-varint IDs; order
+	// within each list is irrelevant to the client.
+	slices.SortFunc(enc.adds, func(x, y *Food) int {
+		switch {
+		case x.ID < y.ID:
+			return -1
+		case x.ID > y.ID:
+			return 1
+		}
+		return 0
+	})
 	w.U16(uint16(len(enc.adds)))
+	prevFoodID := uint32(0)
 	for _, f := range enc.adds {
-		w.U32(f.ID)
+		w.Uvarint(uint64(f.ID - prevFoodID))
+		prevFoodID = f.ID
 		w.U16(protocol.Quantize(f.Pos.X, radius))
 		w.U16(protocol.Quantize(f.Pos.Y, radius))
-		w.U8(f.Color)
-		w.U8(uint8(f.Kind))
-		w.U16(foodWireValue(f.Value))
+		// color (6 bits, max 39) + kind (2 bits) packed into one byte.
+		w.U8(((uint8(f.Kind) & 0x03) << 6) | (f.Color & 0x3f))
+		w.Uvarint(uint64(foodWireValue(f.Value)))
 	}
+	slices.Sort(enc.removes)
 	w.U16(uint16(len(enc.removes)))
+	prevFoodID = 0
 	for _, id := range enc.removes {
-		w.U32(id)
+		w.Uvarint(uint64(id - prevFoodID))
+		prevFoodID = id
 	}
 	w.U16(uint16(len(enc.updates)))
 	for _, u := range enc.updates {
@@ -387,16 +421,24 @@ func (a *Arena) writeSnake(w *protocol.Writer, p *Player, s *Snake, pts []uint16
 		w.U8(s.Emote)
 	}
 	w.F32(float32(s.Mass))
-	w.U16(protocol.Quantize(s.Head.X, radius))
-	w.U16(protocol.Quantize(s.Head.Y, radius))
+	hx := protocol.Quantize(s.Head.X, radius)
+	hy := protocol.Quantize(s.Head.Y, radius)
+	w.U16(hx)
+	w.U16(hy)
 	w.U16(protocol.QuantizeAngle(s.Angle))
 	if isSelf {
-		w.U16(0) // own body is predicted by the client
+		w.Uvarint(0) // own body is predicted by the client
 		return
 	}
-	w.U16(uint16(len(pts) / 2))
-	for _, q := range pts {
-		w.U16(q)
+	pointCount := len(pts) / 2
+	w.Uvarint(uint64(pointCount))
+	// Delta-varint body points, starting from the already-sent quantized head.
+	prevX, prevY := int32(hx), int32(hy)
+	for i := 0; i < len(pts); i += 2 {
+		px, py := int32(pts[i]), int32(pts[i+1])
+		w.SignedVarint(px - prevX)
+		w.SignedVarint(py - prevY)
+		prevX, prevY = px, py
 	}
 }
 
