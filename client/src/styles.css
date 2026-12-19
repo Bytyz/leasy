@@ -757,6 +757,74 @@ h1 span {
   color: #ff9b9b;
 }
 
+.bonus-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  margin-top: 8px;
+  min-height: 40px;
+}
+
+.bonus-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
+  font-size: 29px;
+  line-height: 1;
+  animation: bonus-float 2.8s ease-in-out infinite;
+}
+
+.bonus-icon.bomb {
+  animation:
+    bonus-float 2.8s ease-in-out infinite,
+    bonus-bomb-blink 0.9s ease-in-out infinite;
+}
+
+.bonus-icon.speed {
+  filter: drop-shadow(0 0 6px rgba(160, 255, 225, 0.85));
+  animation-delay: -0.9s;
+}
+
+.bonus-icon.slow {
+  font-size: 24px;
+  filter: drop-shadow(0 0 6px rgba(170, 215, 255, 0.85));
+  animation-delay: -1.8s;
+}
+
+@keyframes bonus-float {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.045);
+  }
+}
+
+@keyframes bonus-bomb-blink {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 6px rgba(255, 205, 120, 0.85)) brightness(1);
+  }
+  50% {
+    filter: drop-shadow(0 0 9px rgba(255, 40, 40, 0.95)) brightness(1.25) saturate(1.7) hue-rotate(-18deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bonus-icon,
+  .bonus-icon.bomb {
+    animation: none;
+  }
+  .bonus-icon.bomb {
+    filter: drop-shadow(0 0 6px rgba(255, 205, 120, 0.85));
+  }
+}
+
 .controls {
   margin-top: 14px;
   display: flex;

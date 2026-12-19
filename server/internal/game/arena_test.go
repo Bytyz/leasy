@@ -215,6 +215,38 @@ func TestSimplifyBodyPreservesBends(t *testing.T) {
 	}
 }
 
+func TestBoostMassDrainScalesWithSnakeSize(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	const dt = 1.0 / 30.0
+	small := a.newSnake(1, "small", 0, false, Vec2{}, 0, a.cfg.StartMass)
+	largeMass := a.cfg.StartMass * 100
+	large := a.newSnake(2, "large", 0, false, Vec2{}, 0, largeMass)
+	small.Boost = true
+	large.Boost = true
+	smallBefore, largeBefore := small.Mass, large.Mass
+
+	a.moveSnake(small, dt)
+	a.moveSnake(large, dt)
+
+	smallLoss := smallBefore - small.Mass
+	largeLoss := largeBefore - large.Mass
+	wantSmall := smallBefore * a.cfg.BoostDrain * dt
+	wantLarge := largeBefore * a.cfg.BoostDrain * dt
+	if math.Abs(smallLoss-wantSmall) > 1e-9 {
+		t.Fatalf("start-mass boost loss = %v, want %v", smallLoss, wantSmall)
+	}
+	if math.Abs(largeLoss-wantLarge) > 1e-9 {
+		t.Fatalf("large boost loss = %v, want %v", largeLoss, wantLarge)
+	}
+	if largeLoss <= smallLoss {
+		t.Fatalf("large snake loss %v is not greater than small loss %v", largeLoss, smallLoss)
+	}
+	// The default config drains 10% of current mass per second.
+	if math.Abs(a.cfg.BoostDrain-0.10) > 1e-12 {
+		t.Fatalf("BoostDrain = %v, want 0.10 (10%%/s)", a.cfg.BoostDrain)
+	}
+}
+
 func TestHeadOnWinChanceByMassRatio(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -237,6 +269,57 @@ func TestHeadOnWinChanceByMassRatio(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHeadCollisionsOnlyCountInFrontHalf(t *testing.T) {
+	newPair := func(sHead, oHead Vec2, sAngle, oAngle float64, oSegments []Vec2) (*Arena, *Snake, *Snake) {
+		a := NewArena(testConfig(), nil)
+		s := a.newSnake(1, "s", 0, false, sHead, sAngle, 30)
+		o := a.newSnake(2, "o", 0, false, oHead, oAngle, 30)
+		s.Segments = []Vec2{sHead}
+		if oSegments == nil {
+			oSegments = []Vec2{oHead}
+		}
+		o.Segments = oSegments
+		s.ProtectUntil, o.ProtectUntil = 0, 0
+		a.snakes = map[uint32]*Snake{1: s, 2: o}
+		a.rebuildOrder()
+		a.segGrid.reset()
+		a.indexSnake(s)
+		a.indexSnake(o)
+		a.tick = 1
+		return a, s, o
+	}
+
+	t.Run("body behind the head diameter does not collide", func(t *testing.T) {
+		oHead := Vec2{X: -500, Y: 300}
+		a, _, _ := newPair(Vec2{}, oHead, 0, 0, []Vec2{oHead, {X: -10, Y: 0}})
+		a.detectCollisions()
+		if killer, dead := a.deaths[1]; dead {
+			t.Fatalf("snake died from a rear head touch, killer=%d", killer)
+		}
+	})
+
+	t.Run("body in front of the head collides", func(t *testing.T) {
+		oHead := Vec2{X: -500, Y: 300}
+		a, _, _ := newPair(Vec2{}, oHead, 0, 0, []Vec2{oHead, {X: 10, Y: 0}})
+		a.detectCollisions()
+		if killer, dead := a.deaths[1]; !dead || killer != 2 {
+			t.Fatalf("front head contact death = %d (dead=%v), want killer 2", killer, dead)
+		}
+	})
+
+	t.Run("non-mutual head contact kills only the hitting snake", func(t *testing.T) {
+		// Both face +x, so only snake 1's front half sees snake 2's head.
+		a, _, _ := newPair(Vec2{}, Vec2{X: 10, Y: 0}, 0, 0, nil)
+		a.detectCollisions()
+		if killer, dead := a.deaths[1]; !dead || killer != 2 {
+			t.Fatalf("hitting snake death = %d (dead=%v), want killer 2", killer, dead)
+		}
+		if killer, dead := a.deaths[2]; dead {
+			t.Fatalf("rear-hit snake died unexpectedly, killer=%d", killer)
+		}
+	})
 }
 
 func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
@@ -476,7 +559,7 @@ func TestSlowAbility(t *testing.T) {
 	if !s.Boosting {
 		t.Fatal("boost should stay active while slowed")
 	}
-	if want := massBefore - a.cfg.BoostDrain/30.0; math.Abs(s.Mass-want) > 1e-6 {
+	if want := massBefore - massBefore*a.cfg.BoostDrain/30.0; math.Abs(s.Mass-want) > 1e-6 {
 		t.Fatalf("mass after slowed boost = %v, want %v", s.Mass, want)
 	}
 
@@ -803,6 +886,36 @@ func TestCorpseFoodSkipsDarkAccents(t *testing.T) {
 	for _, f := range a.foods {
 		if f.Kind == FoodCorpse && f.Alive && f.Color != 28 {
 			t.Fatalf("dark skin accent leaked into corpse pellet: colour=%d", f.Color)
+		}
+	}
+}
+
+func TestBoostCrumbsFixedRateRandomUnits(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	s := a.newSnake(1, "huge", 0, false, Vec2{}, 0, 100000)
+	s.Boost = true
+	s.Boosting = true
+	a.tick = 1
+	// One simulated second at 30 Hz: fixed 6 crumbs regardless of 100k mass.
+	for i := 0; i < 30; i++ {
+		a.spawnBoostCrumbs(s, 1.0/30.0)
+	}
+	var crumbs []*Food
+	for _, f := range a.foods {
+		if f.Kind == FoodBoost {
+			crumbs = append(crumbs, f)
+		}
+	}
+	if len(crumbs) != 6 {
+		t.Fatalf("boost crumbs in 1s at mass 100000 = %d, want fixed 6", len(crumbs))
+	}
+	for _, f := range crumbs {
+		if f.Value < 0.1-1e-9 || f.Value > 0.5+1e-9 {
+			t.Fatalf("boost crumb value = %v, want 0.1..0.5 (1..5 units)", f.Value)
+		}
+		units := f.Value * 10
+		if math.Abs(units-math.Round(units)) > 1e-9 {
+			t.Fatalf("boost crumb value = %v, want whole 1..5 units", f.Value)
 		}
 	}
 }

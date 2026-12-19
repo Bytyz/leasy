@@ -8,7 +8,7 @@ import (
 // collisionScratch holds per-tick maps reused across ticks (no allocations in
 // the steady state).
 type collisionScratch struct {
-	headEdges     map[uint32][]uint32
+	headEdges     map[uint32][]headHit
 	bodyHit       map[uint32]bodyHit
 	border        map[uint32]bool
 	adj           map[uint32][]uint32
@@ -24,9 +24,14 @@ type bodyHit struct {
 	depth  float64 // penetration; the deepest contact is the killer
 }
 
+type headHit struct {
+	id    uint32
+	depth float64
+}
+
 func newCollisionScratch() collisionScratch {
 	return collisionScratch{
-		headEdges:     make(map[uint32][]uint32, 16),
+		headEdges:     make(map[uint32][]headHit, 16),
 		bodyHit:       make(map[uint32]bodyHit, 32),
 		border:        make(map[uint32]bool, 16),
 		adj:           make(map[uint32][]uint32, 16),
@@ -79,6 +84,7 @@ func (a *Arena) detectCollisions() {
 			continue
 		}
 		headR := s.Radius(a.cfg)
+		dirX, dirY := math.Cos(s.Angle), math.Sin(s.Angle)
 		items := a.segGrid.query(s.Head.X, s.Head.Y, headR+maxBodyRadius+4, a.segScratch)
 		a.segScratch = items[:0]
 		for _, e := range items {
@@ -93,8 +99,14 @@ func (a *Arena) detectCollisions() {
 			if depth <= 0 {
 				continue
 			}
+			// Only the front half of the head circle counts as a hit:
+			// the obstacle must lie ahead of the head's diameter line.
+			cx, cy := closestPointOnSegment(s.Head.X, s.Head.Y, e.X1, e.Y1, e.X2, e.Y2)
+			if (cx-s.Head.X)*dirX+(cy-s.Head.Y)*dirY < 0 {
+				continue
+			}
 			if e.Head {
-				c.headEdges[s.ID] = append(c.headEdges[s.ID], e.SnakeID)
+				c.headEdges[s.ID] = append(c.headEdges[s.ID], headHit{id: e.SnakeID, depth: depth})
 			} else if h, ok := c.bodyHit[s.ID]; !ok || depth > h.depth ||
 				(depth == h.depth && e.SnakeID < h.killer) {
 				c.bodyHit[s.ID] = bodyHit{killer: e.SnakeID, depth: depth}
@@ -105,16 +117,34 @@ func (a *Arena) detectCollisions() {
 		}
 	}
 
-	// Head-on contacts form clusters of snakes whose heads touch each other.
-	// Every cluster has exactly one winner (heaviest, then lowest ID); every
-	// other member loses to that winner, so two worms can never eliminate each
-	// other in a clean head-on crash. Contacts with snakes outside the cluster
-	// (body or border) still apply to the winner as usual.
+	// Head-on contacts form clusters of snakes whose heads touch each other
+	// with their front halves. A non-mutual frontal head contact (one snake's
+	// front half hitting the other's rear/side head) counts as that snake
+	// crashing into the other's head: only the hitting snake dies.
+	// Every mutual cluster has exactly one winner (heaviest, then lowest ID);
+	// every other member loses to that winner, so two worms can never
+	// eliminate each other in a clean head-on crash. Contacts with snakes
+	// outside the cluster (body or border) still apply to the winner as usual.
 	if len(c.headEdges) > 0 {
-		for s, opps := range c.headEdges {
-			c.adj[s] = append(c.adj[s], opps...)
-			for _, o := range opps {
-				c.adj[o] = append(c.adj[o], s)
+		mutual := func(s, o uint32) bool {
+			for _, h := range c.headEdges[o] {
+				if h.id == s {
+					return true
+				}
+			}
+			return false
+		}
+		for s, hits := range c.headEdges {
+			for _, h := range hits {
+				if mutual(s, h.id) {
+					if s < h.id {
+						c.adj[s] = append(c.adj[s], h.id)
+						c.adj[h.id] = append(c.adj[h.id], s)
+					}
+				} else if existing, ok := c.bodyHit[s]; !ok || h.depth > existing.depth ||
+					(h.depth == existing.depth && h.id < existing.killer) {
+					c.bodyHit[s] = bodyHit{killer: h.id, depth: h.depth}
+				}
 			}
 		}
 		clusterIndex := 0
@@ -413,6 +443,29 @@ func (a *Arena) applyDeaths() {
 			// in the smaller, denser arena.
 			b.RespawnAt = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate))
 		}
+	}
+}
+
+// spawnBoostCrumbs drops a fixed number of boost crumbs per second behind a
+// boosting snake. The mass drain itself is percentage-based and independent;
+// each crumb is worth a random 1..5 displayed units (0.1..0.5 raw mass).
+func (a *Arena) spawnBoostCrumbs(s *Snake, dt float64) {
+	if s == nil || !s.Boosting || len(s.Segments) == 0 {
+		return
+	}
+	s.BoostAccum += dt * boostCrumbsPerSecond
+	tail := s.Segments[len(s.Segments)-1]
+	jitter := s.Radius(a.cfg) * 0.35
+	for s.BoostAccum >= 1 {
+		s.BoostAccum -= 1
+		units := boostCrumbMinUnits + a.rng.Intn(boostCrumbMaxUnits-boostCrumbMinUnits+1)
+		value := float64(units) / 10
+		a.spawnFood(
+			Vec2{X: tail.X + (a.rng.Float64()-0.5)*jitter, Y: tail.Y + (a.rng.Float64()-0.5)*jitter},
+			value,
+			a.randomSkinFoodColor(s.Skin),
+			FoodBoost,
+		)
 	}
 }
 

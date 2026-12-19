@@ -30,6 +30,8 @@ interface FixtureFoodUpdate {
 interface FixtureOrb {
   id: number;
   type: number;
+  vx?: number;
+  vy?: number;
 }
 
 interface FixtureMsg {
@@ -103,9 +105,15 @@ test('client decoder matches server fixtures', () => {
     );
     assert.deepEqual(
       msg.orbs.map((o) => ({ id: o.id, type: o.type })),
-      fx.orbs ?? [],
+      (fx.orbs ?? []).map((o) => ({ id: o.id, type: o.type })),
       `fixture ${i} orbs`,
     );
+    for (const [j, orb] of msg.orbs.entries()) {
+      const expected = fx.orbs?.[j];
+      if (!expected) continue;
+      assert.ok(Math.abs(orb.vx - (expected.vx ?? 0)) < 1e-3, `fixture ${i} orb ${j} vx`);
+      assert.ok(Math.abs(orb.vy - (expected.vy ?? 0)) < 1e-3, `fixture ${i} orb ${j} vy`);
+    }
     assert.equal(msg.orbTotal, fx.orbTotal ?? 0, `fixture ${i} orbTotal`);
     assert.ok(
       Math.abs(msg.bonusRemaining - (fx.bonusRemaining ?? 0)) < 1e-4,

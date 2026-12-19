@@ -4,7 +4,7 @@
 Квантованные координаты — `uint16` в диапазоне `[-arenaRadius, +arenaRadius]`,
 угол — `uint16` в диапазоне `[0, 2π)`.
 
-**Версия протокола: 7** (`ProtocolVersion` в `server/internal/protocol`,
+**Версия протокола: 8** (`ProtocolVersion` в `server/internal/protocol`,
 `PROTOCOL_VERSION` в `client/src/net/protocol.ts`).
 
 Код-эталон: `server/internal/protocol/protocol.go` и `client/src/net/protocol.ts`.
@@ -36,7 +36,7 @@ cd ../client && npm test      # TS-декодер должен совпасть 
 | Поле | Тип |
 |---|---|
 | type | u8 |
-| version | u8 (= 7) |
+| version | u8 (= 8) |
 | tokenLength | u16 |
 | token | UTF-8 |
 
@@ -121,7 +121,7 @@ f32 minBoostMass
 f32 baseSpeed
 f32 boostSpeed
 f32 turnRate
-f32 boostDrain
+f32 boostDrain          // доля текущей массы, теряемая в секунду при ускорении (0.10 = 10%)
 f32 radiusBase
 f32 radiusScale
 f32 spacingFactor
@@ -129,7 +129,7 @@ f32 segmentsPerMass
 u16 baseSegments
 u16 maxSegments
 f32 playRadius          // текущий игровой радиус зоны
-u8  protocolVersion     // = 7
+u8  protocolVersion     // = 8
 ```
 
 ### `0x82 Snapshot`
@@ -182,6 +182,8 @@ repeat orbCount:       // видимые летающие шарики в рад
   u16 x
   u16 y
   u8  type             // 0 = bomb, 1 = speed +20% base, 2 = slow -20% base
+  u16 velAngle         // направление скорости, 0..65535 = 0..2π
+  u8  velSpeed         // скорость / 300 × 255 (0..255)
 u16 orbTotal           // всего живых шариков на всей карте
 ```
 
@@ -307,7 +309,9 @@ f32 radius            // радиус взрыва = 3 × радиус голо�
   радиус 15 (на 50% больше прежнего радиуса 10), скорость плавно ускоряется/замедляется
   в диапазоне 150–300 ед/с; спавн в случайной точке по всей карте, движение
   хаотичное, но плавное — скорость и угловая скорость меняются постепенно,
-  без резких скачков.
+  без резких скачков. В снапшоте передаются позиция и скорость шарика
+  (`velAngle`/`velSpeed`); клиент экстраполирует движение между 10 Гц
+  снапшотами, чтобы визуальное касание головы совпадало с серверной коллизией.
   При создании/респавне тип выбирается случайно:
   `0` — бомба (взрыв `3 × радиус головы`, смерть `Boom-shakalaka!`, `killerId = 0`);
   `1` — ускорение: `+20%` базовой скорости на 10 секунд;

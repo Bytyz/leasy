@@ -867,22 +867,12 @@ func (a *Arena) step() {
 		a.moveSnake(s, dt)
 	}
 
-	// Boosting leaks mass as 0.5-value crumbs behind the tail.
+	// Boost crumbs: fixed count per second, random 1..5 displayed units each.
 	for _, s := range a.order {
 		if s.removed {
 			continue
 		}
-		tail := s.Segments[len(s.Segments)-1]
-		jitter := s.Radius(a.cfg) * 0.35
-		for s.BoostAccum >= boostFoodValue {
-			s.BoostAccum -= boostFoodValue
-			a.spawnFood(
-				Vec2{X: tail.X + (a.rng.Float64()-0.5)*jitter, Y: tail.Y + (a.rng.Float64()-0.5)*jitter},
-				boostFoodValue,
-				a.randomSkinFoodColor(s.Skin),
-				FoodBoost,
-			)
-		}
+		a.spawnBoostCrumbs(s, dt)
 	}
 	tMove := time.Now()
 

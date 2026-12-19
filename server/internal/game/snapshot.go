@@ -10,6 +10,27 @@ import (
 	"leasy/server/internal/protocol"
 )
 
+// orbVelocityWire compresses an orb's velocity into a quantized direction
+// (u16 angle) and speed (u8 fraction of orbSpeedMax) so clients can draw the
+// orb at its current server position between 10 Hz snapshots. Without this
+// the visual orb lags behind the authoritative collision position.
+func orbVelocityWire(o *Orb) (uint16, uint8) {
+	speed := math.Hypot(o.Vel.X, o.Vel.Y)
+	if speed <= 1e-6 {
+		return 0, 0
+	}
+	q := int(math.Round(math.Min(1, speed/orbSpeedMax) * 255))
+	if q < 0 {
+		q = 0
+	} else if q > 255 {
+		q = 255
+	}
+	if q == 0 {
+		return 0, 0
+	}
+	return protocol.QuantizeAngle(math.Atan2(o.Vel.Y, o.Vel.X)), uint8(q)
+}
+
 // ---- per-viewer sync state ----
 
 // foodRef is the identity and wire value of a known pellet.
@@ -277,6 +298,9 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 		w.U16(protocol.Quantize(o.Pos.X, radius))
 		w.U16(protocol.Quantize(o.Pos.Y, radius))
 		w.U8(o.Type)
+		dir, speed := orbVelocityWire(o)
+		w.U16(dir)
+		w.U8(speed)
 	}
 	w.U16(uint16(a.aliveOrbCount()))
 

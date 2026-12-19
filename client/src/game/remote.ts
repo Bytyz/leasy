@@ -1,6 +1,10 @@
 import type { Point, SnakeState } from '../net/protocol';
 import type { PredictionConfig } from './predicted';
 
+// Must match maxBodyRadius in server/internal/game/util.go and
+// MAX_SNAKE_RADIUS in predicted.ts.
+const MAX_SNAKE_RADIUS = 80;
+
 export interface RemoteSample {
   head: Point;
   path: Point[];
@@ -329,7 +333,10 @@ export class RemoteSnake {
     out.mass = lerp(a.mass, b.mass, t);
     // Drawn thickness follows the newest authoritative snapshot, matching the
     // collision radius immediately after growth instead of lagging behind.
-    out.radius = this.cfg.radiusBase + this.cfg.radiusScale * Math.sqrt(Math.max(0, latest.mass));
+    out.radius = Math.min(
+      MAX_SNAKE_RADIUS,
+      this.cfg.radiusBase + this.cfg.radiusScale * Math.sqrt(Math.max(0, latest.mass)),
+    );
     out.skin = latest.skin;
     out.name = latest.name;
     out.boost = latest.boost;

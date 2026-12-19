@@ -43,10 +43,18 @@ interface OrbVisual {
   id: number;
   type: number;
   sprite: Sprite;
+  glow: Sprite | null;
   x: number;
   y: number;
   targetX: number;
   targetY: number;
+  vx: number;
+  vy: number;
+  /** Local arrival time of the snapshot this orb state came from. */
+  arrivalMs: number;
+  /** Smoothing offset used to keep snapshot corrections visually continuous. */
+  offsetX: number;
+  offsetY: number;
   phase: number;
 }
 
@@ -117,8 +125,17 @@ function foodCoreRadius(value: number): number {
 const FOOD_TEXTURE_SIZE = 128;
 const FOOD_GLINT_TEXTURE_SIZE = 64;
 const ORB_RADIUS = 15; // must match server orbRadius (50% larger than 10)
-const ORB_TEXTURE_SIZE = 128;
-const ORB_SCALE = ORB_RADIUS / (ORB_TEXTURE_SIZE / 2);
+// 192px canvas gives the emoji room for its soft glow; the scale keeps the
+// emoji itself the same world size as before (96px glyph * 15/64).
+const ORB_TEXTURE_SIZE = 192;
+const ORB_EMOJI_FONT_PX = 96;
+const ORB_SCALE = ORB_RADIUS / 64;
+// Orbs move up to 300 units/s while snapshots arrive at 10 Hz. Render them at
+// the extrapolated current server position (using the velocity sent in the
+// snapshot) so visual contact with the head matches the server's edge-to-edge
+// orb collision instead of lagging behind by a whole snapshot interval.
+const ORB_EXTRAPOLATION_MAX_MS = 220;
+const ORB_CORRECTION_RATE = 30; // 1/s, decay of snapshot correction offsets
 const BLAST_DURATION_MS = 520;
 const ORB_STYLES = [
   {
@@ -201,6 +218,7 @@ export class Game {
   // in one batch and all additive sparkles in another (no per-food batch
   // switches).
   private foodGlintLayer = new Container();
+  private orbGlowLayer = new Container();
   private orbLayer = new Container();
   private snakeLayer = new Container();
   private fxLayer = new Container();
@@ -244,6 +262,7 @@ export class Game {
   private foodTextures = new Map<number, Texture>();
   private foodGlintTexture: Texture | null = null;
   private orbTextures = new Map<number, Texture>();
+  private orbGlowTextures = new Map<number, Texture>();
   private orbVisuals = new Map<number, OrbVisual>();
   private blasts: BlastEffect[] = [];
   private foodSprites = new Map<number, Sprite>();
@@ -298,12 +317,13 @@ export class Game {
       this.arenaDecor,
       this.foodLayer,
       this.foodGlintLayer,
-      this.orbLayer,
       this.snakeLayer,
       this.fxLayer,
       this.borderLayer,
       this.nameLayer,
       this.emoteLayer,
+      this.orbGlowLayer,
+      this.orbLayer,
     );
     this.fxLayer.addChild(this.fxGfx);
     this.arenaDecor.addChild(this.arenaRadar, this.arenaSweep, this.arenaRadarMask);
@@ -322,6 +342,7 @@ export class Game {
     this.foodGlintTexture = this.createFoodGlintTexture();
     for (let type = 0; type < ORB_STYLES.length; type++) {
       this.orbTextures.set(type, this.createOrbTexture(type));
+      if (type !== 0) this.orbGlowTextures.set(type, this.createOrbGlowTexture(type));
     }
     await this.loadEmoteTextures();
     this.ownEmote = this.createEmoteView();
@@ -540,41 +561,45 @@ export class Game {
     const ctx = canvas.getContext('2d');
     if (ctx) {
       const c = size / 2;
-      const R = c - 3;
-      const ball = ctx.createRadialGradient(c - R * 0.28, c - R * 0.3, R * 0.05, c, c, R);
-      ball.addColorStop(0, style.ball[0]);
-      ball.addColorStop(0.25, style.ball[1]);
-      ball.addColorStop(0.68, style.ball[2]);
-      ball.addColorStop(0.92, style.ball[3]);
-      ball.addColorStop(1, style.edge.replace(/[\d.]+\)$/, '0.12)'));
-      ctx.fillStyle = ball;
-      ctx.beginPath();
-      ctx.arc(c, c, R, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = style.edge;
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.arc(c, c, R * 0.92, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.fillStyle = 'rgba(255,255,255,0.24)';
-      ctx.beginPath();
-      ctx.ellipse(c - R * 0.34, c - R * 0.42, R * 0.28, R * 0.16, -0.6, 0, Math.PI * 2);
-      ctx.fill();
-
       ctx.save();
-      // Reset the fill from the translucent highlight above: color emoji glyphs
-      // inherit the canvas alpha, so it must be fully opaque to be visible.
+      ctx.clearRect(0, 0, size, size);
+      // Only the picture flies — no coloured circle/ball behind it. Bomb keeps
+      // its baked glow (exception); speed/slow use the pulsing glow sprite.
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#ffffff';
-      ctx.shadowColor = style.glow;
-      ctx.shadowBlur = 4;
-      ctx.font = '92px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';
+      if (type === 0) {
+        ctx.shadowColor = style.glow;
+        ctx.shadowBlur = Math.round(ORB_EMOJI_FONT_PX * 0.21);
+      }
+      ctx.font = `${type === 2 ? Math.round(ORB_EMOJI_FONT_PX * 0.8) : ORB_EMOJI_FONT_PX}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(style.emoji, c, c + 4);
       ctx.restore();
+    }
+    return Texture.from(canvas);
+  }
+
+  private createOrbGlowTexture(type: number): Texture {
+    const style = ORB_STYLES[type] ?? ORB_STYLES[0];
+    const size = ORB_TEXTURE_SIZE;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const c = size / 2;
+      const glowColor = (alpha: number) => style.glow.replace(/[\d.]+\)$/, `${alpha})`);
+      // Soft circular halo with no emoji silhouette: just a lamp-like glow
+      // behind the picture (its brightness flickers in animateOrbs).
+      const halo = ctx.createRadialGradient(c, c, 0, c, c, c);
+      halo.addColorStop(0, glowColor(0.95));
+      halo.addColorStop(0.24, glowColor(0.72));
+      halo.addColorStop(0.48, glowColor(0.34));
+      halo.addColorStop(0.72, glowColor(0.1));
+      halo.addColorStop(1, glowColor(0));
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, size, size);
     }
     return Texture.from(canvas);
   }
@@ -798,7 +823,7 @@ export class Game {
       visual.orbitRadius = 0.4 + baseSize * (0.055 + seed01(food.id, 2) * 0.05);
       if (!visual.collecting) visual.collectScale = baseScale;
     }
-    this.applyOrbs(snapshot.orbs);
+    this.applyOrbs(snapshot.orbs, now);
 
     if (selfSnap) {
       this.speedBonusFactor = selfSnap.speedUp ? 1.2 : selfSnap.speedDown ? 0.8 : 1;
@@ -1274,6 +1299,7 @@ export class Game {
     this.world.scale.set(this.zoom);
     this.world.position.set(screenW / 2 - this.cameraX * this.zoom, screenH / 2 - this.cameraY * this.zoom);
 
+    const edgeScale = 1 / Math.max(this.zoom, 0.01);
     if (this.predicted && !this.dead) {
       const body = this.predicted.sampleBody();
       const radius = this.predicted.radius;
@@ -1284,6 +1310,7 @@ export class Game {
         this.controlBoost && this.predicted.mass > this.cfg.minBoostMass,
         false,
         this.predicted.angle,
+        edgeScale,
       );
       if (this.ownName.text !== this.predicted.name) this.ownName.text = this.predicted.name;
       this.positionName(this.ownName, body[0], radius);
@@ -1316,6 +1343,7 @@ export class Game {
         sample.boost,
         highlighted,
         sample.angle,
+        edgeScale,
       );
       if (entry.name.text !== sample.name) entry.name.text = sample.name;
       entry.name.visible = true;
@@ -1329,7 +1357,29 @@ export class Game {
     this.updateMinimap(now, false);
   }
 
-  private applyOrbs(orbs: OrbState[]): void {
+  private orbHorizonSeconds(elapsedMs: number): number {
+    // The snapshot was generated one-way latency before it arrived.
+    const oneWay = Math.min(0.15, Math.max(0, this.roundTripMs) / 2000);
+    return Math.min(
+      ORB_EXTRAPOLATION_MAX_MS / 1000,
+      Math.max(0, elapsedMs) / 1000 + oneWay,
+    );
+  }
+
+  private makeOrbGlow(type: number, x: number, y: number): Sprite | null {
+    const texture = this.orbGlowTextures.get(type);
+    if (!texture) return null;
+    const glow = new Sprite(texture);
+    glow.anchor.set(0.5);
+    glow.position.set(x, y);
+    glow.scale.set(ORB_SCALE);
+    glow.alpha = 0.6;
+    // Glow lives beneath the picture in its own top-level layer above snakes.
+    this.orbGlowLayer.addChild(glow);
+    return glow;
+  }
+
+  private applyOrbs(orbs: OrbState[], now: number): void {
     const seen = new Set<number>();
     for (const orb of orbs) {
       seen.add(orb.id);
@@ -1342,14 +1392,24 @@ export class Game {
         sprite.scale.set(ORB_SCALE);
         sprite.position.set(orb.x, orb.y);
         this.orbLayer.addChild(sprite);
+        const glow = orb.type !== 0 ? this.makeOrbGlow(orb.type, orb.x, orb.y) : null;
+        const lead = this.orbHorizonSeconds(0);
         visual = {
           id: orb.id,
           type: orb.type,
           sprite,
+          glow,
           x: orb.x,
           y: orb.y,
           targetX: orb.x,
           targetY: orb.y,
+          vx: orb.vx,
+          vy: orb.vy,
+          arrivalMs: now,
+          // Start exactly at the snapshotted point, then glide onto the
+          // extrapolated server-time trajectory instead of jumping ahead.
+          offsetX: -orb.vx * lead,
+          offsetY: -orb.vy * lead,
           phase: seed01(orb.id, 31) * Math.PI * 2,
         };
         this.orbVisuals.set(orb.id, visual);
@@ -1357,14 +1417,31 @@ export class Game {
         if (visual.type !== orb.type && texture) {
           visual.type = orb.type;
           visual.sprite.texture = texture;
+          if (orb.type === 0 && visual.glow) {
+            visual.glow.destroy();
+            visual.glow = null;
+          } else if (orb.type !== 0 && !visual.glow) {
+            visual.glow = this.makeOrbGlow(orb.type, orb.x, orb.y);
+          } else if (visual.glow) {
+            visual.glow.texture = this.orbGlowTextures.get(orb.type) ?? visual.glow.texture;
+          }
         }
         visual.targetX = orb.x;
         visual.targetY = orb.y;
+        visual.vx = orb.vx;
+        visual.vy = orb.vy;
+        visual.arrivalMs = now;
+        const lead = this.orbHorizonSeconds(0);
+        // Continue from the currently rendered point and decay this offset
+        // smoothly, so the new prediction never makes the orb jump.
+        visual.offsetX = visual.x - (orb.x + orb.vx * lead);
+        visual.offsetY = visual.y - (orb.y + orb.vy * lead);
       }
     }
     for (const [id, visual] of this.orbVisuals) {
       if (!seen.has(id)) {
         visual.sprite.destroy();
+        visual.glow?.destroy();
         this.orbVisuals.delete(id);
       }
     }
@@ -1372,15 +1449,51 @@ export class Game {
 
   private animateOrbs(now: number, dt: number): void {
     if (this.orbVisuals.size === 0) return;
-    const follow = 1 - Math.exp(-dt * 30);
+    const correction = Math.exp(-dt * ORB_CORRECTION_RATE);
     const t = now * 0.001;
+    const limit = Math.max(0, this.playRadius - ORB_RADIUS);
+    const limit2 = limit * limit;
     for (const visual of this.orbVisuals.values()) {
-      visual.x += (visual.targetX - visual.x) * follow;
-      visual.y += (visual.targetY - visual.y) * follow;
-      const pulse = 1 + 0.045 * Math.sin(t * 3.6 + visual.phase);
-      visual.sprite.position.set(visual.x, visual.y);
+      visual.offsetX *= correction;
+      visual.offsetY *= correction;
+      const horizon = this.orbHorizonSeconds(now - visual.arrivalMs);
+      let x = visual.targetX + visual.vx * horizon + visual.offsetX;
+      let y = visual.targetY + visual.vy * horizon + visual.offsetY;
+      if (limit2 > 0) {
+        const d2 = x * x + y * y;
+        if (d2 > limit2) {
+          const scale = limit / Math.sqrt(d2);
+          x *= scale;
+          y *= scale;
+        }
+      }
+      visual.x = x;
+      visual.y = y;
+      const isBomb = visual.type === 0;
+      // Bomb: sharp red blink so the emoji itself stands out while flying.
+      const wave = isBomb ? 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.3 + visual.phase) : 0;
+      const flash = wave * wave;
+      // Every emoji gently pulses and rocks side to side.
+      const pulse = 1 + 0.06 * Math.sin(t * 4.1 + visual.phase) + (isBomb ? 0.12 * flash : 0);
+      const wobble = Math.sin(t * 3.2 + visual.phase * 1.3) * 0.16;
+      visual.sprite.position.set(x, y);
       visual.sprite.scale.set(ORB_SCALE * pulse);
-      visual.sprite.rotation = Math.sin(t * 1.8 + visual.phase * 0.7) * 0.08;
+      visual.sprite.rotation = wobble;
+      if (isBomb) {
+        const gb = Math.round(255 - 170 * flash);
+        visual.sprite.tint = (255 << 16) | (gb << 8) | gb;
+      } else {
+        if (visual.sprite.tint !== 0xffffff) visual.sprite.tint = 0xffffff;
+        if (visual.glow) {
+          // Speed/slow: lamp-like brightness flicker on a fixed soft halo,
+          // without changing its size or showing an emoji silhouette.
+          const gw = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.4 + visual.phase);
+          const gp = Math.pow(gw, 1.6);
+          visual.glow.position.set(x, y);
+          visual.glow.scale.set(ORB_SCALE);
+          visual.glow.alpha = 0.16 + 0.84 * gp;
+        }
+      }
     }
   }
 
@@ -1764,7 +1877,10 @@ export class Game {
   }
 
   private clearOrbs(): void {
-    for (const visual of this.orbVisuals.values()) visual.sprite.destroy();
+    for (const visual of this.orbVisuals.values()) {
+      visual.sprite.destroy();
+      visual.glow?.destroy();
+    }
     this.orbVisuals.clear();
     this.blasts = [];
   }

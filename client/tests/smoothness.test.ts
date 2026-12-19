@@ -37,6 +37,15 @@ function snakeAt(x: number): SnakeState {
   };
 }
 
+test('rendered snake radius is capped like the server head hit circle', () => {
+  const predicted = new PredictedSnake(cfg, 0, 0, 0, 20000, 0, 'huge');
+  assert.equal(predicted.radius, 80);
+  const remote = new RemoteSnake(cfg, { ...snakeAt(0), mass: 20000 }, 1000, 0);
+  const sample = remote.sample(100);
+  assert.ok(sample);
+  assert.equal(sample.radius, 80);
+});
+
 test('remote snake uses a 3-frame buffer on the server tick timeline', () => {
   const remote = new RemoteSnake(cfg, snakeAt(0), 1000, 0);
   remote.push(snakeAt(180), 1100, 100);

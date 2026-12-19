@@ -41,8 +41,10 @@ type fixtureFoodUpdate struct {
 }
 
 type fixtureOrb struct {
-	ID   uint32 `json:"id"`
-	Type uint8  `json:"type"`
+	ID   uint32  `json:"id"`
+	Type uint8   `json:"type"`
+	VX   float32 `json:"vx,omitempty"`
+	VY   float32 `json:"vy,omitempty"`
 }
 
 type fixtureMsg struct {
@@ -93,6 +95,7 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 	a.orbs = append(a.orbs, &Orb{
 		ID:    77,
 		Pos:   Vec2{X: self.Head.X + 90, Y: self.Head.Y + 30},
+		Vel:   Vec2{X: 180, Y: 240},
 		Type:  OrbTypeBomb,
 		Alive: true,
 	})
@@ -129,7 +132,7 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 				fm.Updates = append(fm.Updates, fixtureFoodUpdate{ID: u.id, Value: u.value})
 			}
 			for _, o := range d.orbs {
-				fm.Orbs = append(fm.Orbs, fixtureOrb{ID: o.id, Type: o.typ})
+				fm.Orbs = append(fm.Orbs, fixtureOrb{ID: o.id, Type: o.typ, VX: float32(o.vx), VY: float32(o.vy)})
 			}
 			fm.OrbTotal = d.orbTotal
 			fm.BonusRemaining = d.bonusRemaining
@@ -197,7 +200,7 @@ func TestProtocolFixtures(t *testing.T) {
 		}
 		var orbs []fixtureOrb
 		for _, o := range d.orbs {
-			orbs = append(orbs, fixtureOrb{ID: o.id, Type: o.typ})
+			orbs = append(orbs, fixtureOrb{ID: o.id, Type: o.typ, VX: float32(o.vx), VY: float32(o.vy)})
 		}
 		if !reflect.DeepEqual(snakes, fm.Snakes) || !reflect.DeepEqual(orbs, fm.Orbs) || d.orbTotal != fm.OrbTotal ||
 			d.bonusRemaining != fm.BonusRemaining ||

@@ -39,6 +39,22 @@ func pointSegmentDistance(px, py, ax, ay, bx, by float64) float64 {
 	return math.Sqrt(ex*ex + ey*ey)
 }
 
+// closestPointOnSegment returns the point on segment a-b nearest to p.
+func closestPointOnSegment(px, py, ax, ay, bx, by float64) (float64, float64) {
+	dx := bx - ax
+	dy := by - ay
+	if dx == 0 && dy == 0 {
+		return ax, ay
+	}
+	t := ((px-ax)*dx + (py-ay)*dy) / (dx*dx + dy*dy)
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	return ax + dx*t, ay + dy*t
+}
+
 func clamp(v, lo, hi float64) float64 {
 	if v < lo {
 		return lo
@@ -110,8 +126,8 @@ func radiusForMass(cfg Config, mass float64) float64 {
 		mass = 0
 	}
 	r := cfg.RadiusBase + cfg.RadiusScale*math.Sqrt(mass)
-	if r > 80 {
-		r = 80
+	if r > maxBodyRadius {
+		r = maxBodyRadius
 	}
 	return r
 }

@@ -2,7 +2,10 @@
 // protocol/PROTOCOL.md.
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
+
+/** Must match orbSpeedMax in server/internal/game/orbs.go. */
+export const ORB_SPEED_MAX = 300;
 
 export const Msg = {
   Input: 0x01,
@@ -112,6 +115,8 @@ export interface OrbState {
   x: number;
   y: number;
   type: number;
+  vx: number;
+  vy: number;
 }
 
 export interface Snapshot {
@@ -398,12 +403,13 @@ export function decodeServerMessage(
       const orbCount = r.u16();
       const orbs: OrbState[] = [];
       for (let i = 0; i < orbCount; i++) {
-        orbs.push({
-          id: r.u32(),
-          x: dequantize(r.u16(), arenaRadius),
-          y: dequantize(r.u16(), arenaRadius),
-          type: r.u8(),
-        });
+        const id = r.u32();
+        const x = dequantize(r.u16(), arenaRadius);
+        const y = dequantize(r.u16(), arenaRadius);
+        const type = r.u8();
+        const dir = (r.u16() / 65535) * Math.PI * 2;
+        const speed = (r.u8() / 255) * ORB_SPEED_MAX;
+        orbs.push({ id, x, y, type, vx: Math.cos(dir) * speed, vy: Math.sin(dir) * speed });
       }
       const orbTotal = r.u16();
       return {

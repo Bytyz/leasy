@@ -149,6 +149,43 @@ func TestOrbCollectsOnHeadTouchOnly(t *testing.T) {
 	}
 }
 
+func TestOrbCollectsOnBigSnakeHeadTouchOnly(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	s.Mass = 20000 // uncapped radius would be ~155; server/client cap it at 80
+	a.tick = 100
+	s.ProtectUntil = 0
+	s.Head = Vec2{X: 0, Y: 0}
+	s.Angle = 0
+	s.Segments = []Vec2{s.Head}
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	headR := s.Radius(a.cfg)
+	if headR != maxBodyRadius {
+		t.Fatalf("big snake radius = %v, want cap %v", headR, maxBodyRadius)
+	}
+	orbR := orbRadiusForType(OrbTypeSpeed)
+	// Touching the head circumference (edge to edge) collects the orb.
+	touch := Vec2{X: headR + orbR - 0.05, Y: 0}
+	a.orbs = []*Orb{{ID: 40, Pos: touch, Type: OrbTypeSpeed, Alive: true}}
+	a.detectOrbHits()
+	if a.orbs[0].Alive || s.SpeedBonusKind != orbSpeedBonusKindUp {
+		t.Fatalf("big snake orb at head circumference was not collected: alive=%v kind=%d", a.orbs[0].Alive, s.SpeedBonusKind)
+	}
+
+	// Just beyond the circumference is not collected.
+	s.SpeedBonusKind = 0
+	s.SpeedBonusUntil = 0
+	miss := Vec2{X: headR + orbR + 0.5, Y: 0}
+	a.orbs = []*Orb{{ID: 41, Pos: miss, Type: OrbTypeSlow, Alive: true}}
+	a.detectOrbHits()
+	if !a.orbs[0].Alive || s.SpeedBonusKind != 0 {
+		t.Fatalf("big snake orb beyond head circumference was collected: alive=%v kind=%d", a.orbs[0].Alive, s.SpeedBonusKind)
+	}
+}
+
 func TestOrbSpeedSlowBonusesAndRespawn(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	conn := &fakeConn{}

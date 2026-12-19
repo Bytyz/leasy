@@ -39,7 +39,8 @@ type Snake struct {
 
 	SpawnTick    uint64
 	ProtectUntil uint64
-	BoostAccum   float64
+	// BoostAccum is a fractional crumb-spawn counter while Boosting.
+	BoostAccum float64
 
 	// BestRank is the best leaderboard position (1..10) reached while this
 	// snake was alive. 0 means it never entered the top 10.
@@ -95,13 +96,13 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	targetSpeed := a.cfg.BaseSpeed
 	if s.Boosting {
 		targetSpeed = a.cfg.BoostSpeed
-		drain := a.cfg.BoostDrain * dt
+		// Boost drains 10% of the current mass per second (cfg.BoostDrain).
+		drain := s.Mass * a.cfg.BoostDrain * dt
 		if s.Mass-drain < a.cfg.MinBoostMass {
 			drain = s.Mass - a.cfg.MinBoostMass
 		}
 		if drain > 0 {
 			s.Mass -= drain
-			s.BoostAccum += drain
 		}
 	}
 	if factor := a.snakeSpeedFactor(s); factor != 1 {

@@ -1,5 +1,17 @@
 import type { Point, Welcome } from '../net/protocol';
 
+// Must match maxBodyRadius in server/internal/game/collisions.go: the server
+// caps the collision/orb hit radius at 80 world units, so the rendered head
+// circle is capped too and bonuses are collected exactly on its circumference.
+export const MAX_SNAKE_RADIUS = 80;
+
+export function snakeRadius(radiusBase: number, radiusScale: number, mass: number): number {
+  return Math.min(
+    MAX_SNAKE_RADIUS,
+    radiusBase + radiusScale * Math.sqrt(Math.max(0, mass)),
+  );
+}
+
 export interface PredictionConfig {
   baseSpeed: number;
   boostSpeed: number;
@@ -124,7 +136,7 @@ export class PredictedSnake {
     // Use the actual current mass for the drawn head/body thickness so the
     // visible contour matches the server's collision radius immediately after
     // eating. visualMass below only smooths tail-length growth.
-    return this.cfg.radiusBase + this.cfg.radiusScale * Math.sqrt(Math.max(0, this.mass));
+    return snakeRadius(this.cfg.radiusBase, this.cfg.radiusScale, this.mass);
   }
 
   /** Head position including the decaying reconciliation offset. */

@@ -565,6 +565,19 @@ window.addEventListener(
   { passive: false },
 );
 
+function hidePreloader(): void {
+  const root = document.documentElement;
+  const preloader = document.getElementById('preloader');
+  requestAnimationFrame(() => {
+    root.classList.remove('loading');
+    if (!preloader) return;
+    preloader.classList.add('done');
+    const remove = () => preloader.remove();
+    preloader.addEventListener('transitionend', remove, { once: true });
+    window.setTimeout(remove, 600);
+  });
+}
+
 async function boot(): Promise<void> {
   ui = new UI({
     onPlay: (name, skin) => {
@@ -616,6 +629,8 @@ async function boot(): Promise<void> {
   } catch (error) {
     console.error(error);
     ui.showMenu('Your browser does not support WebGL2', true);
+  } finally {
+    hidePreloader();
   }
 }
 

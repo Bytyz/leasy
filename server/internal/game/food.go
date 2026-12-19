@@ -10,9 +10,15 @@ const (
 	// the largest corpse chunks.
 	ambientFoodMinValue = 0.1
 	ambientFoodMaxValue = 0.5
-	boostFoodValue      = 0.5
 	corpseFoodMinValue  = 0.1
 	corpseFoodMaxValue  = 5.0
+
+	// Boost crumbs are independent of the mass drain rate: a fixed number of
+	// crumbs per second, each worth a random 1..5 displayed units (0.1..0.5
+	// raw mass).
+	boostCrumbsPerSecond = 6.0
+	boostCrumbMinUnits   = 1
+	boostCrumbMaxUnits   = 5
 
 	// The base food target is doubled; the underlying area/online formulas do
 	// not change.

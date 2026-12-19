@@ -51,6 +51,8 @@ type decodedOrb struct {
 	x   uint16
 	y   uint16
 	typ uint8
+	vx  float64
+	vy  float64
 }
 
 type decodedSnapshot struct {
@@ -130,7 +132,12 @@ func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
 	}
 	orbCount := int(r.U16())
 	for i := 0; i < orbCount; i++ {
-		out.orbs = append(out.orbs, decodedOrb{id: r.U32(), x: r.U16(), y: r.U16(), typ: r.U8()})
+		o := decodedOrb{id: r.U32(), x: r.U16(), y: r.U16(), typ: r.U8()}
+		angle := protocol.DequantizeAngle(r.U16())
+		speed := float64(r.U8()) / 255 * orbSpeedMax
+		o.vx = math.Cos(angle) * speed
+		o.vy = math.Sin(angle) * speed
+		out.orbs = append(out.orbs, o)
 	}
 	out.orbTotal = r.U16()
 	if r.Remaining() != 0 {
