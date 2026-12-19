@@ -5,8 +5,16 @@
 Каждый push в `main` запускает workflow **Deploy**
 (`.github/workflows/deploy.yml`):
 
+0. `tests` — те же задания, что в CI (`ci.yml` через `workflow_call`):
+   `go vet`, `go test -race`, `npm test`, сборка. Красные тесты не доходят до
+   production.
 1. `build` — собирает клиент (`npm ci && npm run build`) и Linux-бинарник сервера
    (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64`), загружает артефакты.
+
+Все задания выполняются только для `main`: ручной запуск («Run workflow») на
+другой ветке ничего не выкатывает. После выкладки из кеша Cloudflare
+удаляются только `/` и файлы вне `/assets` (их имена не меняются между
+релизами); хешированные `/assets/*` остаются в кеше.
 2. `deploy` (environment `production`) — по SSH загружает релиз в
    `/opt/leasy/releases/<commit-sha>`, переключает симлинк `/opt/leasy/current`,
    перезапускает `leasy-game`, проверяет локальный `/api/health` (при ошибке
@@ -362,7 +370,10 @@ docker compose up -d --build
 Без `JOIN_SECRET` compose не запустится (`${JOIN_SECRET:?...}`), значения по
 умолчанию нет.
 
-Игра: `http://<host>:8091` (или `WEB_PORT` из `.env`).
+Игра: `http://localhost:8091` (или `WEB_PORT` из `.env`). Порт публикуется
+только на loopback (`WEB_BIND=127.0.0.1`): правила iptables Docker обходят
+ufw. Чтобы открыть его наружу, задайте `WEB_BIND=0.0.0.0` и закройте порт
+своими правилами в цепочке `DOCKER-USER`, либо поставьте перед ним прокси.
 
 Внутри compose:
 
@@ -396,6 +407,7 @@ Caddy сам получит сертификат, WebSocket проксирует
 | `BOTS` | `150` | AI-змеи: по 50 medium / smart / pro |
 | `ARENA_RADIUS` | `16000` | радиус арены |
 | `WEB_PORT` | `8091` | внешний порт Caddy |
+| `WEB_BIND` | `127.0.0.1` | адрес публикации порта (`0.0.0.0` — наружу) |
 
 `JOIN_SECRET` должен быть одинаковым на всех API-нодах, если их несколько.
 Меняйте его через ротацию с `JOIN_SECRET_PREVIOUS`, иначе старые токены

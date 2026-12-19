@@ -2,7 +2,7 @@
 
 Дата: 2026-12-19 · Ревизия: `5a38f11` (main) · Предыдущий отчёт: `audit/02-refactoring-and-logic.md` (ревизия `ebaf451`, применён)
 
-> **Статус (ветка `audit-19-12`).** Сделано: R1–R12, C1–C5, T1 (`protocol/fixtures/constants.json` + `client/tests/constants.test.ts`), T3. T2 (тесты в деплое) не делали по решению владельца.
+> **Статус (ветка `audit-19-12`).** Сделано: R1–R12, C1–C5, T1 (`protocol/fixtures/constants.json` + `client/tests/constants.test.ts`), T3. T2 сделан вторым шагом: Deploy вызывает `ci.yml` (`workflow_call`) и собирает релиз только после зелёных тестов.
 
 **Методика.** Код прочитан вручную. Для проверки утечек в кучу использован `go build -gcflags=-m`. `go vet` и `tsc --noEmit` (с `noUnused*`) чистые. Ключевые утверждения перепроверены по коду.
 

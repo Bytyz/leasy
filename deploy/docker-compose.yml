@@ -51,7 +51,10 @@ services:
     build:
       context: ../client
     ports:
-      - "${WEB_PORT:-8091}:80"
+      # Docker's own iptables rules run before ufw, so a port published on
+      # all interfaces bypasses the host firewall. Loopback by default (put a
+      # host proxy or tunnel in front); WEB_BIND=0.0.0.0 exposes it on purpose.
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8091}:80"
     depends_on:
       game:
         # Uses the HEALTHCHECK from server/Dockerfile (GET /api/health).
