@@ -134,8 +134,11 @@ func (c Config) Validate() error {
 	if c.BaseSegments < 4 || c.MaxSegments < c.BaseSegments || c.SegmentsPerMass < 0 {
 		return fmt.Errorf("invalid segment settings")
 	}
-	if c.FoodDensity <= 0 || c.ViewRadius <= 0 {
-		return fmt.Errorf("invalid food/view settings")
+	if c.FoodDensity <= 0 {
+		return fmt.Errorf("invalid food settings")
+	}
+	if c.ViewRadius < minViewRadius {
+		return fmt.Errorf("view radius must be at least %v", minViewRadius)
 	}
 	if c.StopDuration < 0 || c.StopCooldown < 0 {
 		return fmt.Errorf("invalid stop settings")
@@ -189,13 +192,4 @@ func (c Config) SnapshotEvery() int {
 		n = 1
 	}
 	return n
-}
-
-func (c Config) FoodTarget() int {
-	area := math.Pi * c.ArenaRadius * c.ArenaRadius
-	n := int(area / c.FoodDensity)
-	if n < 200 {
-		n = 200
-	}
-	return n * foodBaseMultiplier
 }

@@ -1,6 +1,6 @@
 import {
   PROTOCOL_VERSION,
-  decodeServerMessage,
+  ServerDecoder,
   encodeEat,
   encodeEmote,
   encodeHello,
@@ -10,7 +10,6 @@ import {
   encodeStop,
   quantizeInputAngle,
   type Death,
-  type IdentityCache,
   type Leaderboard,
   type OrbBoom,
   type OrbPickup,
@@ -77,10 +76,9 @@ export class GameClient {
   private pingTimer: number | null = null;
   private manualClose = false;
   private fatalMessage = '';
-  private identities: IdentityCache = new Map();
+  private decoder = new ServerDecoder();
 
   playerId = 0;
-  arenaRadius = 10000;
   connected = false;
   profileToken = '';
   profile: ProfileStats = { bestScore: 0, games: 0, kills: 0 };
@@ -115,7 +113,8 @@ export class GameClient {
     this.ws = ws;
     this.manualClose = false;
     this.fatalMessage = '';
-    this.identities = new Map();
+    // Snapshots are deltas against earlier ones on the same socket.
+    this.decoder = new ServerDecoder();
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -185,15 +184,18 @@ export class GameClient {
   private handleMessage(buffer: ArrayBuffer): string | null {
     let message;
     try {
-      message = decodeServerMessage(buffer, this.arenaRadius, this.identities);
-    } catch {
+      message = this.decoder.decode(buffer);
+    } catch (error) {
+      // A snapshot that contradicts the sync state cannot be applied, and
+      // every later delta would build on it: reconnect for a fresh state.
+      console.error('protocol error', error);
+      this.ws?.close(4000, 'protocol error');
       return null;
     }
     if (!message) return null;
     switch (message.type) {
       case 'welcome':
         this.playerId = message.playerId;
-        this.arenaRadius = message.arenaRadius;
         this.connected = true;
         this.callbacks.onWelcome(message);
         this.startTimers();

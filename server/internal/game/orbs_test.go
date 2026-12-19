@@ -34,8 +34,8 @@ func TestOrbTargetCountAndSpawning(t *testing.T) {
 		t.Fatalf("target orbs with 3 humans + 2 bots = %d, want 5", got)
 	}
 	a.orbs = nil
-	a.snakes[500] = nil
-	a.snakes[501] = nil
+	delete(a.snakes, 500)
+	delete(a.snakes, 501)
 	a.updateOrbs(1.0 / float64(a.cfg.TickRate))
 	if len(a.orbs) != 3 {
 		t.Fatalf("spawned orbs = %d, want 3", len(a.orbs))
@@ -313,7 +313,7 @@ func TestInvisibilityOrbGivesTenSecondsAndRefreshes(t *testing.T) {
 	a.segGrid.reset()
 	a.indexSnake(s)
 
-	hasSelfFlag := func(snap decodedSnapshot, flag uint16) (found, set bool) {
+	hasSelfFlag := func(snap decodedSnapshot, flag uint64) (found, set bool) {
 		for _, sn := range snap.snakes {
 			if sn.flags&protocol.FlagSelf != 0 {
 				found = true
@@ -393,8 +393,10 @@ func TestZoomOrbGivesZoomBonusForTenSecondsAndRefreshes(t *testing.T) {
 	if s.ZoomUntil != wantUntil {
 		t.Fatalf("zoom until = %d, want %d", s.ZoomUntil, wantUntil)
 	}
-	if got := a.viewRadiusForSnake(s); got != normalView {
-		t.Fatalf("zoomed view radius = %v, want unchanged %v", got, normalView)
+	// The zoom bonus zooms the camera out, so the server sends a wider area
+	// right away (S3).
+	if got := a.viewRadiusForSnake(s); got <= normalView {
+		t.Fatalf("zoomed view radius = %v, want wider than %v", got, normalView)
 	}
 	a.sendSnapshot(p)
 	snap := lastSnapshot(t, conn)
@@ -418,9 +420,18 @@ func TestZoomOrbGivesZoomBonusForTenSecondsAndRefreshes(t *testing.T) {
 
 	// After expiry the view radius returns to the mass-based radius and the
 	// snapshot timer clears.
+	// After expiry the radius follows the client camera back in: still wide
+	// right after the bonus ends, back to normal once the camera settled.
+	a.updateViewFactors(1.0 / float64(a.cfg.TickRate))
 	a.tick = s.ZoomUntil
-	if got := a.viewRadiusForSnake(s); got != normalView {
-		t.Fatalf("expired view radius = %v, want %v", got, normalView)
+	if got := a.viewRadiusForSnake(s); got <= normalView {
+		t.Fatalf("view radius right after expiry = %v, want still wider than %v", got, normalView)
+	}
+	for i := 0; i < a.cfg.TickRate*4; i++ {
+		a.updateViewFactors(1.0 / float64(a.cfg.TickRate))
+	}
+	if got := a.viewRadiusForSnake(s); math.Abs(got-normalView) > 1 {
+		t.Fatalf("settled view radius = %v, want %v", got, normalView)
 	}
 	a.sendSnapshot(p)
 	snap = lastSnapshot(t, conn)
@@ -780,7 +791,7 @@ func TestReverseOnCurvedBodyFollowsTailTangentWithoutKink(t *testing.T) {
 	for _, msg := range conn.msgs {
 		if len(msg) > 0 && msg[0] == protocol.MsgOrbReverse {
 			r := &protocol.Reader{B: msg, Off: 1}
-			r.U32()
+			r.U16()
 			r.F32()
 			r.F32()
 			revAngle = float64(r.F32())
@@ -851,7 +862,7 @@ func TestReverseOrbSwapsHeadAndTailAndReverses(t *testing.T) {
 	for _, msg := range conn.msgs {
 		if len(msg) > 0 && msg[0] == protocol.MsgOrbReverse {
 			rev = &protocol.Reader{B: msg, Off: 1}
-			if got := rev.U32(); got != 1 {
+			if got := rev.U16(); got != 1 {
 				t.Fatalf("orbReverse snake id = %d, want 1", got)
 			}
 			x, y, ang, freeze := rev.F32(), rev.F32(), rev.F32(), rev.F32()
@@ -1029,12 +1040,59 @@ func lastDeathReason(conn *fakeConn) string {
 			continue
 		}
 		r := &protocol.Reader{B: m, Off: 1}
-		r.U32() // victim
-		r.U32() // killer
+		r.U16() // victim
+		r.U16() // killer
 		r.U32() // score
 		r.U32() // best
 		r.U8()  // newRecord
 		return r.Str()
 	}
 	return ""
+}
+
+func TestInvertMirrorsSteeringOnServerAndKeepsCourseAtBoundaries(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	s.ProtectUntil = 0
+	p.InputAngle = 0.3
+	a.step()
+	if math.Abs(s.TargetAngle-0.3) > 1e-9 {
+		t.Fatalf("target before inversion = %v, want 0.3", s.TargetAngle)
+	}
+
+	// Pickup: the stored input is re-anchored, so the course is kept.
+	a.applyOrbInvert(s)
+	a.step()
+	if math.Abs(s.TargetAngle-0.3) > 1e-9 {
+		t.Fatalf("target right after pickup = %v, want 0.3 (course kept)", s.TargetAngle)
+	}
+	// A new input is mirrored by the server, whatever the client does.
+	p.InputAngle = 0.5
+	a.step()
+	if want := math.Pi - 0.5; math.Abs(s.TargetAngle-want) > 1e-9 {
+		t.Fatalf("inverted target = %v, want %v", s.TargetAngle, want)
+	}
+	// Refreshing an active inversion does not re-anchor again.
+	a.applyOrbInvert(s)
+	a.step()
+	if want := math.Pi - 0.5; math.Abs(s.TargetAngle-want) > 1e-9 {
+		t.Fatalf("target after refresh = %v, want %v", s.TargetAngle, want)
+	}
+
+	// Expiry: re-anchored again, the course is kept and inputs are direct.
+	a.tick = s.InvertUntil - 1
+	a.step()
+	if want := math.Pi - 0.5; math.Abs(s.TargetAngle-want) > 1e-9 {
+		t.Fatalf("target at expiry = %v, want %v (course kept)", s.TargetAngle, want)
+	}
+	if s.InvertUntil != 0 {
+		t.Fatalf("InvertUntil = %d after expiry, want 0", s.InvertUntil)
+	}
+	p.InputAngle = 1.2
+	a.step()
+	if math.Abs(s.TargetAngle-1.2) > 1e-9 {
+		t.Fatalf("target after expiry = %v, want 1.2", s.TargetAngle)
+	}
 }

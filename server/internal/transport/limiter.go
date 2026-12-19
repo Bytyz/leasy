@@ -142,10 +142,19 @@ func (s *Server) clientIP(r *http.Request) netip.Addr {
 	peer = peer.Unmap()
 	if hdr := r.Header.Get("X-Real-IP"); hdr != "" && s.trusted(peer) {
 		if real, err := netip.ParseAddr(strings.TrimSpace(hdr)); err == nil {
-			return real.Unmap()
+			return limitKey(real.Unmap())
 		}
 	}
-	return peer
+	return limitKey(peer)
+}
+
+// limitKey is the address per-IP limits are keyed on. An IPv6 client
+// controls a whole /64 (2^64 addresses), so limits apply to the /64 (S1).
+func limitKey(ip netip.Addr) netip.Addr {
+	if ip.Is6() && !ip.Is4In6() {
+		return netip.PrefixFrom(ip, 64).Masked().Addr()
+	}
+	return ip
 }
 
 func (s *Server) trusted(peer netip.Addr) bool {

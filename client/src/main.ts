@@ -157,7 +157,7 @@ async function refreshProfile(): Promise<void> {
 
 async function loadRecords(): Promise<void> {
   try {
-    const response = await fetch('/api/records', { cache: 'no-store' });
+    const response = await fetch('/api/records');
     if (!response.ok) return;
     const data = (await response.json()) as { records?: RecordEntry[] };
     ui.setRecords(data.records ?? []);
@@ -174,6 +174,12 @@ const game = new Game(gameRoot, minimap, {
   onEatRequest: (foodId) => client?.eat(foodId),
   onStopState: (stopRemaining, cooldownRemaining) => ui?.setStopState(stopRemaining, cooldownRemaining),
   onBonusTimer: (kind, remainingSeconds) => ui?.setBonusTimer(kind, remainingSeconds),
+  onControlInvert() {
+    // The server re-anchors its stored input the same way at both ends of
+    // the inversion, so the snake keeps its course until the next input.
+    pointerAngle = normalizeAngle(Math.PI - pointerAngle);
+    applyControl();
+  },
 });
 
 function clearDeathUiTimer(): void {
@@ -246,8 +252,8 @@ function stepKeyboardSteer(now: number): void {
   }
   const dt = Math.min(0.05, Math.max(0, (now - steerLast) / 1000));
   steerLast = now;
-  let dir = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
-  if (game.controlInverted) dir = -dir;
+  // Inversion is applied by the server (and mirrored by the predictor).
+  const dir = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
   if (dir !== 0) {
     pointerAngle = normalizeAngle(pointerAngle + dir * KEYBOARD_TURN_RATE * dt);
     applyControl();
@@ -273,8 +279,7 @@ function requestStop(): void {
 function updateAngle(event: PointerEvent): void {
   // Arrow steering takes priority while held; release arrows to aim with mouse.
   if (steerLeft || steerRight) return;
-  const inverted = game.controlInverted;
-  const dx = (event.clientX - window.innerWidth / 2) * (inverted ? -1 : 1);
+  const dx = event.clientX - window.innerWidth / 2;
   const dy = event.clientY - window.innerHeight / 2;
   if (Math.abs(dx) + Math.abs(dy) > 2) {
     pointerAngle = Math.atan2(dy, dx);
@@ -344,11 +349,13 @@ function makeClient(): GameClient {
     onOrbReverse(reverse) {
       game.applyOrbReverse(reverse);
       if (reverse.snakeId === self.playerId) {
-        pointerAngle = reverse.angle;
+        // The server stores the input that steers to the new heading.
+        pointerAngle = game.steerForInput(reverse.angle);
         applyControl();
       }
     },
     onOrbPickup(pickup) {
+      game.noteOrbPickup(pickup.orbType);
       // Positive: speed, reverse, invisibility, zoom, magnet, cake.
       // Negative: slow, poop, anti-zoom, control inversion.
       // Bombs already play the explosion sound.

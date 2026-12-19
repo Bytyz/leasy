@@ -199,3 +199,29 @@ func (g *segGrid) query(x, y, radius float64, dst []segEntry) []segEntry {
 	}
 	return dst
 }
+
+// queryHeads is query restricted to head entries: body segments are skipped
+// before any distance is computed. Orb pickup only ever reacts to heads.
+func (g *segGrid) queryHeads(x, y, radius float64, dst []segEntry) []segEntry {
+	dst = dst[:0]
+	if radius <= 0 {
+		return dst
+	}
+	x0, x1, y0, y1 := g.span(x, y, radius, 1)
+	for cy := y0; cy <= y1; cy++ {
+		row := cy * g.n
+		for cx := x0; cx <= x1; cx++ {
+			for _, e := range g.cells[row+cx] {
+				if !e.Head {
+					continue
+				}
+				d := pointSegmentDistance(x, y, e.X1, e.Y1, e.X2, e.Y2)
+				if d <= radius {
+					e.Dist = d
+					dst = append(dst, e)
+				}
+			}
+		}
+	}
+	return dst
+}

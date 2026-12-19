@@ -7,21 +7,23 @@ import (
 	"leasy/server/internal/protocol"
 )
 
-// Body outlines are simplified once per snake, detail level and tick, then
-// shared by every viewer. Previously the RDP simplification (with a binary
-// search on tolerance) ran for every viewer x visible-snake pair.
+// Body seeds (the full outline a viewer gets the first time it sees a snake,
+// see writeRemote) are simplified once per snake, detail level and tick, then
+// shared by every viewer that needs one in that tick.
 
 const lodLevels = 3
 
 type bodyLOD struct {
 	mu    sync.Mutex
-	stamp uint64   // tick+1 when pts was computed; 0 = never
-	pts   []uint16 // quantized x,y pairs, neck..tail
+	stamp uint64  // tick+1 when pts was computed; 0 = never
+	pts   []int32 // Q2 x,y pairs from just behind the previous trail point to the oldest kept point
+	arc   uint32  // true trail arc length covered by the outline, in 1/2 units
 }
 
 type lodScratch struct {
 	kept []bool
 	idx  []int
+	src  []Vec2
 }
 
 // lodLevelForDist picks the detail level for a snake whose nearest body point
@@ -38,9 +40,8 @@ func lodLevelForDist(dist2 float64) int {
 }
 
 // lodBudget returns the point cap and geometric tolerance per level. Tighter
-// tolerances keep bends stable between snapshots (coarser simplification made
-// bodies visibly reshape while turning/boosting) while distant snakes still
-// use fewer points.
+// tolerances keep bends stable; distant snakes still use fewer points. Only
+// seeds use it: afterwards the client extends the trail with exact points.
 func lodBudget(level int, radius float64) (maxPoints int, tolerance float64) {
 	switch level {
 	case 0:
@@ -52,34 +53,47 @@ func lodBudget(level int, radius float64) (maxPoints int, tolerance float64) {
 	}
 }
 
-// snapshotBodyBudget is kept for callers that think in distances.
-func snapshotBodyBudget(dist2, radius float64) (maxPoints int, tolerance float64) {
-	return lodBudget(lodLevelForDist(dist2), radius)
-}
-
-// bodyPoints returns the cached quantized outline of s at the given level,
-// computing it on first use in the current tick. Safe for concurrent use by
-// snapshot workers; the returned slice must not be modified and is valid until
-// the next tick.
-func (a *Arena) bodyPoints(s *Snake, level int, sc *lodScratch) []uint16 {
+// seedOutline returns the cached seed outline of s at the given level,
+// computing it on first use in the current tick. It simplifies the head trail
+// from the point before the head back over the body (plus the growth it may
+// still need) and records the true arc length it spans, so the client can
+// place body samples along it at the right distances. Safe for concurrent use
+// by snapshot workers; the result must not be modified and is valid until the
+// next tick.
+func (a *Arena) seedOutline(s *Snake, level int, sc *lodScratch) *bodyLOD {
 	l := &s.lod[level]
 	stamp := a.tick + 1
 	l.mu.Lock()
-	if l.stamp != stamp {
-		maxPts, tol := lodBudget(level, s.Radius(a.cfg))
-		sc.kept, sc.idx = simplifyBodyIndices(s.Segments, maxPts, tol, sc.kept, sc.idx)
-		radius := a.quantRadius()
-		pts := l.pts[:0]
-		for _, i := range sc.idx {
-			seg := s.Segments[i]
-			pts = append(pts, protocol.Quantize(seg.X, radius), protocol.Quantize(seg.Y, radius))
-		}
-		l.pts = pts
-		l.stamp = stamp
+	defer l.mu.Unlock()
+	if l.stamp == stamp {
+		return l
 	}
-	pts := l.pts
-	l.mu.Unlock()
-	return pts
+	l.stamp = stamp
+	l.pts = l.pts[:0]
+	l.arc = 0
+	t := s.Trail
+	n := len(t)
+	if n < 3 {
+		return l
+	}
+	limit := math.Max(s.BodyLen, a.bodyLengthForMass(s.Mass)) + 2*a.spacingForMass(s.Mass) + 60
+	src := append(sc.src[:0], t[n-2])
+	arc := 0.0
+	for i := n - 3; i >= 0; i-- {
+		arc += t[i+1].Sub(t[i]).Len()
+		src = append(src, t[i])
+		if arc >= limit {
+			break
+		}
+	}
+	sc.src = src
+	maxPts, tol := lodBudget(level, s.Radius(a.cfg))
+	sc.kept, sc.idx = simplifyBodyIndices(src, maxPts, tol, sc.kept, sc.idx)
+	for _, i := range sc.idx {
+		l.pts = append(l.pts, protocol.Q2(src[i].X), protocol.Q2(src[i].Y))
+	}
+	l.arc = uint32(math.Round(arc * 2))
+	return l
 }
 
 type rdpSpan struct{ a, b int }

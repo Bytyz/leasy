@@ -39,7 +39,7 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 14
+const ProtocolVersion = 15
 
 // Client -> server message types.
 const (
@@ -66,7 +66,7 @@ const (
 	MsgRemoteDeath = 0x87
 	// MsgOrbBoom: [0x88][f32 x][f32 y][f32 blastRadius].
 	MsgOrbBoom = 0x88
-	// MsgOrbReverse: [0x89][u32 snakeId][f32 x][f32 y][f32 angle][f32 freezeSec].
+	// MsgOrbReverse: [0x89][u16 netId][f32 x][f32 y][f32 angle][f32 freezeSec].
 	MsgOrbReverse = 0x89
 	// MsgKillNotice: [0x8A][str victimName] sent to the human killer.
 	MsgKillNotice = 0x8A
@@ -84,35 +84,86 @@ const (
 	ErrReplaced   = 6
 )
 
-// Snake flags in a snapshot (u16).
+// Snake record flags in a snapshot (uvarint). The bits that are set on most
+// records sit in the low seven bits so the common case costs one byte.
 const (
 	FlagBoost   = 1 << 0
 	FlagSelf    = 1 << 1
 	FlagStopped = 1 << 2
 	// FlagIdentity: the record carries skin and name. Otherwise the client
-	// reuses what it cached for this snake ID.
+	// reuses what it cached for this net ID.
 	FlagIdentity = 1 << 3
 	// FlagEmote: the record carries a u8 emote id after the optional identity.
 	FlagEmote = 1 << 4
+	// FlagSize: the record carries the mass (and, for remote snakes, the body
+	// length); otherwise they are unchanged since the viewer's last snapshot.
+	FlagSize = 1 << 5
+	// FlagSeed: the remote body is sent in full (outline seed) instead of as
+	// the trail points appended since the viewer's last snapshot.
+	FlagSeed = 1 << 6
 	// FlagSpeedUp / FlagSpeedDown: active orb speed bonus (+/-20% base speed).
-	FlagSpeedUp   = 1 << 5
-	FlagSpeedDown = 1 << 6
+	FlagSpeedUp   = 1 << 7
+	FlagSpeedDown = 1 << 8
 	// FlagProtected: spawn invulnerability is still active.
-	FlagProtected = 1 << 7
+	FlagProtected = 1 << 9
 	// FlagInvisible: the snake is 98% transparent while the bonus is active.
-	FlagInvisible = 1 << 8
+	FlagInvisible = 1 << 10
 	// FlagInverted: left/right control inversion bonus is active (the client
 	// displays the 💫 icon above the snake's head).
-	FlagInverted = 1 << 9
+	FlagInverted = 1 << 11
+	// FlagPinned: the server's trail is shorter than the body (the tail is
+	// pinned at its oldest point after fast growth). A uvarint trail length
+	// (1/2 units) follows the body; the client cuts its trail to it.
+	FlagPinned = 1 << 12
 )
 
-// Snapshot header flags.
+// Snapshot header flags (u8).
 const (
-	// SnapFoodReset: the client must drop all known pellets before applying
-	// this snapshot's food adds (sent after a snapshot was lost to
-	// backpressure, so diffs restart from a clean state).
-	SnapFoodReset = 1 << 0
+	// SnapAbsolute: tick and ack are absolute (first snapshot or after a
+	// reset); otherwise they are deltas from the viewer's previous snapshot.
+	SnapAbsolute = 1 << 0
+	// SnapReset: the client must drop all per-connection sync state (pellets,
+	// remote bodies, orb slots) before applying this snapshot. Sent on the
+	// first snapshot and after a snapshot was lost to backpressure.
+	SnapReset = 1 << 1
+	// SnapPlayRadius: an f32 playable radius follows.
+	SnapPlayRadius = 1 << 2
+	// SnapTimers: the timer block follows (otherwise every timer is zero).
+	SnapTimers = 1 << 3
+	// SnapRanks: rank, total and real-player counts follow.
+	SnapRanks = 1 << 4
+	// SnapOrbTotal: the arena-wide alive orb count follows.
+	SnapOrbTotal = 1 << 5
 )
+
+// SnapFoodReset is the v14 name of SnapReset.
+const SnapFoodReset = SnapReset
+
+// Leaderboard entry flags (u8).
+const (
+	// LeaderName: the entry carries the name (first time this viewer sees
+	// this net ID/identity on the board).
+	LeaderName = 1 << 0
+	// LeaderHidden: no position (the snake is invisible); the minimap must
+	// not show it.
+	LeaderHidden = 1 << 1
+)
+
+// Q8 quantizes a world coordinate to 1/8 unit (remote body trail points).
+func Q8(v float64) int32 { return int32(math.Round(v * 8)) }
+
+// Q2 quantizes a world coordinate to 1/2 unit (body seed outline points).
+func Q2(v float64) int32 { return int32(math.Round(v * 2)) }
+
+// FloorDiv4 maps a Q8 value to the Q2 grid the same way the client does
+// (Math.floor((q + 2) / 4)).
+func FloorDiv4(q int32) int32 {
+	v := q + 2
+	if v >= 0 {
+		return v / 4
+	}
+	return -((-v + 3) / 4)
+}
 
 // Writer is a small helper for building binary messages.
 type Writer struct {
@@ -303,8 +354,12 @@ func Quantize(v, radius float64) uint16 {
 }
 
 // Dequantize maps a uint16 back to a world coordinate.
+//
+// The client computes the same expression in float64; the explicit conversion
+// stops the compiler from fusing the multiply and subtract (FMA), so both
+// sides get bit-identical results (food cells depend on it).
 func Dequantize(q uint16, radius float64) float64 {
-	return float64(q)/65535*(2*radius) - radius
+	return float64(float64(q)/65535*(2*radius)) - radius
 }
 
 // QuantizeAngle maps an angle in radians to uint16.

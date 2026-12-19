@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"leasy/server/internal/game"
@@ -53,6 +54,12 @@ type Store struct {
 	profiles map[uint32]*Profile
 	dirty    bool
 	version  uint64
+
+	// results queues finished games from the arena goroutine; Run applies
+	// them right away on its own goroutine (S2/R6).
+	results chan game.GameResult
+	running atomic.Bool
+	dropped atomic.Uint64
 
 	topMu      sync.Mutex
 	topCache   []Profile
@@ -96,6 +103,7 @@ func New(path string, logger *slog.Logger) (*Store, error) {
 		logger:   logger,
 		profiles: make(map[uint32]*Profile),
 		clock:    time.Now,
+		results:  make(chan game.GameResult, 4096),
 	}
 	if path == "" {
 		return s, nil
@@ -155,11 +163,25 @@ func (s *Store) NewID() uint32 {
 	return s.newIDLocked()
 }
 
-// RecordGame implements game.PlayerStats. Applying a result only updates the
-// in-memory maps under a short mutex (no disk I/O), so profile reads see new
-// kills/games immediately while the arena never waits for persistence.
+// RecordGame implements game.PlayerStats. It is called from the arena
+// goroutine and must not block: the result is queued and applied by Run's
+// goroutine immediately (milliseconds later), so /api/profile still sees new
+// kills and games right away, while a Flush or top-list sort holding the
+// store mutex can never stall a tick. Without a running Run (tests, tools)
+// the result is applied synchronously.
 func (s *Store) RecordGame(r game.GameResult) {
-	s.applyResult(r)
+	if !s.running.Load() {
+		s.applyResult(r)
+		return
+	}
+	select {
+	case s.results <- r:
+	default:
+		// Queue full (store stalled): count it rather than block the tick.
+		if n := s.dropped.Add(1); n == 1 || n%1000 == 0 {
+			s.logger.Warn("profile results dropped", "total", n)
+		}
+	}
 }
 
 // profileLocked returns the profile for id, creating or updating its public
@@ -194,6 +216,17 @@ func (s *Store) applyScoreLocked(p *Profile, score uint32, day string) {
 	}
 }
 
+// changedLocked records a profile change: bot profiles live only in memory,
+// so they only invalidate the cached top list; human profiles also need a
+// flush to disk.
+func (s *Store) changedLocked(id uint32) {
+	if isEphemeralBotProfile(id) {
+		s.version++
+		return
+	}
+	s.markDirtyLocked()
+}
+
 func (s *Store) applyResult(r game.GameResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -210,19 +243,19 @@ func (s *Store) applyResult(r game.GameResult) {
 				}
 				if r.Score > p.DailyBestScore {
 					p.DailyBestScore = r.Score
-					s.markDirtyLocked()
+					s.changedLocked(p.ID)
 				}
 			}
 			return
 		}
 		p.Games++
 		s.applyScoreLocked(p, r.Score, day)
-		s.markDirtyLocked()
+		s.changedLocked(p.ID)
 	}
 	if r.KillerProfileID != 0 && r.KillerProfileID != r.ProfileID {
 		killer := s.profileLocked(r.KillerProfileID, r.KillerName, r.KillerSkin)
 		killer.Kills++
-		s.markDirtyLocked()
+		s.changedLocked(killer.ID)
 	}
 }
 
@@ -289,7 +322,9 @@ func (s *Store) Identify(id uint32, name string, skin uint8) (Profile, bool) {
 		p.Skin = skin
 		changed = true
 	}
-	if changed {
+	// A join keeps the profile alive for pruning (see prune); refreshing
+	// the timestamp once a day is enough and avoids a flush per join.
+	if changed || now()-p.UpdatedAt > 24*3600 {
 		p.UpdatedAt = now()
 		s.markDirtyLocked()
 	}
@@ -412,19 +447,79 @@ func (s *Store) computeTop(n int, day string) ([]Profile, uint64) {
 	return list, s.version
 }
 
+// profileRetention matches the profile token lifetime (180 days, renewed on
+// every join): a profile untouched for longer can no longer be claimed.
+const profileRetention = 180 * 24 * time.Hour
+
 func (s *Store) Run(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			_ = s.Flush()
-			return
-		case <-ticker.C:
+	s.running.Store(true)
+	defer s.running.Store(false)
+	flushes := make(chan struct{}, 1)
+	flushDone := make(chan struct{})
+	// Disk writes run on their own goroutine so queued results keep being
+	// applied while a flush is in progress.
+	go func() {
+		defer close(flushDone)
+		for range flushes {
 			if err := s.Flush(); err != nil {
 				s.logger.Error("profile flush failed", "err", err)
 			}
 		}
+	}()
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	pruneTicker := time.NewTicker(time.Hour)
+	defer pruneTicker.Stop()
+	s.prune(time.Now())
+	for {
+		select {
+		case <-ctx.Done():
+			close(flushes)
+			<-flushDone
+			s.drainResults()
+			_ = s.Flush()
+			return
+		case r := <-s.results:
+			s.applyResult(r)
+		case <-ticker.C:
+			select {
+			case flushes <- struct{}{}:
+			default: // previous flush still running
+			}
+		case t := <-pruneTicker.C:
+			s.prune(t)
+		}
+	}
+}
+
+func (s *Store) drainResults() {
+	for {
+		select {
+		case r := <-s.results:
+			s.applyResult(r)
+		default:
+			return
+		}
+	}
+}
+
+// prune deletes human profiles not updated within profileRetention: their
+// tokens have expired, so nobody can use them any more, and without this the
+// store grows forever with one-off visitors.
+func (s *Store) prune(t time.Time) {
+	cutoff := t.Add(-profileRetention).Unix()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	for id, p := range s.profiles {
+		if !isEphemeralBotProfile(id) && p.UpdatedAt != 0 && p.UpdatedAt < cutoff {
+			delete(s.profiles, id)
+			removed++
+		}
+	}
+	if removed > 0 {
+		s.markDirtyLocked()
+		s.logger.Info("pruned stale profiles", "count", removed)
 	}
 }
 

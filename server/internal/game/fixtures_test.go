@@ -1,12 +1,13 @@
 package game
 
 import (
+	"bytes"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"testing"
 
 	"leasy/server/internal/protocol"
@@ -14,292 +15,353 @@ import (
 
 // Wire fixtures shared with the TypeScript client test
 // (client/tests/protocol.test.ts). They are produced by the real server
-// encoders; both decoders must agree with fixture.json.
+// encoders and decoded by the reference decoder (wire_decoder_test.go); the
+// TypeScript decoder must reproduce every expectation, including rebuilt
+// remote bodies, from the same byte stream.
 //
 // Regenerate after a protocol change: UPDATE_FIXTURES=1 go test ./internal/game -run Fixtures
 
+type fixturePoint [2]float64
+
 type fixtureSnake struct {
-	ID        uint32 `json:"id"`
-	Name      string `json:"name"`
-	Self      bool   `json:"self"`
-	Emote     *uint8 `json:"emote,omitempty"`
-	Invisible bool   `json:"invisible,omitempty"`
-	Inverted  bool   `json:"inverted,omitempty"`
-	Points    int    `json:"points"`
-}
-
-func makeFixtureSnake(id uint32, name string, flags uint16, emote uint8, hasEmote bool, points int) fixtureSnake {
-	s := fixtureSnake{
-		ID:        id,
-		Name:      name,
-		Self:      flags&protocol.FlagSelf != 0,
-		Invisible: flags&protocol.FlagInvisible != 0,
-		Inverted:  flags&protocol.FlagInverted != 0,
-		Points:    points,
-	}
-	if hasEmote {
-		e := emote
-		s.Emote = &e
-	}
-	return s
-}
-
-type fixtureFoodUpdate struct {
-	ID    uint32 `json:"id"`
-	Value uint16 `json:"value"`
+	ID        uint32         `json:"id"`
+	Name      string         `json:"name"`
+	Self      bool           `json:"self"`
+	Seed      bool           `json:"seed,omitempty"`
+	Emote     *uint8         `json:"emote,omitempty"`
+	Invisible bool           `json:"invisible,omitempty"`
+	Inverted  bool           `json:"inverted,omitempty"`
+	Boost     bool           `json:"boost,omitempty"`
+	Mass      float64        `json:"mass"`
+	Angle     float64        `json:"angle"`
+	Head      fixturePoint   `json:"head"`
+	Points    []fixturePoint `json:"points"`
 }
 
 type fixtureOrb struct {
 	ID   uint32  `json:"id"`
 	Type uint8   `json:"type"`
-	VX   float32 `json:"vx,omitempty"`
-	VY   float32 `json:"vy,omitempty"`
+	X    uint16  `json:"x"`
+	Y    uint16  `json:"y"`
+	VX   float64 `json:"vx"`
+	VY   float64 `json:"vy"`
+}
+
+type fixtureLeader struct {
+	ID     uint16 `json:"id"`
+	Score  uint32 `json:"score"`
+	Hidden bool   `json:"hidden,omitempty"`
+	X      uint16 `json:"x,omitempty"`
+	Y      uint16 `json:"y,omitempty"`
+	Name   string `json:"name"`
 }
 
 type fixtureMsg struct {
-	Kind              string              `json:"kind"`
-	Data              string              `json:"data"` // base64
-	PlayerID          uint32              `json:"playerId,omitempty"`
-	Version           uint8               `json:"protocolVersion,omitempty"`
-	Rank              uint16              `json:"rank,omitempty"`
-	Total             uint16              `json:"total,omitempty"`
-	RealPlayers       uint16              `json:"realPlayers,omitempty"`
-	FoodReset         bool                `json:"foodReset,omitempty"`
-	Snakes            []fixtureSnake      `json:"snakes,omitempty"`
-	Adds              []uint32            `json:"adds,omitempty"`
-	Removes           []uint32            `json:"removes,omitempty"`
-	Updates           []fixtureFoodUpdate `json:"updates,omitempty"`
-	Orbs              []fixtureOrb        `json:"orbs,omitempty"`
-	OrbTotal          uint16              `json:"orbTotal,omitempty"`
-	BonusRemaining    float32             `json:"bonusRemaining,omitempty"`
-	InvisRemaining    float32             `json:"invisRemaining,omitempty"`
-	ZoomRemaining     float32             `json:"zoomRemaining,omitempty"`
-	AntiZoomRemaining float32             `json:"antiZoomRemaining,omitempty"`
-	InvertRemaining   float32             `json:"invertRemaining,omitempty"`
-	MagnetRemaining   float32             `json:"magnetRemaining,omitempty"`
-	X                 float32             `json:"x,omitempty"`
-	Y                 float32             `json:"y,omitempty"`
-	Angle             float32             `json:"angle,omitempty"`
-	Radius            float32             `json:"radius,omitempty"`
-	SnakeID           uint32              `json:"snakeId,omitempty"`
-	Freeze            float32             `json:"freeze,omitempty"`
-	OrbType           uint8               `json:"orbType,omitempty"`
-	Name              string              `json:"name,omitempty"`
+	Kind string `json:"kind"`
+	Data string `json:"data"` // base64
+
+	// welcome
+	PlayerID     uint16  `json:"playerId,omitempty"`
+	Version      uint8   `json:"protocolVersion,omitempty"`
+	ArenaRadius  float64 `json:"arenaRadius,omitempty"`
+	FoodOrigin   float64 `json:"foodOrigin,omitempty"`
+	FoodCellSize float64 `json:"foodCellSize,omitempty"`
+	FoodCells    int     `json:"foodCells,omitempty"`
+
+	// snapshot
+	Tick              uint32         `json:"tick,omitempty"`
+	Rank              uint16         `json:"rank,omitempty"`
+	Total             uint16         `json:"total,omitempty"`
+	RealPlayers       uint16         `json:"realPlayers,omitempty"`
+	FoodReset         bool           `json:"foodReset,omitempty"`
+	Snakes            []fixtureSnake `json:"snakes,omitempty"`
+	Adds              []uint32       `json:"adds,omitempty"`
+	Removes           []uint32       `json:"removes,omitempty"`
+	Orbs              []fixtureOrb   `json:"orbs,omitempty"`
+	OrbTotal          uint16         `json:"orbTotal,omitempty"`
+	StopRemaining     float32        `json:"stopRemaining,omitempty"`
+	BonusRemaining    float32        `json:"bonusRemaining,omitempty"`
+	InvisRemaining    float32        `json:"invisRemaining,omitempty"`
+	ZoomRemaining     float32        `json:"zoomRemaining,omitempty"`
+	AntiZoomRemaining float32        `json:"antiZoomRemaining,omitempty"`
+	InvertRemaining   float32        `json:"invertRemaining,omitempty"`
+	MagnetRemaining   float32        `json:"magnetRemaining,omitempty"`
+
+	// leaderboard
+	Entries []fixtureLeader `json:"entries,omitempty"`
+
+	// death / remote death / orb messages
+	VictimID uint16  `json:"victimId,omitempty"`
+	KillerID uint16  `json:"killerId,omitempty"`
+	Score    uint32  `json:"score,omitempty"`
+	X        float32 `json:"x,omitempty"`
+	Y        float32 `json:"y,omitempty"`
+	Angle    float32 `json:"angle,omitempty"`
+	Radius   float32 `json:"radius,omitempty"`
+	SnakeID  uint16  `json:"snakeId,omitempty"`
+	Freeze   float32 `json:"freeze,omitempty"`
+	OrbType  uint8   `json:"orbType,omitempty"`
+	Name     string  `json:"name,omitempty"`
 }
 
 func fixturePath() string {
 	return filepath.Join("..", "..", "..", "protocol", "fixtures", "fixture.json")
 }
 
-func buildFixtures(t *testing.T) []fixtureMsg {
-	a := NewArena(testConfig(), nil)
-	conn := &flakyConn{}
-	p := joinPlayer(a, 7, 0, conn)
-	self := a.snakes[7]
-	other := a.newSnake(300, "Ölaf", 4, true, Vec2{X: self.Head.X + 250, Y: self.Head.Y + 40}, 1, 90)
-	a.addSnake(other)
-	a.updateRanks()
-	a.sendSnapshot(p) // identity for the other snake
-	a.sendSnapshot(p) // identity omitted
-	other.Emote = 7
-	other.EmoteUntil = a.tick + 60
-	a.sendSnapshot(p) // active emote bit + byte
-	other.EmoteUntil = 0
-	f := a.spawnFood(Vec2{X: self.Head.X + 30, Y: self.Head.Y}, 2, 3, FoodCorpse)
-	a.sendSnapshot(p) // one add
-	f.Value = 1.5
-	a.foodGrid.cells[f.cell].version++
-	a.sendSnapshot(p) // one value update (decayed pellet)
-	a.removeFood(f)
-	a.sendSnapshot(p) // one remove
-	a.orbs = append(a.orbs, &Orb{
-		ID:    77,
-		Pos:   Vec2{X: self.Head.X + 90, Y: self.Head.Y + 30},
-		Vel:   Vec2{X: 180, Y: 240},
-		Type:  OrbTypeBomb,
-		Alive: true,
-	})
-	a.sendSnapshot(p) // one visible orb
-	a.applyOrbSpeedBonus(self, orbSpeedBonusKindUp)
-	a.sendSnapshot(p) // active speed bonus with remaining time
-	conn.fail = 1
-	a.sendSnapshot(p) // dropped -> next one resets food
-	a.sendSnapshot(p)
-	a.applyOrbInvis(self)
-	a.sendSnapshot(p) // active invisibility bit + remaining time
-	a.applyOrbZoom(self)
-	a.sendSnapshot(p)  // active zoom bonus + remaining time
-	self.ZoomUntil = 0 // simulate zoom expiry before collecting anti-zoom (opposites neutralize)
-	a.applyOrbAntiZoom(self)
-	a.sendSnapshot(p) // active anti-zoom bonus + remaining time
-	a.applyOrbInvert(self)
-	a.sendSnapshot(p) // active control-inversion bonus + remaining time
-	a.applyOrbMagnet(self)
-	a.sendSnapshot(p) // active magnet bonus + remaining time
+// round6 keeps fixture floats readable and stable.
+func round6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
 
-	identities := map[uint32]string{}
+func fixtureSnakeOf(s decodedSnake) fixtureSnake {
+	fs := fixtureSnake{
+		ID:        s.id,
+		Name:      s.name,
+		Self:      s.flags&protocol.FlagSelf != 0,
+		Seed:      s.seed,
+		Invisible: s.flags&protocol.FlagInvisible != 0,
+		Inverted:  s.flags&protocol.FlagInverted != 0,
+		Boost:     s.flags&protocol.FlagBoost != 0,
+		Mass:      round6(s.mass),
+		Angle:     round6(s.angle),
+		Head:      fixturePoint{round6(s.head.X), round6(s.head.Y)},
+		Points:    []fixturePoint{},
+	}
+	if s.hasEmote {
+		e := s.emote
+		fs.Emote = &e
+	}
+	for _, p := range s.pts {
+		fs.Points = append(fs.Points, fixturePoint{round6(p.X), round6(p.Y)})
+	}
+	return fs
+}
+
+// describeFixtures decodes a message stream with the reference decoder into
+// the fixture expectations.
+func describeFixtures(t *testing.T, cfg Config, msgs [][]byte) []fixtureMsg {
+	t.Helper()
+	d := newWireDecoder(cfg)
 	var out []fixtureMsg
-	for _, m := range conn.msgs {
+	for _, m := range msgs {
 		fm := fixtureMsg{Data: base64.StdEncoding.EncodeToString(m)}
+		r := &protocol.Reader{B: m, Off: 1}
 		switch m[0] {
 		case protocol.MsgWelcome:
+			if err := d.welcome(m); err != nil {
+				t.Fatal(err)
+			}
 			fm.Kind = "welcome"
-			fm.PlayerID = binary.LittleEndian.Uint32(m[1:5])
+			fm.PlayerID = d.playerID
 			fm.Version = m[len(m)-1]
+			fm.ArenaRadius = d.radius
+			fm.FoodOrigin = d.origin
+			fm.FoodCellSize = d.cellSize
+			fm.FoodCells = d.cellsN
 		case protocol.MsgSnapshot:
+			s, err := d.decode(m)
+			if err != nil {
+				t.Fatal(err)
+			}
 			fm.Kind = "snapshot"
-			d := decodeSnapshot(t, m)
-			fm.Rank = d.rank
-			fm.Total = d.total
-			fm.RealPlayers = d.realPlayers
-			fm.FoodReset = d.flags&protocol.SnapFoodReset != 0
-			for _, s := range d.snakes {
-				if s.identity {
-					identities[s.id] = s.name
-				}
-				fm.Snakes = append(fm.Snakes, makeFixtureSnake(s.id, identities[s.id], s.flags, s.emote, s.hasEmote, s.points))
+			fm.Tick = s.tick
+			fm.Rank, fm.Total, fm.RealPlayers = s.rank, s.total, s.realPlayers
+			fm.FoodReset = s.flags&protocol.SnapReset != 0
+			for _, sn := range s.snakes {
+				fm.Snakes = append(fm.Snakes, fixtureSnakeOf(sn))
 			}
-			fm.Adds, fm.Removes = d.adds, d.removes
-			for _, u := range d.updates {
-				fm.Updates = append(fm.Updates, fixtureFoodUpdate{ID: u.id, Value: u.value})
+			fm.Adds = s.adds
+			fm.Removes = slices.Sorted(slices.Values(s.removes))
+			for _, o := range s.orbs {
+				fm.Orbs = append(fm.Orbs, fixtureOrb{ID: o.id, Type: o.typ, X: o.x, Y: o.y, VX: round6(o.vx), VY: round6(o.vy)})
 			}
-			for _, o := range d.orbs {
-				fm.Orbs = append(fm.Orbs, fixtureOrb{ID: o.id, Type: o.typ, VX: float32(o.vx), VY: float32(o.vy)})
+			fm.OrbTotal = s.orbTotal
+			fm.BonusRemaining = s.bonusRemaining
+			fm.InvisRemaining = s.invisRemaining
+			fm.ZoomRemaining = s.zoomRemaining
+			fm.AntiZoomRemaining = s.antiZoomRemaining
+			fm.InvertRemaining = s.invertRemaining
+			fm.MagnetRemaining = s.magnetRemaining
+		case protocol.MsgLeaderboard:
+			entries, err := d.leaderboard(m)
+			if err != nil {
+				t.Fatal(err)
 			}
-			fm.OrbTotal = d.orbTotal
-			fm.BonusRemaining = d.bonusRemaining
-			fm.InvisRemaining = d.invisRemaining
-			fm.ZoomRemaining = d.zoomRemaining
-			fm.AntiZoomRemaining = d.antiZoomRemaining
-			fm.InvertRemaining = d.invertRemaining
-			fm.MagnetRemaining = d.magnetRemaining
+			fm.Kind = "leaderboard"
+			for _, e := range entries {
+				fm.Entries = append(fm.Entries, fixtureLeader{ID: e.id, Score: e.score, Hidden: e.hidden, X: e.x, Y: e.y, Name: e.name})
+			}
+		case protocol.MsgDeath:
+			fm.Kind = "death"
+			fm.VictimID = r.U16()
+			fm.KillerID = r.U16()
+			fm.Score = r.U32()
+			r.U32()
+			r.U8()
+			fm.Name = r.Str()
+		case protocol.MsgRemoteDeath:
+			fm.Kind = "remoteDeath"
+			fm.SnakeID = r.U16()
+		case protocol.MsgOrbBoom:
+			fm.Kind = "orbBoom"
+			fm.X, fm.Y, fm.Radius = r.F32(), r.F32(), r.F32()
+		case protocol.MsgOrbReverse:
+			fm.Kind = "orbReverse"
+			fm.SnakeID = r.U16()
+			fm.X, fm.Y, fm.Angle, fm.Freeze = r.F32(), r.F32(), r.F32(), r.F32()
+		case protocol.MsgKillNotice:
+			fm.Kind = "killNotice"
+			fm.Name = r.Str()
+		case protocol.MsgOrbPickup:
+			fm.Kind = "orbPickup"
+			fm.OrbType = r.U8()
 		default:
 			continue
 		}
 		out = append(out, fm)
 	}
-	boom := a.encodeOrbBoom(Vec2{X: 12.5, Y: -7.25}, 120)
-	out = append(out, fixtureMsg{
-		Kind:   "orbBoom",
-		Data:   base64.StdEncoding.EncodeToString(boom),
-		X:      12.5,
-		Y:      -7.25,
-		Radius: 120,
-	})
-	rev := a.encodeOrbReverse(7, 12.5, -7.25, 2.4, 1.0)
-	out = append(out, fixtureMsg{
-		Kind:    "orbReverse",
-		Data:    base64.StdEncoding.EncodeToString(rev),
-		SnakeID: 7,
-		X:       12.5,
-		Y:       -7.25,
-		Angle:   2.4,
-		Freeze:  1.0,
-	})
-	kill := encodeKillNotice("Victim")
-	out = append(out, fixtureMsg{
-		Kind: "killNotice",
-		Data: base64.StdEncoding.EncodeToString(kill),
-		Name: "Victim",
-	})
-	pickup := encodeOrbPickup(OrbTypeCake)
-	out = append(out, fixtureMsg{
-		Kind:    "orbPickup",
-		Data:    base64.StdEncoding.EncodeToString(pickup),
-		OrbType: OrbTypeCake,
-	})
 	return out
+}
+
+// buildFixtureStream drives a small arena through every message kind and
+// snapshot feature (body seed + deltas, identity cache, emote, food add /
+// remove / cell drop, orb table add / update / remove, timers, reset after a
+// dropped snapshot, leaderboard names and hidden entries).
+func buildFixtureStream(t *testing.T) (Config, [][]byte) {
+	cfg := testConfig()
+	a := NewArena(cfg, nil)
+	conn := &flakyConn{}
+	p := joinPlayer(a, 7, 0, conn)
+	self := a.snakes[7]
+	self.ProtectUntil = 0
+	other := a.newSnake(300, "Ölaf", 4, true, Vec2{X: self.Head.X + 250, Y: self.Head.Y + 40}, 1, 90)
+	a.addSnake(other)
+	a.updateRanks()
+	dt := 1.0 / float64(cfg.TickRate)
+	advance := func(ticks int) {
+		for i := 0; i < ticks; i++ {
+			a.tick++
+			other.TargetAngle = other.Angle + 0.35
+			a.moveSnake(other, dt)
+		}
+		a.segGrid.reset()
+		a.rebuildOrder()
+		for _, s := range a.order {
+			a.indexSnake(s)
+		}
+	}
+	a.sendSnapshot(p) // other: identity + body seed
+	advance(3)
+	a.sendSnapshot(p) // other: body delta, identity omitted
+	other.Emote = 7
+	other.EmoteUntil = a.tick + 60
+	other.Mass += 25
+	advance(3)
+	a.sendSnapshot(p) // emote, size change, delta
+	other.EmoteUntil = 0
+	f := a.spawnFood(Vec2{X: self.Head.X + 30, Y: self.Head.Y}, 2, 3, FoodCorpse)
+	advance(3)
+	a.sendSnapshot(p) // one add
+	a.removeFood(f)
+	advance(3)
+	a.sendSnapshot(p) // one remove
+	orb := &Orb{ID: 77, Pos: Vec2{X: self.Head.X + 90, Y: self.Head.Y + 30}, Vel: Vec2{X: 180, Y: 240}, Type: OrbTypeBomb, Alive: true}
+	a.orbs = append(a.orbs, orb)
+	advance(3)
+	a.sendSnapshot(p) // one new orb
+	orb.Pos.X += 12
+	orb.Vel = Vec2{X: -90, Y: 60}
+	a.applyOrbSpeedBonus(self, orbSpeedBonusKindUp)
+	advance(3)
+	a.sendSnapshot(p) // orb update + speed bonus timer
+	orb.Alive = false
+	advance(3)
+	a.sendSnapshot(p) // orb removed
+	conn.fail = 1
+	advance(3)
+	a.sendSnapshot(p) // dropped
+	advance(3)
+	a.sendSnapshot(p) // reset: everything resent (seed again)
+	a.applyOrbInvis(other)
+	a.applyOrbInvis(self)
+	a.applyOrbZoom(self)
+	a.applyOrbInvert(self)
+	a.applyOrbMagnet(self)
+	advance(3)
+	a.sendSnapshot(p) // timers; other still close enough to be revealed
+	self.ZoomUntil = 0
+	a.applyOrbAntiZoom(self)
+	advance(3)
+	a.sendSnapshot(p)
+	// A whole cell of food leaving the view is dropped by cell index.
+	far := a.spawnFood(Vec2{X: self.Head.X + 700, Y: self.Head.Y}, 1, 2, FoodAmbient)
+	a.sendSnapshot(p)
+	self.Head.X -= 900
+	self.Mass = a.cfg.StartMass
+	self.ZoomUntil, self.AntiZoomUntil = 0, 0
+	self.viewFactor = 0
+	a.sendSnapshot(p)
+	_ = far
+	a.sendLeaderboard(true)
+	a.sendLeaderboard(true) // names omitted the second time
+	conn.msgs = append(conn.msgs,
+		a.encodeDeath(self.netID, other.netID, 1234, 2000, true, "Ölaf", 3),
+		a.encodeRemoteDeath(other.netID),
+		a.encodeOrbBoom(Vec2{X: 12.5, Y: -7.25}, 120),
+		a.encodeOrbReverse(self.netID, 12.5, -7.25, 2.4, 1.0),
+		encodeKillNotice("Victim"),
+		encodeOrbPickup(OrbTypeCake),
+	)
+	return cfg, conn.msgs
 }
 
 func TestProtocolFixtures(t *testing.T) {
 	path := fixturePath()
+	cfg, stream := buildFixtureStream(t)
+	fresh := describeFixtures(t, cfg, stream)
+	raw, _ := json.MarshalIndent(fresh, "", "  ")
+	raw = append(raw, '\n')
 	if os.Getenv("UPDATE_FIXTURES") == "1" {
-		msgs := buildFixtures(t)
-		raw, _ := json.MarshalIndent(msgs, "", "  ")
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(path, raw, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	raw, err := os.ReadFile(path)
+	committed, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("missing fixtures (run with UPDATE_FIXTURES=1): %v", err)
 	}
-	var committed []fixtureMsg
-	if err := json.Unmarshal(raw, &committed); err != nil {
+	if !bytes.Equal(committed, raw) {
+		t.Fatal("encoders changed: regenerate fixtures (UPDATE_FIXTURES=1) and check the client decoder")
+	}
+	// The committed stream must exercise the features the client relies on.
+	var msgs []fixtureMsg
+	if err := json.Unmarshal(committed, &msgs); err != nil {
 		t.Fatal(err)
 	}
-	// The committed bytes must decode to the committed expectations, and the
-	// current encoders must still produce the same message layout.
-	identities := map[uint32]string{}
-	for i, fm := range committed {
-		data, err := base64.StdEncoding.DecodeString(fm.Data)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if fm.Kind == "orbBoom" {
-			if len(data) != 1+12 || data[0] != protocol.MsgOrbBoom {
-				t.Fatalf("fixture %d bad orbBoom payload", i)
+	var seeds, deltas, drops, orbs, hidden int
+	for _, m := range msgs {
+		for _, s := range m.Snakes {
+			if !s.Self && s.Seed {
+				seeds++
+			} else if !s.Self && len(s.Points) > 0 {
+				deltas++
 			}
-			continue
 		}
-		if fm.Kind == "orbReverse" {
-			if len(data) != 1+4+16 || data[0] != protocol.MsgOrbReverse {
-				t.Fatalf("fixture %d bad orbReverse payload", i)
+		if len(m.Orbs) > 0 {
+			orbs++
+		}
+		if len(m.Removes) > 0 {
+			drops++
+		}
+		for _, e := range m.Entries {
+			if e.Hidden {
+				hidden++
 			}
-			continue
-		}
-		if fm.Kind == "killNotice" {
-			if len(data) < 1+1 || data[0] != protocol.MsgKillNotice {
-				t.Fatalf("fixture %d bad killNotice payload", i)
-			}
-			continue
-		}
-		if fm.Kind == "orbPickup" {
-			if len(data) != 2 || data[0] != protocol.MsgOrbPickup || data[1] != fm.OrbType {
-				t.Fatalf("fixture %d bad orbPickup payload", i)
-			}
-			continue
-		}
-		if fm.Kind != "snapshot" {
-			continue
-		}
-		d := decodeSnapshot(t, data)
-		var snakes []fixtureSnake
-		for _, s := range d.snakes {
-			if s.identity {
-				identities[s.id] = s.name
-			}
-			snakes = append(snakes, makeFixtureSnake(s.id, identities[s.id], s.flags, s.emote, s.hasEmote, s.points))
-		}
-		var orbs []fixtureOrb
-		for _, o := range d.orbs {
-			orbs = append(orbs, fixtureOrb{ID: o.id, Type: o.typ, VX: float32(o.vx), VY: float32(o.vy)})
-		}
-		if !reflect.DeepEqual(snakes, fm.Snakes) || !reflect.DeepEqual(orbs, fm.Orbs) || d.orbTotal != fm.OrbTotal ||
-			d.bonusRemaining != fm.BonusRemaining || d.invisRemaining != fm.InvisRemaining ||
-			d.zoomRemaining != fm.ZoomRemaining || d.antiZoomRemaining != fm.AntiZoomRemaining ||
-			d.invertRemaining != fm.InvertRemaining || d.magnetRemaining != fm.MagnetRemaining || d.realPlayers != fm.RealPlayers ||
-			(d.flags&protocol.SnapFoodReset != 0) != fm.FoodReset ||
-			d.rank != fm.Rank || d.total != fm.Total || len(d.updates) != len(fm.Updates) {
-			t.Fatalf("fixture %d decodes differently: %+v vs %+v (rank %d/%d vs %d/%d)", i, snakes, fm.Snakes, d.rank, d.total, fm.Rank, fm.Total)
 		}
 	}
-	fresh := buildFixtures(t)
-	if len(fresh) != len(committed) {
-		t.Fatalf("encoder now produces %d messages, fixtures have %d: regenerate", len(fresh), len(committed))
-	}
-	for i := range fresh {
-		if fresh[i].Kind != committed[i].Kind || len(fresh[i].Snakes) != len(committed[i].Snakes) ||
-			len(fresh[i].Orbs) != len(committed[i].Orbs) || fresh[i].OrbTotal != committed[i].OrbTotal ||
-			fresh[i].BonusRemaining != committed[i].BonusRemaining || fresh[i].InvisRemaining != committed[i].InvisRemaining ||
-			fresh[i].ZoomRemaining != committed[i].ZoomRemaining || fresh[i].AntiZoomRemaining != committed[i].AntiZoomRemaining ||
-			fresh[i].InvertRemaining != committed[i].InvertRemaining ||
-			fresh[i].MagnetRemaining != committed[i].MagnetRemaining || fresh[i].RealPlayers != committed[i].RealPlayers {
-			t.Fatalf("message %d layout changed: regenerate fixtures and update the client", i)
-		}
+	if seeds < 2 || deltas < 3 || drops < 2 || orbs < 2 || hidden < 1 {
+		t.Fatalf("fixture coverage: seeds=%d deltas=%d drops=%d orbs=%d hidden=%d", seeds, deltas, drops, orbs, hidden)
 	}
 }

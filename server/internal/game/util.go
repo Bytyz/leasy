@@ -6,10 +6,8 @@ type Vec2 struct {
 	X, Y float64
 }
 
-func (v Vec2) Add(o Vec2) Vec2 { return Vec2{v.X + o.X, v.Y + o.Y} }
 func (v Vec2) Sub(o Vec2) Vec2 { return Vec2{v.X - o.X, v.Y - o.Y} }
 func (v Vec2) Len() float64    { return math.Sqrt(v.X*v.X + v.Y*v.Y) }
-func (v Vec2) Len2() float64   { return v.X*v.X + v.Y*v.Y }
 
 func dist2(a, b Vec2) float64 {
 	dx := a.X - b.X
@@ -82,43 +80,35 @@ func angleDelta(a, b float64) float64 {
 	return d - math.Pi
 }
 
-func turnToward(current, target, maxStep float64) float64 {
-	d := angleDelta(current, target)
-	if d > maxStep {
-		d = maxStep
-	} else if d < -maxStep {
-		d = -maxStep
-	}
-	return normalizeAngle(current + d)
-}
+// Steering response: the heading's angular velocity eases toward
+// diff*response (capped at the turn rate) through an angular acceleration
+// limit, so heading changes draw smooth arcs instead of snapping between
+// full-rate left/right turns.
+const (
+	botTurnResponse    = 7.0  // 1/s, heading convergence
+	botTurnMaxAccel    = 26.0 // rad/s^2
+	playerTurnResponse = 10.0 // 1/s, ~0.1s response; keep in sync with predicted.ts
+	playerTurnMaxAccel = 42.0 // rad/s^2, full turn rate in ~0.1s
+)
 
-// turnTowardBot is the bot variant of turnToward: heading turn rate is eased
-// through an angular acceleration limit, so bots draw smooth arcs instead of
-// snapping between full-rate left/right turns whenever their target changes.
-func turnTowardBot(current, target float64, vel *float64, maxRate, dt float64) float64 {
-	const response = 7.0  // 1/s, heading convergence
-	const maxAccel = 26.0 // rad/s^2
+func turnTowardEased(current, target float64, vel *float64, maxRate, dt, response, maxAccel float64) float64 {
 	diff := angleDelta(current, target)
 	desired := clamp(diff*response, -maxRate, maxRate)
 	maxDV := maxAccel * dt
 	dv := clamp(desired-*vel, -maxDV, maxDV)
 	*vel += dv
 	return normalizeAngle(current + *vel*dt)
+}
+
+// turnTowardBot steers bots (softer than humans).
+func turnTowardBot(current, target float64, vel *float64, maxRate, dt float64) float64 {
+	return turnTowardEased(current, target, vel, maxRate, dt, botTurnResponse, botTurnMaxAccel)
 }
 
 // turnTowardPlayer gives human steering a ~0.1s response delay and angular
-// inertia: the turn rate ramps up to maxRate in ~0.1s and reverses through
-// zero instead of snapping when the pointer swings left/right. Keep the
-// constants in sync with turnTowardPlayer in client/src/game/predicted.ts.
+// inertia. Keep the constants in sync with client/src/game/predicted.ts.
 func turnTowardPlayer(current, target float64, vel *float64, maxRate, dt float64) float64 {
-	const response = 10.0 // 1/s, heading convergence (~0.1s)
-	const maxAccel = 42.0 // rad/s^2, full turn rate in ~0.1s
-	diff := angleDelta(current, target)
-	desired := clamp(diff*response, -maxRate, maxRate)
-	maxDV := maxAccel * dt
-	dv := clamp(desired-*vel, -maxDV, maxDV)
-	*vel += dv
-	return normalizeAngle(current + *vel*dt)
+	return turnTowardEased(current, target, vel, maxRate, dt, playerTurnResponse, playerTurnMaxAccel)
 }
 
 const (
@@ -185,12 +175,17 @@ func (a *Arena) bodyLengthForMass(mass float64) float64 {
 }
 
 func smoothBodyLength(current, target, dt float64) float64 {
+	return smoothBodyLengthK(current, target, dt, 1-math.Exp(-dt*tailGrowRate), 1-math.Exp(-dt*tailShrinkRate))
+}
+
+// smoothBodyLengthK is smoothBodyLength with precomputed response factors.
+func smoothBodyLengthK(current, target, dt, growK, shrinkK float64) float64 {
 	if current <= 0 {
 		return target
 	}
 	diff := target - current
 	if diff > 0 {
-		step := diff * (1 - math.Exp(-dt*tailGrowRate))
+		step := diff * growK
 		if maxStep := tailGrowMaxSpeed * dt; step > maxStep {
 			step = maxStep
 		}
@@ -200,7 +195,7 @@ func smoothBodyLength(current, target, dt float64) float64 {
 		return current + step
 	}
 	if diff < 0 {
-		step := -diff * (1 - math.Exp(-dt*tailShrinkRate))
+		step := -diff * shrinkK
 		if maxStep := tailGrowMaxSpeed * dt; step > maxStep {
 			step = maxStep
 		}
@@ -212,25 +207,122 @@ func smoothBodyLength(current, target, dt float64) float64 {
 	return current
 }
 
-// viewRadiusForMass matches the client camera: a small snake sees a smaller
-// slice of the world, which cuts snapshot cost dramatically at high CCU.
-func (a *Arena) viewRadiusForMass(mass float64) float64 {
-	r := 1200 + 20*math.Sqrt(math.Max(0, mass))
-	if r > a.cfg.ViewRadius {
-		r = a.cfg.ViewRadius
+// The server's interest radius follows the client camera (S3): the client
+// shows a world width of min(1600, max(650, 0.9*screenWidth)) divided by a
+// zoom factor that depends on mass and the zoom/anti-zoom bonuses
+// (targetZoomForMass in client/src/game/game.ts), and eases toward it at
+// cameraZoomRate. viewHalfDiag is the half-diagonal of the widest supported
+// view at factor 1 (1600x1200, 4:3; 16:9 is 918); the client zooms in a
+// little on even taller windows so it never shows more than that. The margin
+// covers bodies just off-screen, camera follow lag and a boost burst.
+const (
+	viewHalfDiag   = 1000.0
+	viewMargin     = 250.0
+	cameraZoomRate = 3.0 // 1/s, the camera easing in game.ts (CAMERA_ZOOM_RATE)
+	// minViewRadius is the smallest valid Config.ViewRadius (the cap).
+	minViewRadius = 1200.0
+)
+
+// cameraFactorAnchors maps body length (mass*10) to the camera zoom factor;
+// the first anchor is replaced by the configured start length.
+var cameraFactorAnchors = [...][2]float64{{0, 1.5}, {5000, 1.0}, {10000, 0.9}, {50000, 0.5}}
+
+// cameraFactor mirrors the client's targetZoomForMass factor for s now.
+func (a *Arena) cameraFactor(s *Snake) float64 {
+	anchors := cameraFactorAnchors
+	anchors[0][0] = a.cfg.StartMass * 10
+	size := math.Max(0, s.Mass*10)
+	f := anchors[len(anchors)-1][1]
+	if size <= anchors[0][0] {
+		f = anchors[0][1]
+	} else {
+		for i := 1; i < len(anchors); i++ {
+			if size <= anchors[i][0] {
+				t := (size - anchors[i-1][0]) / math.Max(1, anchors[i][0]-anchors[i-1][0])
+				f = anchors[i-1][1] + (anchors[i][1]-anchors[i-1][1])*t
+				break
+			}
+		}
 	}
-	if r < 1200 {
-		r = 1200
+	delta := 0.0
+	if a.tick < s.AntiZoomUntil {
+		delta += 0.5
 	}
-	return r
+	if a.tick < s.ZoomUntil {
+		delta -= 0.5
+	}
+	if delta != 0 {
+		f = clamp(f+delta, 0.5, 1.5)
+	}
+	return f
 }
 
-// viewRadiusForSnake returns the mass-based interest radius. The zoom bonus is
-// a camera zoom-in (+50% capped at +50%), so it never needs a wider snapshot
-// subscription radius.
+// updateViewFactors eases each human snake's camera factor like the client
+// camera does, so a view that is shrinking (zoom bonus ending, anti-zoom
+// starting, mass lost) keeps the wider radius until the client's camera has
+// actually zoomed in.
+func (a *Arena) updateViewFactors(dt float64) {
+	k := a.factors(dt).camera
+	for id, p := range a.players {
+		s := a.snakes[id]
+		if s == nil || !p.Alive {
+			continue
+		}
+		target := a.cameraFactor(s)
+		if s.viewFactor <= 0 {
+			s.viewFactor = target
+		} else {
+			s.viewFactor += (target - s.viewFactor) * k
+		}
+	}
+}
+
+// viewRadiusForSnake returns the viewer's interest radius: the camera's
+// half-diagonal for the widest of its target and current (eased) zoom, plus
+// the margin, capped at Config.ViewRadius.
 func (a *Arena) viewRadiusForSnake(s *Snake) float64 {
 	if s == nil {
 		return a.cfg.ViewRadius
 	}
-	return a.viewRadiusForMass(s.Mass)
+	if s.ReversePending {
+		// The client camera travels along the body to the tail during the
+		// reverse animation; keep the widest view meanwhile.
+		return a.cfg.ViewRadius
+	}
+	f := a.cameraFactor(s)
+	if s.viewFactor > 0 && s.viewFactor < f {
+		f = s.viewFactor
+	}
+	return math.Min(a.cfg.ViewRadius, viewHalfDiag/f+viewMargin)
+}
+
+// tickFactors caches exponential response factors that depend only on dt.
+// Every tick uses the same dt, so math.Exp runs once per tick value instead of
+// once per snake/orb/bot; the factors are bit-identical to inline calls.
+type tickFactors struct {
+	dt         float64
+	botSteer   float64 // 1 - exp(-dt/botSteerTau)
+	speed      float64 // 1 - exp(-dt*speedResponseRate)
+	tailGrow   float64 // 1 - exp(-dt*tailGrowRate)
+	tailShrink float64 // 1 - exp(-dt*tailShrinkRate)
+	orbTurn    float64 // 1 - exp(-dt*orbTurnResponseRate)
+	orbSpeed   float64 // 1 - exp(-dt*orbSpeedResponseRate)
+	camera     float64 // 1 - exp(-dt*cameraZoomRate)
+}
+
+func (a *Arena) factors(dt float64) *tickFactors {
+	f := &a.tickFactors
+	if f.dt != dt || f.dt == 0 {
+		*f = tickFactors{
+			dt:         dt,
+			botSteer:   1 - math.Exp(-dt/botSteerTau),
+			speed:      1 - math.Exp(-dt*speedResponseRate),
+			tailGrow:   1 - math.Exp(-dt*tailGrowRate),
+			tailShrink: 1 - math.Exp(-dt*tailShrinkRate),
+			orbTurn:    1 - math.Exp(-dt*orbTurnResponseRate),
+			orbSpeed:   1 - math.Exp(-dt*orbSpeedResponseRate),
+			camera:     1 - math.Exp(-dt*cameraZoomRate),
+		}
+	}
+	return f
 }

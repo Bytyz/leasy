@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -10,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"mime"
+	"net"
 	"net/http"
 	"net/netip"
 	"runtime"
@@ -310,19 +312,39 @@ func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(b.String()))
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+// handleHealth answers liveness checks. Arena telemetry (tick timings, eat
+// counters...) is only included for local callers: a direct loopback peer
+// that did not come through the proxy (no X-Real-IP). Public callers get
+// {"ok":true} without it (S6).
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":    true,
-		"time":  time.Now().UTC().Format(time.RFC3339),
-		"stats": s.arena.Stats(),
-	})
+	body := map[string]any{
+		"ok":   true,
+		"time": time.Now().UTC().Format(time.RFC3339),
+	}
+	if localRequest(r) {
+		body["stats"] = s.arena.Stats()
+	}
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func localRequest(r *http.Request) bool {
+	if r.Header.Get("X-Real-IP") != "" || r.Header.Get("X-Forwarded-For") != "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
 }
 
 const (
 	helloTimeout = 5 * time.Second
 	readTimeout  = 30 * time.Second // clients ping every second
+	writeTimeout = 5 * time.Second
 	outdatedText = "Game updated, please reload the page"
 )
 
@@ -426,13 +448,26 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	go s.writeLoop(session, conn)
 
+	// One idle timer and one read buffer per connection instead of a context
+	// with a timer and a fresh io.ReadAll buffer per message (R7): at 1000
+	// players sending input 30 times a second that was megabytes of garbage
+	// per second. The timer closes the socket after readTimeout of silence,
+	// which makes the blocked read return, as the per-read deadline did.
+	idle := time.AfterFunc(readTimeout, func() { conn.CloseNow() })
+	defer idle.Stop()
+	var buf bytes.Buffer
+	ctx := r.Context()
 	for {
-		ctx, cancel := context.WithTimeout(r.Context(), readTimeout)
-		typ, data, err := conn.Read(ctx)
-		cancel()
+		typ, rd, err := conn.Reader(ctx)
 		if err != nil {
 			break
 		}
+		buf.Reset()
+		if _, err := buf.ReadFrom(rd); err != nil {
+			break
+		}
+		idle.Reset(readTimeout)
+		data := buf.Bytes()
 		if typ != websocket.MessageBinary || len(data) == 0 {
 			break
 		}
@@ -485,10 +520,15 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) writeLoop(session *Session, conn *websocket.Conn) {
+	// A stuck write (client not reading) closes the socket after
+	// writeTimeout; one reusable timer instead of a context per message.
+	stuck := time.AfterFunc(time.Hour, func() { conn.CloseNow() })
+	stuck.Stop()
+	defer stuck.Stop()
 	write := func(msg []byte) bool {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		err := conn.Write(ctx, websocket.MessageBinary, msg)
+		stuck.Reset(writeTimeout)
+		err := conn.Write(context.Background(), websocket.MessageBinary, msg)
+		stuck.Stop()
 		if protocol.IsPooled(msg) {
 			protocol.PutBuffer(msg)
 		}

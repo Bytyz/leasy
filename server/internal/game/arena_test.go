@@ -10,6 +10,11 @@ import (
 	"leasy/server/internal/protocol"
 )
 
+func init() {
+	// Tests address snakes by their small internal IDs on the wire too.
+	netIDPreferOwner = true
+}
+
 func testConfig() Config {
 	c := DefaultConfig()
 	c.MaxPlayers = 100
@@ -42,14 +47,14 @@ func TestArenaStep(t *testing.T) {
 	}
 }
 
-func TestTurnToward(t *testing.T) {
-	got := turnToward(0, math.Pi, 0.5)
-	if math.Abs(math.Abs(angleDelta(0, got))-0.5) > 1e-9 {
-		t.Fatalf("turn = %v", got)
+func TestTurnTowardPlayerConverges(t *testing.T) {
+	vel := 0.0
+	ang := 0.0
+	for i := 0; i < 90; i++ {
+		ang = turnTowardPlayer(ang, -0.2, &vel, 6.5, 1.0/30)
 	}
-	got = turnToward(0, -0.2, 1)
-	if math.Abs(angleDelta(0, got)-(-0.2)) > 1e-9 {
-		t.Fatalf("turn = %v", got)
+	if math.Abs(angleDelta(ang, -0.2)) > 1e-3 {
+		t.Fatalf("heading = %v, want -0.2", ang)
 	}
 }
 
@@ -76,6 +81,7 @@ func TestArenaRadiusScaling(t *testing.T) {
 	if math.Abs(a.arenaRadius-1000) > 1e-9 {
 		t.Fatalf("initial radius = %v, want 1000", a.arenaRadius)
 	}
+	a.aliveHumans = a.aliveHumanCount()
 	if got := a.targetArenaRadius(); math.Abs(got-1000) > 1e-9 {
 		t.Fatalf("empty target = %v, want 1000", got)
 	}
@@ -86,22 +92,26 @@ func TestArenaRadiusScaling(t *testing.T) {
 	for i := 1; i <= 150; i++ {
 		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
 	}
+	a.aliveHumans = a.aliveHumanCount()
 	if got := a.targetArenaRadius(); math.Abs(got-1000) > 1e-9 {
 		t.Fatalf("150 online target = %v, want 50%% of radius (1000)", got)
 	}
 	for i := 151; i <= 575; i++ {
 		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
 	}
+	a.aliveHumans = a.aliveHumanCount()
 	if got := a.targetArenaRadius(); math.Abs(got-1700) > 1e-9 {
 		t.Fatalf("575 online target = %v, want 1700", got)
 	}
 	for i := 576; i <= 1000; i++ {
 		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
 	}
+	a.aliveHumans = a.aliveHumanCount()
 	if got := a.targetArenaRadius(); math.Abs(got-2400) > 1e-9 {
 		t.Fatalf("1000 online target = %v, want 120%% of radius (2400)", got)
 	}
 	a.players[1001] = &Player{ID: 1001, Alive: true}
+	a.aliveHumans = a.aliveHumanCount()
 	if got := a.targetArenaRadius(); math.Abs(got-2400) > 1e-9 {
 		t.Fatalf("over-capacity target = %v, want 2400", got)
 	}
@@ -123,6 +133,7 @@ func TestArenaRadiusScaling(t *testing.T) {
 	for i := 1; i <= 1000; i++ {
 		delete(a.players, uint32(i))
 	}
+	a.aliveHumans = a.aliveHumanCount()
 	a.updateArenaRadius(1.0) // shrinks by 1% of configured radius per second
 	if math.Abs(a.arenaRadius-2380) > 1e-9 {
 		t.Fatalf("radius after shrink = %v, want 2380", a.arenaRadius)
@@ -484,14 +495,14 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 			var killerID uint32
 			sawDeath := false
 			for _, msg := range loserConn.msgs {
-				if len(msg) > 19 && msg[0] == protocol.MsgDeath {
+				if len(msg) > 15 && msg[0] == protocol.MsgDeath {
 					sawDeath = true
-					killerID = binary.LittleEndian.Uint32(msg[5:9])
-					nameLen := int(msg[18])
-					if 19+nameLen > len(msg) {
+					killerID = uint32(binary.LittleEndian.Uint16(msg[3:5]))
+					nameLen := int(msg[14])
+					if 15+nameLen > len(msg) {
 						t.Fatalf("truncated killer name in death message")
 					}
-					if name := string(msg[19 : 19+nameLen]); name != wantName {
+					if name := string(msg[15 : 15+nameLen]); name != wantName {
 						t.Fatalf("killer name = %q, want %q", name, wantName)
 					}
 				}
@@ -502,9 +513,9 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 
 			sawPop := false
 			for _, msg := range winnerConn.msgs {
-				if len(msg) >= 5 && msg[0] == protocol.MsgRemoteDeath {
+				if len(msg) >= 3 && msg[0] == protocol.MsgRemoteDeath {
 					sawPop = true
-					if id := binary.LittleEndian.Uint32(msg[1:5]); id != loserID {
+					if id := uint32(binary.LittleEndian.Uint16(msg[1:3])); id != loserID {
 						t.Fatalf("remote death id = %d, want %d", id, loserID)
 					}
 				}
@@ -535,7 +546,8 @@ func TestBotsSeekFood(t *testing.T) {
 
 		a.updateBots()
 
-		if math.Abs(angleDelta(s.TargetAngle, 0)) > 1e-6 {
+		// Pellets sit on the wire grid (<0.1 unit off the requested spot).
+		if math.Abs(angleDelta(s.TargetAngle, 0)) > 1e-3 {
 			t.Fatalf("%s bot target angle = %v, want 0 (toward food)", difficulty, s.TargetAngle)
 		}
 	}
@@ -561,7 +573,7 @@ func TestBotsPrioritizeNearbyLargeFood(t *testing.T) {
 		a.botList = []*Bot{b}
 		a.updateBots()
 		want := math.Atan2(150, 300)
-		if math.Abs(angleDelta(b.WantAngle, want)) > 1e-6 {
+		if math.Abs(angleDelta(b.WantAngle, want)) > 1e-3 {
 			t.Fatalf("%s bot target angle = %v, want toward large food %v", difficulty, b.WantAngle, want)
 		}
 	}
@@ -1088,6 +1100,7 @@ func TestTargetBotCountScaling(t *testing.T) {
 			id := uint32(i + 1)
 			a.players[id] = &Player{ID: id, Alive: true}
 		}
+		a.aliveHumans = a.aliveHumanCount()
 		if got := a.targetBotCount(); got != tc.want {
 			t.Fatalf("targetBotCount(%d humans) = %d, want %d", tc.humans, got, tc.want)
 		}
@@ -1107,6 +1120,7 @@ func TestSyncBotCountDisablesAndRestoresBots(t *testing.T) {
 		a.players[id] = &Player{ID: id, Alive: true}
 	}
 	// 150 humans, base 5 bots: formula drops 10, clamped to 0.
+	a.aliveHumans = a.aliveHumanCount()
 	a.syncBotCount()
 	if got := a.activeBotCount(); got != 0 {
 		t.Fatalf("active bots with 150 humans = %d, want 0", got)
@@ -1121,6 +1135,7 @@ func TestSyncBotCountDisablesAndRestoresBots(t *testing.T) {
 		delete(a.players, uint32(1000+i))
 	}
 	a.tick = 1000
+	a.aliveHumans = a.aliveHumanCount()
 	a.syncBotCount()
 	if got := a.activeBotCount(); got != 5 {
 		t.Fatalf("active bots with 100 humans = %d, want 5", got)
@@ -1745,6 +1760,7 @@ func TestExcessFoodTrimRemovesUnseenAndEdge(t *testing.T) {
 func TestEatRequest(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	a.handleJoin(Event{Type: EventJoin, ID: 1, Name: "eater", Conn: &fakeConn{}})
+	flushGreets(a)
 	s := a.snakes[1]
 	if s == nil {
 		t.Fatal("snake missing")
@@ -1819,7 +1835,7 @@ func TestDeathMessageCauseAndRank(t *testing.T) {
 	if msg[0] != protocol.MsgDeath {
 		t.Fatalf("message type = %d, want death", msg[0])
 	}
-	off := 1 + 4 + 4 + 4 + 4 + 1 // type, victim, killer, score, best, newRecord
+	off := 1 + 2 + 2 + 4 + 4 + 1 // type, victim, killer, score, best, newRecord
 	nameLen := int(msg[off])
 	off++
 	name := string(msg[off : off+nameLen])

@@ -1,39 +1,53 @@
 // Decodes the binary fixtures produced by the Go server encoders
 // (server/internal/game/fixtures_test.go) and checks that the TypeScript
-// decoder agrees with protocol/fixtures/fixture.json.
+// decoder agrees with protocol/fixtures/fixture.json, which the Go reference
+// decoder (server/internal/game/wire_decoder_test.go) wrote from the same
+// bytes. The stream is stateful (protocol v15), so one decoder reads it all.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   PROTOCOL_VERSION,
-  decodeServerMessage,
+  ServerDecoder,
   encodeEmote,
   encodeHello,
   encodeInput,
   quantizeInputAngle,
-  type IdentityCache,
 } from '../src/net/protocol.ts';
+
+type FixturePoint = [number, number];
 
 interface FixtureSnake {
   id: number;
   name: string;
   self: boolean;
+  seed?: boolean;
   emote?: number;
   invisible?: boolean;
   inverted?: boolean;
-  points: number;
-}
-
-interface FixtureFoodUpdate {
-  id: number;
-  value: number;
+  boost?: boolean;
+  mass: number;
+  angle: number;
+  head: FixturePoint;
+  points: FixturePoint[];
 }
 
 interface FixtureOrb {
   id: number;
   type: number;
-  vx?: number;
-  vy?: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
+
+interface FixtureLeader {
+  id: number;
+  score: number;
+  hidden?: boolean;
+  x?: number;
+  y?: number;
+  name: string;
 }
 
 interface FixtureMsg {
@@ -41,6 +55,11 @@ interface FixtureMsg {
   data: string;
   playerId?: number;
   protocolVersion?: number;
+  arenaRadius?: number;
+  foodOrigin?: number;
+  foodCellSize?: number;
+  foodCells?: number;
+  tick?: number;
   rank?: number;
   total?: number;
   realPlayers?: number;
@@ -48,15 +67,19 @@ interface FixtureMsg {
   snakes?: FixtureSnake[];
   adds?: number[];
   removes?: number[];
-  updates?: FixtureFoodUpdate[];
   orbs?: FixtureOrb[];
   orbTotal?: number;
+  stopRemaining?: number;
   bonusRemaining?: number;
   invisRemaining?: number;
   zoomRemaining?: number;
   antiZoomRemaining?: number;
   invertRemaining?: number;
   magnetRemaining?: number;
+  entries?: FixtureLeader[];
+  victimId?: number;
+  killerId?: number;
+  score?: number;
   x?: number;
   y?: number;
   angle?: number;
@@ -76,122 +99,183 @@ function toArrayBuffer(b64: string): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
 
+/** Fixture floats are rounded to 1e-6; f32 config values (spacing) add <1e-5. */
+const EPS = 1e-4;
+
+function near(actual: number, expected: number, what: string, eps = EPS): void {
+  assert.ok(Math.abs(actual - expected) <= eps, `${what}: ${actual} vs ${expected}`);
+}
+
+/** u16 wire coordinate of a dequantized position (leaderboard, orbs). */
+function requantize(v: number, radius: number): number {
+  return Math.round(((v + radius) / (2 * radius)) * 65535);
+}
+
 test('client decoder matches server fixtures', () => {
-  const identities: IdentityCache = new Map();
-  let arenaRadius = 10000;
+  const decoder = new ServerDecoder();
+  let radius = 0;
+  let snapshots = 0;
+  let remoteBodies = 0;
   for (const [i, fx] of fixtures.entries()) {
-    const msg = decodeServerMessage(toArrayBuffer(fx.data), arenaRadius, identities);
+    const msg = decoder.decode(toArrayBuffer(fx.data));
     assert.ok(msg, `fixture ${i} decodes`);
-    if (fx.kind === 'welcome') {
-      assert.equal(msg.type, 'welcome');
-      if (msg.type !== 'welcome') continue;
-      arenaRadius = msg.arenaRadius;
-      assert.equal(msg.playerId, fx.playerId);
-      assert.equal(msg.protocolVersion, fx.protocolVersion);
-      assert.equal(msg.protocolVersion, PROTOCOL_VERSION, 'client and server protocol versions differ');
-      continue;
+    const at = `fixture ${i} (${fx.kind})`;
+    switch (fx.kind) {
+      case 'welcome': {
+        assert.equal(msg.type, 'welcome');
+        if (msg.type !== 'welcome') break;
+        radius = msg.arenaRadius;
+        assert.equal(msg.playerId, fx.playerId);
+        assert.equal(msg.protocolVersion, fx.protocolVersion);
+        assert.equal(msg.protocolVersion, PROTOCOL_VERSION, 'client and server protocol versions differ');
+        assert.equal(msg.arenaRadius, fx.arenaRadius);
+        assert.equal(msg.foodOrigin, fx.foodOrigin);
+        assert.equal(msg.foodCellSize, fx.foodCellSize);
+        assert.equal(msg.foodCells, fx.foodCells);
+        break;
+      }
+      case 'snapshot': {
+        assert.equal(msg.type, 'snapshot');
+        if (msg.type !== 'snapshot') break;
+        snapshots++;
+        assert.equal(msg.tick, fx.tick ?? 0, `${at} tick`);
+        assert.equal(msg.foodReset, fx.foodReset ?? false, `${at} foodReset`);
+        assert.equal(msg.rank, fx.rank ?? 0, `${at} rank`);
+        assert.equal(msg.total, fx.total ?? 0, `${at} total`);
+        assert.equal(msg.realPlayers, fx.realPlayers ?? 0, `${at} realPlayers`);
+        const expected = fx.snakes ?? [];
+        assert.equal(msg.snakes.length, expected.length, `${at} snake count`);
+        for (const [j, s] of msg.snakes.entries()) {
+          const e = expected[j];
+          const sat = `${at} snake ${e.id}`;
+          assert.deepEqual(
+            { id: s.id, name: s.name, self: s.self, seed: s.seed, emote: s.emote, invisible: s.invisible, inverted: s.inverted, boost: s.boost },
+            {
+              id: e.id,
+              name: e.name,
+              self: e.self,
+              seed: e.seed ?? false,
+              emote: e.emote ?? null,
+              invisible: e.invisible ?? false,
+              inverted: e.inverted ?? false,
+              boost: e.boost ?? false,
+            },
+            sat,
+          );
+          near(s.mass, e.mass, `${sat} mass`);
+          near(s.angle, e.angle, `${sat} angle`);
+          near(s.head.x, e.head[0], `${sat} head.x`);
+          near(s.head.y, e.head[1], `${sat} head.y`);
+          assert.equal(s.points.length, e.points.length, `${sat} point count`);
+          for (const [k, p] of s.points.entries()) {
+            near(p.x, e.points[k][0], `${sat} point ${k}.x`);
+            near(p.y, e.points[k][1], `${sat} point ${k}.y`);
+          }
+          if (!s.self && s.points.length > 0) remoteBodies++;
+        }
+        assert.deepEqual(msg.foodAdds.map((f) => f.id), fx.adds ?? [], `${at} adds`);
+        assert.deepEqual([...msg.foodRemoves].sort((a, b) => a - b), fx.removes ?? [], `${at} removes`);
+        const orbs = fx.orbs ?? [];
+        assert.equal(msg.orbs.length, orbs.length, `${at} orb count`);
+        for (const [j, o] of msg.orbs.entries()) {
+          const e = orbs[j];
+          assert.equal(o.id, e.id, `${at} orb ${j} id`);
+          assert.equal(o.type, e.type, `${at} orb ${j} type`);
+          assert.equal(requantize(o.x, radius), e.x, `${at} orb ${j} x`);
+          assert.equal(requantize(o.y, radius), e.y, `${at} orb ${j} y`);
+          near(o.vx, e.vx, `${at} orb ${j} vx`);
+          near(o.vy, e.vy, `${at} orb ${j} vy`);
+        }
+        assert.equal(msg.orbTotal, fx.orbTotal ?? 0, `${at} orbTotal`);
+        near(msg.stopRemaining, fx.stopRemaining ?? 0, `${at} stopRemaining`, 1e-4);
+        near(msg.bonusRemaining, fx.bonusRemaining ?? 0, `${at} bonusRemaining`, 1e-4);
+        near(msg.invisRemaining, fx.invisRemaining ?? 0, `${at} invisRemaining`, 1e-4);
+        near(msg.zoomRemaining, fx.zoomRemaining ?? 0, `${at} zoomRemaining`, 1e-4);
+        near(msg.antiZoomRemaining, fx.antiZoomRemaining ?? 0, `${at} antiZoomRemaining`, 1e-4);
+        near(msg.invertRemaining, fx.invertRemaining ?? 0, `${at} invertRemaining`, 1e-4);
+        near(msg.magnetRemaining, fx.magnetRemaining ?? 0, `${at} magnetRemaining`, 1e-4);
+        break;
+      }
+      case 'leaderboard': {
+        assert.equal(msg.type, 'leaderboard');
+        if (msg.type !== 'leaderboard') break;
+        assert.deepEqual(
+          msg.entries.map((e) => ({
+            id: e.id,
+            score: e.score,
+            hidden: e.hidden,
+            x: e.hidden ? 0 : requantize(e.x, radius),
+            y: e.hidden ? 0 : requantize(e.y, radius),
+            name: e.name,
+          })),
+          (fx.entries ?? []).map((e) => ({
+            id: e.id,
+            score: e.score,
+            hidden: e.hidden ?? false,
+            x: e.x ?? 0,
+            y: e.y ?? 0,
+            name: e.name,
+          })),
+          at,
+        );
+        break;
+      }
+      case 'death':
+        assert.equal(msg.type, 'death');
+        if (msg.type !== 'death') break;
+        assert.equal(msg.victimId, fx.victimId ?? 0);
+        assert.equal(msg.killerId, fx.killerId ?? 0);
+        assert.equal(msg.score, fx.score ?? 0);
+        assert.equal(msg.killerName, fx.name ?? '');
+        break;
+      case 'remoteDeath':
+        assert.equal(msg.type, 'remoteDeath');
+        if (msg.type !== 'remoteDeath') break;
+        assert.equal(msg.id, fx.snakeId ?? 0);
+        break;
+      case 'orbBoom':
+        assert.equal(msg.type, 'orbBoom');
+        if (msg.type !== 'orbBoom') break;
+        near(msg.x, fx.x ?? 0, `${at} x`, 1e-4);
+        near(msg.y, fx.y ?? 0, `${at} y`, 1e-4);
+        near(msg.radius, fx.radius ?? 0, `${at} radius`, 1e-4);
+        break;
+      case 'orbReverse':
+        assert.equal(msg.type, 'orbReverse');
+        if (msg.type !== 'orbReverse') break;
+        assert.equal(msg.snakeId, fx.snakeId ?? 0);
+        near(msg.x, fx.x ?? 0, `${at} x`, 1e-4);
+        near(msg.y, fx.y ?? 0, `${at} y`, 1e-4);
+        near(msg.angle, fx.angle ?? 0, `${at} angle`, 1e-4);
+        near(msg.freeze, fx.freeze ?? 0, `${at} freeze`, 1e-4);
+        break;
+      case 'killNotice':
+        assert.equal(msg.type, 'killNotice');
+        if (msg.type !== 'killNotice') break;
+        assert.equal(msg.victimName, fx.name ?? '');
+        break;
+      case 'orbPickup':
+        assert.equal(msg.type, 'orbPickup');
+        if (msg.type !== 'orbPickup') break;
+        assert.equal(msg.orbType, fx.orbType ?? 0);
+        break;
+      default:
+        assert.fail(`unknown fixture kind ${fx.kind}`);
     }
-    if (fx.kind === 'orbBoom') {
-      assert.equal(msg.type, 'orbBoom');
-      if (msg.type !== 'orbBoom') continue;
-      assert.ok(Math.abs(msg.x - (fx.x ?? 0)) < 1e-4);
-      assert.ok(Math.abs(msg.y - (fx.y ?? 0)) < 1e-4);
-      assert.ok(Math.abs(msg.radius - (fx.radius ?? 0)) < 1e-4);
-      continue;
-    }
-    if (fx.kind === 'orbReverse') {
-      assert.equal(msg.type, 'orbReverse');
-      if (msg.type !== 'orbReverse') continue;
-      assert.equal(msg.snakeId, fx.snakeId ?? 0);
-      assert.ok(Math.abs(msg.x - (fx.x ?? 0)) < 1e-4);
-      assert.ok(Math.abs(msg.y - (fx.y ?? 0)) < 1e-4);
-      assert.ok(Math.abs(msg.angle - (fx.angle ?? 0)) < 1e-4);
-      assert.ok(Math.abs(msg.freeze - (fx.freeze ?? 0)) < 1e-4);
-      continue;
-    }
-    if (fx.kind === 'killNotice') {
-      assert.equal(msg.type, 'killNotice');
-      if (msg.type !== 'killNotice') continue;
-      assert.equal(msg.victimName, fx.name ?? '');
-      continue;
-    }
-    if (fx.kind === 'orbPickup') {
-      assert.equal(msg.type, 'orbPickup');
-      if (msg.type !== 'orbPickup') continue;
-      assert.equal(msg.orbType, fx.orbType ?? 0);
-      continue;
-    }
-    assert.equal(msg.type, 'snapshot');
-    if (msg.type !== 'snapshot') continue;
-    assert.equal(msg.foodReset, fx.foodReset ?? false, `fixture ${i} foodReset`);
-    assert.equal(msg.rank, fx.rank ?? 0, `fixture ${i} rank`);
-    assert.equal(msg.total, fx.total ?? 0, `fixture ${i} total`);
-    assert.equal(msg.realPlayers, fx.realPlayers ?? 0, `fixture ${i} realPlayers`);
-    assert.deepEqual(
-      msg.snakes.map((s) => ({
-        id: s.id,
-        name: s.name,
-        self: s.self,
-        emote: s.emote,
-        invisible: s.invisible,
-        inverted: s.inverted,
-        points: s.points.length,
-      })),
-      (fx.snakes ?? []).map((s) => ({
-        id: s.id,
-        name: s.name,
-        self: s.self,
-        emote: s.emote ?? null,
-        invisible: s.invisible ?? false,
-        inverted: s.inverted ?? false,
-        points: s.points,
-      })),
-      `fixture ${i} snakes`,
-    );
-    assert.deepEqual(msg.foodAdds.map((f) => f.id), fx.adds ?? [], `fixture ${i} adds`);
-    assert.deepEqual(msg.foodRemoves, fx.removes ?? [], `fixture ${i} removes`);
-    assert.deepEqual(
-      msg.foodUpdates.map((u) => ({ id: u.id, value: Math.round(u.value * 10) })),
-      fx.updates ?? [],
-      `fixture ${i} food updates`,
-    );
-    assert.deepEqual(
-      msg.orbs.map((o) => ({ id: o.id, type: o.type })),
-      (fx.orbs ?? []).map((o) => ({ id: o.id, type: o.type })),
-      `fixture ${i} orbs`,
-    );
-    for (const [j, orb] of msg.orbs.entries()) {
-      const expected = fx.orbs?.[j];
-      if (!expected) continue;
-      assert.ok(Math.abs(orb.vx - (expected.vx ?? 0)) < 1e-3, `fixture ${i} orb ${j} vx`);
-      assert.ok(Math.abs(orb.vy - (expected.vy ?? 0)) < 1e-3, `fixture ${i} orb ${j} vy`);
-    }
-    assert.equal(msg.orbTotal, fx.orbTotal ?? 0, `fixture ${i} orbTotal`);
-    assert.ok(
-      Math.abs(msg.bonusRemaining - (fx.bonusRemaining ?? 0)) < 1e-4,
-      `fixture ${i} bonusRemaining`,
-    );
-    assert.ok(
-      Math.abs(msg.invisRemaining - (fx.invisRemaining ?? 0)) < 1e-4,
-      `fixture ${i} invisRemaining`,
-    );
-    assert.ok(
-      Math.abs(msg.zoomRemaining - (fx.zoomRemaining ?? 0)) < 1e-4,
-      `fixture ${i} zoomRemaining`,
-    );
-    assert.ok(
-      Math.abs(msg.antiZoomRemaining - (fx.antiZoomRemaining ?? 0)) < 1e-4,
-      `fixture ${i} antiZoomRemaining`,
-    );
-    assert.ok(
-      Math.abs(msg.invertRemaining - (fx.invertRemaining ?? 0)) < 1e-4,
-      `fixture ${i} invertRemaining`,
-    );
-    assert.ok(
-      Math.abs(msg.magnetRemaining - (fx.magnetRemaining ?? 0)) < 1e-4,
-      `fixture ${i} magnetRemaining`,
-    );
   }
+  assert.ok(snapshots >= 10, 'fixture stream has snapshots');
+  assert.ok(remoteBodies >= 5, 'fixture stream has rebuilt remote bodies');
+});
+
+test('a body delta without a prior seed is a protocol error', () => {
+  const decoder = new ServerDecoder();
+  const welcome = fixtures.find((f) => f.kind === 'welcome');
+  assert.ok(welcome);
+  decoder.decode(toArrayBuffer(welcome.data));
+  // Snapshot: absolute header, one remote snake (net id 1) with a 1-point
+  // body delta and no seed.
+  const bytes = new Uint8Array([0x82, 0x01, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+  assert.throws(() => decoder.decode(bytes.buffer), /unknown snake/);
 });
 
 test('input and hello frames have the server layout', () => {

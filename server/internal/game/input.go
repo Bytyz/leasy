@@ -31,3 +31,28 @@ func QuantizeInputAngle(a float64) uint16 {
 	a = normalizeAngle(a)
 	return uint16(uint32(math.Round(a/(2*math.Pi)*65536)) & 0xffff)
 }
+
+// steerAngle turns a player's raw input angle into the snake's steering
+// target. While the inversion debuff is active left and right are swapped by
+// mirroring across the vertical axis (pi - angle), authoritatively on the
+// server (S5); the client only mirrors its own prediction the same way.
+// The mirror is its own inverse, so it also maps a heading back to input.
+//
+// When the debuff starts or ends the stored input is mirrored once
+// (reanchorInput), so the steering target does not jump: the snake keeps its
+// course until the next input. The client re-anchors its pointer the same
+// way when it learns of the change.
+func (a *Arena) steerAngle(s *Snake, input float64) float64 {
+	if s != nil && a.tick < s.InvertUntil {
+		return normalizeAngle(math.Pi - input)
+	}
+	return input
+}
+
+// reanchorInput mirrors a player's stored input angle at an inversion
+// boundary (see steerAngle). Bots steer directly and are not affected.
+func (a *Arena) reanchorInput(s *Snake) {
+	if p := a.players[s.ID]; p != nil {
+		p.InputAngle = normalizeAngle(math.Pi - p.InputAngle)
+	}
+}

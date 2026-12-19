@@ -1,0 +1,156 @@
+{
+  "maxBodyRadius": 80,
+  "orbRadius": 15,
+  "orbSpeedMax": 300,
+  "orbMagnetRadius": 200,
+  "turnResponse": 10,
+  "turnMaxAccel": 42,
+  "tailGrowRate": 8,
+  "tailShrinkRate": 12,
+  "tailGrowMaxSpeed": 600,
+  "speedResponseRate": 6,
+  "eatMouthFactor": 0.08,
+  "minFoodColorLuma": 70,
+  "viewHalfDiag": 1000,
+  "cameraZoomRate": 3,
+  "radiusBase": 7,
+  "radiusScale": 1.05,
+  "snakeRadius": [
+    {
+      "in": -5,
+      "out": 7
+    },
+    {
+      "in": 0,
+      "out": 7
+    },
+    {
+      "in": 10,
+      "out": 10.320392
+    },
+    {
+      "in": 30,
+      "out": 12.751087
+    },
+    {
+      "in": 250,
+      "out": 23.601958
+    },
+    {
+      "in": 1000,
+      "out": 40.203915
+    },
+    {
+      "in": 5000,
+      "out": 80
+    },
+    {
+      "in": 40000,
+      "out": 80
+    }
+  ],
+  "foodRadius": [
+    {
+      "in": 0,
+      "out": 2.95
+    },
+    {
+      "in": 0.05,
+      "out": 2.95
+    },
+    {
+      "in": 0.1,
+      "out": 2.95
+    },
+    {
+      "in": 0.5,
+      "out": 4.75
+    },
+    {
+      "in": 1,
+      "out": 7
+    },
+    {
+      "in": 3,
+      "out": 16
+    },
+    {
+      "in": 5,
+      "out": 25
+    },
+    {
+      "in": 10,
+      "out": 25
+    }
+  ],
+  "skins": [
+    {
+      "color": 16731501
+    },
+    {
+      "color": 16747069
+    },
+    {
+      "color": 16765286
+    },
+    {
+      "color": 8116367
+    },
+    {
+      "color": 5101256
+    },
+    {
+      "color": 5088255
+    },
+    {
+      "color": 9141247
+    },
+    {
+      "color": 14117887
+    },
+    {
+      "color": 16739265
+    },
+    {
+      "color": 10135551
+    },
+    {
+      "color": 3800968
+    },
+    {
+      "color": 15266303
+    },
+    {
+      "color": 16728149,
+      "accent": 15922424
+    },
+    {
+      "color": 3117055,
+      "accent": 15398655
+    },
+    {
+      "color": 16767050,
+      "accent": 1775652
+    },
+    {
+      "color": 16742959,
+      "accent": 2758416
+    },
+    {
+      "color": 16739265,
+      "accent": 5101256
+    },
+    {
+      "color": 10189823,
+      "accent": 6291424
+    },
+    {
+      "color": 4054167,
+      "accent": 15988463
+    },
+    {
+      "color": 7032319,
+      "accent": 16769126
+    }
+  ]
+}

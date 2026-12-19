@@ -1,9 +1,6 @@
 import type { Point, SnakeState } from '../net/protocol';
+import { snakeRadius } from '../net/constants.ts';
 import type { PredictionConfig } from './predicted';
-
-// Must match maxBodyRadius in server/internal/game/util.go and
-// MAX_SNAKE_RADIUS in predicted.ts.
-const MAX_SNAKE_RADIUS = 80;
 
 export interface RemoteSample {
   head: Point;
@@ -26,8 +23,12 @@ interface Frame {
   skin: number;
   name: string;
   boost: boolean;
-  sampled: Point[] | null;
-  sampledCount: number;
+  /**
+   * Arc-length resample of head + points as interleaved x, y pairs
+   * (REMOTE_RESAMPLE_COUNT points). Buffers are recycled from dropped frames.
+   */
+  sampled: Float64Array;
+  resampled: boolean;
 }
 
 const MAX_FRAMES = 3;
@@ -38,6 +39,7 @@ const CLOCK_SMOOTH_RATE = 2.5;
 // changes its control-point count, and 128 samples are plenty for the ribbon's
 // own smoothing pass.
 const REMOTE_RESAMPLE_COUNT = 128;
+const RESAMPLE_FLOATS = REMOTE_RESAMPLE_COUNT * 2;
 // Exponential low-pass on rendered remote snakes removes residual snapshot-rate
 // pulsing/kinks from both the head path and the bending body.
 const RENDER_SMOOTH_MS = 55;
@@ -55,40 +57,64 @@ function pathLength(path: Point[]): number {
   return d;
 }
 
-// Resamples by arc length so every visual point is parameterised by distance
-// along the body (s), not by a control-polygon/segment index.
-function resamplePath(path: Point[], count: number): Point[] {
-  if (path.length === 0) return [];
-  if (path.length === 1 || count < 2) {
-    return Array.from({ length: count }, () => copyPoint(path[0]));
+/** Fills all `count` slots of `out` (x, y pairs) with one point. */
+function fillPoint(out: Float64Array, from: number, count: number, x: number, y: number): void {
+  for (let i = from; i < count; i++) {
+    out[i * 2] = x;
+    out[i * 2 + 1] = y;
   }
-  const total = pathLength(path);
+}
+
+// Resamples the polyline head, ...points by arc length into `count` points
+// (interleaved x, y in `out`), so every visual point is parameterised by
+// distance along the body (s), not by a control-polygon/segment index. The
+// concatenated path is walked in place instead of being materialised.
+function resamplePath(head: Point, points: Point[], out: Float64Array, count: number): void {
+  const L = points.length + 1;
+  if (L === 1 || count < 2) {
+    fillPoint(out, 0, count, head.x, head.y);
+    return;
+  }
+  let total = 0;
+  let px = head.x;
+  let py = head.y;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    total += Math.hypot(p.x - px, p.y - py);
+    px = p.x;
+    py = p.y;
+  }
   if (total < 1e-6) {
-    return Array.from({ length: count }, () => copyPoint(path[0]));
+    fillPoint(out, 0, count, head.x, head.y);
+    return;
   }
-  const out: Point[] = [copyPoint(path[0])];
+  out[0] = head.x;
+  out[1] = head.y;
+  let written = 1;
   const step = total / (count - 1);
   let target = step;
   let travelled = 0;
   let idx = 1;
-  while (out.length < count && idx < path.length) {
-    const a = path[idx - 1];
-    const b = path[idx];
+  while (written < count && idx < L) {
+    const a = idx === 1 ? head : points[idx - 2];
+    const b = points[idx - 1];
     const seg = Math.hypot(b.x - a.x, b.y - a.y);
     if (seg < 1e-9) {
       idx++;
       continue;
     }
-    while (out.length < count && travelled + seg >= target) {
+    while (written < count && travelled + seg >= target) {
       const t = (target - travelled) / seg;
-      out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      out[written * 2] = a.x + (b.x - a.x) * t;
+      out[written * 2 + 1] = a.y + (b.y - a.y) * t;
+      written++;
       target += step;
     }
     travelled += seg;
     idx++;
   }
-  while (out.length < count) out.push(copyPoint(path[path.length - 1]));
-  return out;
+  const last = points[points.length - 1];
+  fillPoint(out, written, count, last.x, last.y);
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -193,27 +219,31 @@ export class RemoteSnake {
       }
       return;
     }
+    // Decoded snapshots hand out fresh head/points objects that nobody
+    // mutates afterwards, so the frame keeps them without copying.
+    const dropped = this.frames.length >= MAX_FRAMES ? this.frames.shift()! : null;
     const frame: Frame = {
       serverMs,
-      head: copyPoint(snake.head),
-      points: snake.points.map(copyPoint),
+      head: snake.head,
+      points: snake.points,
       angle: snake.angle,
       mass: snake.mass,
       skin: snake.skin,
       name: snake.name,
       boost: snake.boost,
-      sampled: null,
-      sampledCount: 0,
+      sampled: dropped ? dropped.sampled : new Float64Array(RESAMPLE_FLOATS),
+      resampled: false,
     };
     this.frames.push(frame);
-    if (this.frames.length > MAX_FRAMES) this.frames.shift();
   }
 
   /** Reverses the buffered body immediately when a reverse orb is collected. */
   reverse(x: number, y: number, angle: number): void {
     const last = this.frames[this.frames.length - 1];
     if (!last) return;
-    const path = [last.head, ...last.points].map(copyPoint);
+    // Frame points are never mutated in place, so the reversed frame can
+    // share the point objects; only the array order is new.
+    const path = [last.head, ...last.points];
     const len = pathLength(path);
     const headToTarget = Math.hypot(last.head.x - x, last.head.y - y);
     let angleDiff = ((angle - last.angle + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -244,8 +274,8 @@ export class RemoteSnake {
         skin: last.skin,
         name: last.name,
         boost: last.boost,
-        sampled: null,
-        sampledCount: 0,
+        sampled: last.sampled,
+        resampled: false,
       },
     ];
     this.smoothReady = false;
@@ -268,9 +298,9 @@ export class RemoteSnake {
     if (count === 0) return null;
 
     for (const f of frames) {
-      if (!f.sampled || f.sampledCount !== REMOTE_RESAMPLE_COUNT) {
-        f.sampled = resamplePath([f.head, ...f.points], REMOTE_RESAMPLE_COUNT);
-        f.sampledCount = REMOTE_RESAMPLE_COUNT;
+      if (!f.resampled) {
+        resamplePath(f.head, f.points, f.sampled, REMOTE_RESAMPLE_COUNT);
+        f.resampled = true;
       }
     }
 
@@ -308,28 +338,30 @@ export class RemoteSnake {
     const a = frames[ia];
     const b = frames[ib];
     const prevFrame = ia > 0 ? frames[ia - 1] : null;
-    const pa = a.sampled!;
-    const pb = b.sampled!;
-    const pp = prevFrame?.sampled ?? null;
+    const pa = a.sampled;
+    const pb = b.sampled;
+    const pp = prevFrame ? prevFrame.sampled : null;
     const span = b.serverMs - a.serverMs;
     const prevSpan = prevFrame ? a.serverMs - prevFrame.serverMs : 0;
     const prevRatio = pp && prevSpan > 1e-6 && span > 1e-6 ? span / prevSpan : 0;
-    const n = Math.min(pa.length, pb.length);
+    const n = REMOTE_RESAMPLE_COUNT;
     const pts = this.outPoints;
     while (pts.length < n) pts.push({ x: 0, y: 0 });
     if (pts.length > n) pts.length = n;
     if (t <= 0.0001 || ia === ib) {
       for (let i = 0; i < n; i++) {
-        pts[i].x = pa[i].x;
-        pts[i].y = pa[i].y;
+        pts[i].x = pa[i * 2];
+        pts[i].y = pa[i * 2 + 1];
       }
     } else if (t >= 1) {
       // Extrapolate linearly from the newest frame, matching the end tangent
       // of the Hermite segment so there is no velocity jump at t = 1.
       const e = t - 1;
       for (let i = 0; i < n; i++) {
-        pts[i].x = pb[i].x + (pb[i].x - pa[i].x) * e;
-        pts[i].y = pb[i].y + (pb[i].y - pa[i].y) * e;
+        const ix = i * 2;
+        const iy = ix + 1;
+        pts[i].x = pb[ix] + (pb[ix] - pa[ix]) * e;
+        pts[i].y = pb[iy] + (pb[iy] - pa[iy]) * e;
       }
     } else {
       // Cubic Hermite on the server timeline with backward-chord tangents:
@@ -342,12 +374,14 @@ export class RemoteSnake {
       const h01 = -2 * t3 + 3 * t2;
       const h11 = t3 - t2;
       for (let i = 0; i < n; i++) {
-        const dx = pb[i].x - pa[i].x;
-        const dy = pb[i].y - pa[i].y;
-        const maX = pp ? (pa[i].x - pp[i].x) * prevRatio : dx;
-        const maY = pp ? (pa[i].y - pp[i].y) * prevRatio : dy;
-        pts[i].x = h00 * pa[i].x + h10 * maX + h01 * pb[i].x + h11 * dx;
-        pts[i].y = h00 * pa[i].y + h10 * maY + h01 * pb[i].y + h11 * dy;
+        const ix = i * 2;
+        const iy = ix + 1;
+        const dx = pb[ix] - pa[ix];
+        const dy = pb[iy] - pa[iy];
+        const maX = pp ? (pa[ix] - pp[ix]) * prevRatio : dx;
+        const maY = pp ? (pa[iy] - pp[iy]) * prevRatio : dy;
+        pts[i].x = h00 * pa[ix] + h10 * maX + h01 * pb[ix] + h11 * dx;
+        pts[i].y = h00 * pa[iy] + h10 * maY + h01 * pb[iy] + h11 * dy;
       }
     }
 
@@ -375,10 +409,7 @@ export class RemoteSnake {
     out.mass = lerp(a.mass, b.mass, t);
     // Drawn thickness follows the newest authoritative snapshot, matching the
     // collision radius immediately after growth instead of lagging behind.
-    out.radius = Math.min(
-      MAX_SNAKE_RADIUS,
-      this.cfg.radiusBase + this.cfg.radiusScale * Math.sqrt(Math.max(0, latest.mass)),
-    );
+    out.radius = snakeRadius(this.cfg.radiusBase, this.cfg.radiusScale, latest.mass);
     out.skin = latest.skin;
     out.name = latest.name;
     out.boost = latest.boost;

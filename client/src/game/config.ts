@@ -1,3 +1,5 @@
+import { MIN_FOOD_COLOR_LUMA } from '../net/constants.ts';
+
 export interface SkinDef {
   name: string;
   /** Main body / bead colour. */
@@ -49,7 +51,7 @@ export const FOOD_COLORS = [
 ];
 
 // Very dark/black accents are never used for corpse pellets.
-const MIN_CORPSE_LUMA = 70;
+const MIN_CORPSE_LUMA = MIN_FOOD_COLOR_LUMA;
 
 export function isTooDarkFoodColor(color: number): boolean {
   const r = (color >> 16) & 0xff;

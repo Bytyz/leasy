@@ -155,8 +155,9 @@ func TestHelloFlowAndSingleUseToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	welcome := readType(t, c, protocol.MsgWelcome)
-	if id := binary.LittleEndian.Uint32(welcome[1:5]); id != join.PlayerID {
-		t.Fatalf("welcome id %d, want %d", id, join.PlayerID)
+	// Welcome carries the 16-bit network ID (random, not the join ID).
+	if id := binary.LittleEndian.Uint16(welcome[1:3]); id == 0 {
+		t.Fatal("welcome has no network id")
 	}
 	if welcome[len(welcome)-1] != protocol.ProtocolVersion {
 		t.Fatal("welcome does not announce the protocol version")
@@ -286,5 +287,53 @@ func TestNonceSingleUse(t *testing.T) {
 	exp := time.Now().Add(time.Minute).Unix()
 	if !n.consume("abc", exp) || n.consume("abc", exp) {
 		t.Fatal("nonce reuse not detected")
+	}
+}
+
+func TestClientIPGroupsIPv6ByPrefix64(t *testing.T) {
+	s := &Server{opts: DefaultOptions()}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "127.0.0.1:5555"
+	r.Header.Set("X-Real-IP", "2001:db8:1:2:aaaa:bbbb:cccc:dddd")
+	a := s.clientIP(r)
+	r.Header.Set("X-Real-IP", "2001:db8:1:2:1111:2222:3333:4444")
+	b := s.clientIP(r)
+	if a != b || a != netip.MustParseAddr("2001:db8:1:2::") {
+		t.Fatalf("addresses of one /64 keyed apart: %v vs %v", a, b)
+	}
+	r.Header.Set("X-Real-IP", "2001:db8:1:3::1")
+	if c := s.clientIP(r); c == a {
+		t.Fatal("different /64 shares the limit")
+	}
+	r.Header.Set("X-Real-IP", "::ffff:203.0.113.7")
+	if got := s.clientIP(r); got != netip.MustParseAddr("203.0.113.7") {
+		t.Fatalf("IPv4-mapped address = %v", got)
+	}
+}
+
+func TestHealthHidesStatsFromProxiedRequests(t *testing.T) {
+	_, srv := testServer(t, DefaultOptions())
+	get := func(remote, realIP string) map[string]any {
+		r := httptest.NewRequest("GET", "/api/health", nil)
+		r.RemoteAddr = remote
+		if realIP != "" {
+			r.Header.Set("X-Real-IP", realIP)
+		}
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		var body map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["ok"] != true {
+			t.Fatalf("health body %q", w.Body.String())
+		}
+		return body
+	}
+	if _, ok := get("127.0.0.1:4000", "")["stats"]; !ok {
+		t.Fatal("local health check lost the stats")
+	}
+	if _, ok := get("127.0.0.1:4000", "198.51.100.1")["stats"]; ok {
+		t.Fatal("stats exposed through the proxy")
+	}
+	if _, ok := get("198.51.100.2:4000", "")["stats"]; ok {
+		t.Fatal("stats exposed to a remote peer")
 	}
 }

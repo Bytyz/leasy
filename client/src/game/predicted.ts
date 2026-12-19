@@ -1,16 +1,13 @@
 import type { Point, Welcome } from '../net/protocol';
-
-// Must match maxBodyRadius in server/internal/game/collisions.go: the server
-// caps the collision/orb hit radius at 80 world units, so the rendered head
-// circle is capped too and bonuses are collected exactly on its circumference.
-export const MAX_SNAKE_RADIUS = 80;
-
-export function snakeRadius(radiusBase: number, radiusScale: number, mass: number): number {
-  return Math.min(
-    MAX_SNAKE_RADIUS,
-    radiusBase + radiusScale * Math.sqrt(Math.max(0, mass)),
-  );
-}
+import {
+  SPEED_RESPONSE_RATE,
+  TAIL_GROW_MAX_SPEED,
+  TAIL_GROW_RATE,
+  TAIL_SHRINK_RATE,
+  TURN_MAX_ACCEL,
+  TURN_RESPONSE,
+  snakeRadius,
+} from '../net/constants.ts';
 
 export interface PredictionConfig {
   baseSpeed: number;
@@ -46,22 +43,13 @@ function angleDelta(from: number, to: number): number {
   return d;
 }
 
-// Human steering inertia: turn rate ramps up in ~0.1s and reverses through
-// zero. Must match turnTowardPlayer in server/internal/game/util.go.
-const TURN_RESPONSE = 10;
-const TURN_MAX_ACCEL = 42;
+// Human steering inertia (TURN_RESPONSE / TURN_MAX_ACCEL): turn rate ramps
+// up in ~0.1s and reverses through zero, like turnTowardEased on the server.
 
 // Keep the trail decimated independently of the fixed simulation step, so a
 // high tick rate does not multiply trail memory/scan cost.
 const MIN_TRAIL_STEP = 1.2;
 const OFFSET_DECAY_RATE = 14;
-// Tail length smoothing: keep in sync with server/internal/game/util.go
-// (tailGrowRate / tailShrinkRate / tailGrowMaxSpeed).
-const TAIL_GROW_RATE = 8;
-const TAIL_SHRINK_RATE = 12;
-const TAIL_GROW_MAX_SPEED = 600;
-// Speed inertia: must match speedResponseRate in server/internal/game/snake.go.
-export const SPEED_RESPONSE_RATE = 6;
 
 function smoothBodyLength(current: number, target: number, dt: number): number {
   if (current <= 0) return target;
@@ -282,13 +270,21 @@ export class PredictedSnake {
     this.offY = oy;
   }
 
-  /** Returns the body path from head to tail, sampled at body spacing. */
-  sampleBody(): Point[] {
+  /**
+   * Returns the body path from head to tail, sampled at body spacing. When
+   * `out` is given its point objects are overwritten and reused (the render
+   * loop passes one scratch array per frame); otherwise a fresh array is
+   * returned.
+   */
+  sampleBody(out: Point[] = []): Point[] {
     const spacing = this.spacing();
     const ox = this.offX;
     const oy = this.offY;
-    const out: Point[] = [{ x: this.x + ox, y: this.y + oy }];
-    if (this.trail.length === 0) return out;
+    let len = writePoint(out, 0, this.x + ox, this.y + oy);
+    if (this.trail.length === 0) {
+      out.length = len;
+      return out;
+    }
 
     // Interior spine points stay anchored at fixed arc-length multiples from
     // the head; only the final tail point follows the smoothed body length.
@@ -302,37 +298,49 @@ export class PredictedSnake {
     const count = kInterior + 1 + (hasTail ? 1 : 0);
     const tailIndex = hasTail ? count - 1 : -1;
 
-    let prev = { x: this.x, y: this.y };
+    let prevX = this.x;
+    let prevY = this.y;
     let travelled = 0;
-    for (let i = this.trail.length - 1; i >= 0 && out.length < count; i--) {
+    for (let i = this.trail.length - 1; i >= 0 && len < count; i--) {
       const p = this.trail[i];
-      const segLen = Math.hypot(p.x - prev.x, p.y - prev.y);
+      const segLen = Math.hypot(p.x - prevX, p.y - prevY);
       if (segLen < 1e-6) {
-        prev = p;
+        prevX = p.x;
+        prevY = p.y;
         continue;
       }
-      while (out.length < count) {
-        const idx = out.length;
+      while (len < count) {
+        const idx = len;
         const target = idx === tailIndex ? this.bodyLen : idx * spacing;
         if (travelled + segLen < target) break;
         const t = (target - travelled) / segLen;
-        out.push({
-          x: prev.x + (p.x - prev.x) * t + ox,
-          y: prev.y + (p.y - prev.y) * t + oy,
-        });
+        len = writePoint(out, len, prevX + (p.x - prevX) * t + ox, prevY + (p.y - prevY) * t + oy);
       }
       travelled += segLen;
-      prev = p;
+      prevX = p.x;
+      prevY = p.y;
     }
-    if (out.length < count) {
+    if (len < count) {
       const tail = this.trail[0];
       const tx = tail.x + ox;
       const ty = tail.y + oy;
-      const lastOut = out[out.length - 1];
+      const lastOut = out[len - 1];
       if (Math.hypot(tx - lastOut.x, ty - lastOut.y) > 1e-6) {
-        out.push({ x: tx, y: ty });
+        len = writePoint(out, len, tx, ty);
       }
     }
+    out.length = len;
     return out;
   }
+}
+
+/** Writes (x, y) at out[index], reusing an existing point object. */
+function writePoint(out: Point[], index: number, x: number, y: number): number {
+  if (index < out.length) {
+    out[index].x = x;
+    out[index].y = y;
+  } else {
+    out.push({ x, y });
+  }
+  return index + 1;
 }

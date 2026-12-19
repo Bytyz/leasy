@@ -1,0 +1,242 @@
+package game
+
+import (
+	"math"
+	"slices"
+
+	"leasy/server/internal/protocol"
+)
+
+func writeIdentityAndEmote(w *protocol.Writer, s *Snake, flags uint64) {
+	if flags&protocol.FlagIdentity != 0 {
+		w.U8(s.Skin)
+		w.Str(s.Name)
+	}
+	if flags&protocol.FlagEmote != 0 {
+		w.U8(s.Emote)
+	}
+}
+
+// writeSelf writes the viewer's own snake: no body (the client predicts it),
+// exact f32 mass when it changed, and the quantized authoritative head.
+func (a *Arena) writeSelf(w *protocol.Writer, p *Player, s *Snake) {
+	flags := a.snakeFlags(s) | protocol.FlagSelf
+	k, had := p.known[s.netID]
+	fresh := !had || k.seen != p.snapCount-1
+	if !had || k.ident != s.ident {
+		flags |= protocol.FlagIdentity
+	}
+	massBits := math.Float32bits(float32(s.Mass))
+	if fresh || massBits != k.mass {
+		flags |= protocol.FlagSize
+	}
+	w.U16(s.netID)
+	w.Uvarint(flags)
+	writeIdentityAndEmote(w, s, flags)
+	if flags&protocol.FlagSize != 0 {
+		w.F32(math.Float32frombits(massBits))
+	}
+	radius := a.quantRadius()
+	w.U16(protocol.QuantizeAngle(s.Angle))
+	w.U16(protocol.Quantize(s.Head.X, radius))
+	w.U16(protocol.Quantize(s.Head.Y, radius))
+	p.known[s.netID] = knownSnake{ident: s.ident, seen: p.snapCount, mass: massBits}
+}
+
+// maxTrailDelta caps how many new trail points a body delta may carry; a
+// longer gap is cheaper as a seed (it never happens at 10 Hz snapshots).
+const maxTrailDelta = 45
+
+// remoteMassQ / remoteLenQ are the wire units of remote mass and body length.
+func remoteMassQ(m float64) uint32 { return uint32(math.Round(math.Max(0, m) * 10)) }
+
+func remoteLenQ(l float64) uint32 { return uint32(math.Round(math.Max(0, l) * 2)) }
+
+// planBody decides how s's body is sent to p at the given LOD level and
+// returns the estimated record size in bytes.
+//
+// A delta (the trail points appended since the viewer's previous snapshot)
+// is possible when that snapshot carried the snake, the trail was not
+// replaced since (bodyEpoch) and the viewer is not now close enough to need a
+// finer outline than the one it was seeded with. Otherwise the full outline
+// seed is sent.
+func (a *Arena) planBody(p *Player, s *Snake, level int, enc *snapEncoder) (cost int, seed *bodyLOD, delta int) {
+	if k, ok := p.known[s.netID]; ok && k.seen == p.snapCount-1 && k.epoch == s.bodyEpoch && level >= int(k.level) {
+		if s.trailSeq >= k.trailSeq {
+			n := s.trailSeq - k.trailSeq
+			if n <= maxTrailDelta && int(n)+2 <= len(s.Trail) {
+				return 12 + 2*int(n), nil, int(n)
+			}
+		}
+	}
+	l := a.seedOutline(s, level, &enc.lod)
+	return 24 + 3*len(l.pts)/2, l, 0
+}
+
+// writeRemote writes another snake. The body travels as its head trail: a
+// seed (Q8 head and previous trail point, then the outline back to the end of
+// the kept trail on the Q2 grid with the true arc length it spans) or a
+// delta (new Q8 trail points as second-order residuals). The client rebuilds
+// the spine from the trail exactly like the server samples it.
+func (a *Arena) writeRemote(w *protocol.Writer, p *Player, c *renderSnake) {
+	s := c.snake
+	flags := a.snakeFlags(s)
+	k, had := p.known[s.netID]
+	if !had || k.ident != s.ident {
+		flags |= protocol.FlagIdentity
+	}
+	mq, lq := remoteMassQ(s.Mass), remoteLenQ(s.BodyLen)
+	seed := c.seed != nil
+	if seed {
+		flags |= protocol.FlagSeed
+	}
+	if seed || mq != k.mass || lq != k.bodyLen {
+		flags |= protocol.FlagSize
+	}
+	if s.TrailLen < s.BodyLen-1e-6 {
+		flags |= protocol.FlagPinned
+	}
+	w.U16(s.netID)
+	w.Uvarint(flags)
+	writeIdentityAndEmote(w, s, flags)
+	if flags&protocol.FlagSize != 0 {
+		w.Uvarint(uint64(mq))
+		w.Uvarint(uint64(lq))
+	}
+	w.U16(protocol.QuantizeAngle(s.Angle))
+
+	level := k.level
+	t := s.Trail
+	n := len(t)
+	if seed {
+		level = int8(c.level)
+		head := s.Head
+		prev := head
+		if n >= 1 {
+			head = t[n-1]
+			prev = head
+		}
+		if n >= 2 {
+			prev = t[n-2]
+		}
+		hx, hy := protocol.Q8(head.X), protocol.Q8(head.Y)
+		px, py := protocol.Q8(prev.X), protocol.Q8(prev.Y)
+		w.SignedVarint(hx)
+		w.SignedVarint(hy)
+		w.SignedVarint(px - hx)
+		w.SignedVarint(py - hy)
+		w.Uvarint(uint64(c.seed.arc))
+		pts := c.seed.pts
+		w.Uvarint(uint64(len(pts) / 2))
+		cx, cy := protocol.FloorDiv4(px), protocol.FloorDiv4(py)
+		for i := 0; i+1 < len(pts); i += 2 {
+			w.SignedVarint(pts[i] - cx)
+			w.SignedVarint(pts[i+1] - cy)
+			cx, cy = pts[i], pts[i+1]
+		}
+	} else {
+		w.Uvarint(uint64(c.delta))
+		for j := n - c.delta; j < n; j++ {
+			q, q1, q2 := t[j], t[j-1], t[j-2]
+			px := 2*protocol.Q8(q1.X) - protocol.Q8(q2.X)
+			py := 2*protocol.Q8(q1.Y) - protocol.Q8(q2.Y)
+			w.SignedVarint(protocol.Q8(q.X) - px)
+			w.SignedVarint(protocol.Q8(q.Y) - py)
+		}
+	}
+	if flags&protocol.FlagPinned != 0 {
+		w.Uvarint(uint64(math.Round(s.TrailLen * 2)))
+	}
+	p.known[s.netID] = knownSnake{
+		ident:    s.ident,
+		seen:     p.snapCount,
+		epoch:    s.bodyEpoch,
+		trailSeq: s.trailSeq,
+		level:    level,
+		mass:     mq,
+		bodyLen:  lq,
+	}
+}
+
+// invisRevealRadius is how close (to the nearest body point, plus the
+// snake's radius) an invisible snake must be to be sent at all. Clients
+// draw it at 2% opacity anyway; beyond this it is simply not sent, so a
+// modified client cannot reveal it (S4).
+const invisRevealRadius = 200.0
+
+// selectVisible fills enc.cand with remote snakes for this viewer. Instead of
+// a hard "closest N" cut (which hid long bodies crossing the screen and caused
+// deaths against invisible snakes), every snake within DangerRadius is always
+// sent; farther ones are added by distance until the byte budget or the cap.
+func (a *Arena) selectVisible(p *Player, enc *snapEncoder, self *Snake, viewR float64) {
+	// Broad phase on per-snake bounding boxes (one cheap test per snake),
+	// then the exact nearest body point only for snakes that can be in view.
+	hx, hy := self.Head.X, self.Head.Y
+	r := viewR + 90
+	r2 := r * r
+	for _, s := range a.order {
+		if s == self || s.removed {
+			continue
+		}
+		nx := clamp(hx, s.bbMin.X, s.bbMax.X) - hx
+		ny := clamp(hy, s.bbMin.Y, s.bbMax.Y) - hy
+		if nx*nx+ny*ny > r2 {
+			continue
+		}
+		best := math.MaxFloat64
+		for _, q := range s.Segments {
+			dx, dy := q.X-hx, q.Y-hy
+			if d := dx*dx + dy*dy; d < best {
+				best = d
+			}
+		}
+		if best > r2 {
+			continue
+		}
+		if a.tick < s.InvisUntil {
+			reveal := invisRevealRadius + s.Radius(a.cfg)
+			if best > reveal*reveal {
+				continue
+			}
+		}
+		enc.cand = append(enc.cand, renderSnake{snake: s, dist: best})
+	}
+	slices.SortFunc(enc.cand, func(x, y renderSnake) int {
+		switch {
+		case x.dist < y.dist:
+			return -1
+		case x.dist > y.dist:
+			return 1
+		}
+		return int(x.snake.ID) - int(y.snake.ID)
+	})
+
+	danger := a.cfg.DangerRadius + self.Radius(a.cfg)
+	danger2 := danger * danger
+	budget := a.cfg.SnapshotBudget
+	kept := enc.cand[:0]
+	for _, c := range enc.cand {
+		if len(kept) >= a.cfg.MaxVisibleSnakes && c.dist >= danger2 {
+			break
+		}
+		level := lodLevelForDist(c.dist)
+		cost, seed, delta := a.planBody(p, c.snake, level, enc)
+		if budget-cost < 0 && c.dist >= danger2 {
+			// Over budget: farther snakes are dropped, but try the coarsest
+			// outline before giving up on this one.
+			if seed != nil && level < lodLevels-1 {
+				level = lodLevels - 1
+				cost, seed, delta = a.planBody(p, c.snake, level, enc)
+			}
+			if budget-cost < 0 {
+				break
+			}
+		}
+		budget -= cost
+		c.level = level
+		c.seed = seed
+		c.delta = delta
+		kept = append(kept, c)
+	}
+	enc.cand = kept
+}

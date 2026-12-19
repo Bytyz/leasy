@@ -14,14 +14,15 @@ import type { SkinDef } from './config';
 
 // One dynamic ribbon per snake. The server and prediction give us a
 // centerline (head -> tail); this class turns it into a triangle strip with
-// round caps and paints it in two passes sharing one geometry buffer:
-//   1) under pass: kill highlight, boost glow, dark outline, bright rim
-//   2) body pass: opaque body + inner highlight stripe, clipped to the radius
-// The opaque body drawn after the full under-layered silhouette is what makes
-// self-overlapping loops/tight bends seamless: interior outline folds are
-// covered, and overlapping body triangles write identical colour. No vector
-// Graphics are rebuilt per frame; only the used prefix of the two vertex
-// buffers is re-uploaded.
+// round caps plus overlapping scale ("bead") quads along the same spine, all
+// in one mesh drawn in a single pass by one shader (one draw call):
+//   - body triangles: the fragment shader composites the soft drop shadow,
+//     kill highlight / boost halo and the coloured backing with its edge fade;
+//   - bead quads (aKind = 1): shaded, lit scales over the backing.
+// Indices are emitted tail -> head with each section's beads right after its
+// body triangles, so newer sections cover older ones at self-intersections
+// and tight bends. No vector Graphics are rebuilt per frame; only the used
+// ranges of the vertex and index buffers are re-uploaded.
 
 const MAX_POINTS = 512;
 const SMOOTH_SUBDIVISIONS = 4;

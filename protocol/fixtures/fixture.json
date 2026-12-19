@@ -1,22 +1,33 @@
 [
   {
     "kind": "welcome",
-    "data": "gQcAAAAAAAAAHgoAAXAAABZFAADwQQAAoEEAADRDAACgQ7gehUDNzEw9AADgQGZmhj+amRk/zcyMPg4AoAAAAHpEDg==",
+    "data": "gQcAAAAAAB4KAAFwAAAAAADAokAAAAAAAGCowAAAAAAAAHlAEAAAAPBBAACgQQAANEMAAKBDuB6FQM3MTD0AAOBAZmaGP5qZGT/NzIw+DgCgAAAAekQP",
     "playerId": 7,
-    "protocolVersion": 14
+    "protocolVersion": 15,
+    "arenaRadius": 2400,
+    "foodOrigin": -3120,
+    "foodCellSize": 400,
+    "foodCells": 16
   },
   {
     "kind": "snapshot",
-    "data": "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",
+    "data": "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",
     "rank": 1,
     "total": 1,
     "realPlayers": 1,
+    "foodReset": true,
     "snakes": [
       {
         "id": 7,
         "name": "p",
         "self": true,
-        "points": 0
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
       }
     ],
     "adds": [
@@ -38,7 +49,6 @@
       15,
       16,
       17,
-      18,
       19,
       20,
       21,
@@ -57,26 +67,17 @@
       34,
       35,
       36,
-      37,
       38,
       39,
-      40,
-      41,
       42,
       43,
-      44,
-      45,
       46,
       47,
       48,
       49,
-      50,
-      51,
       52,
       53,
       54,
-      55,
-      56,
       57,
       58,
       59,
@@ -84,9 +85,7 @@
       61,
       62,
       63,
-      64,
       65,
-      66,
       67,
       68,
       69,
@@ -99,7 +98,6 @@
       76,
       77,
       78,
-      79,
       80,
       81,
       82,
@@ -115,13 +113,10 @@
       92,
       93,
       94,
-      95,
       96,
       97,
-      98,
       99,
       100,
-      101,
       102,
       103,
       104,
@@ -134,7 +129,6 @@
       111,
       112,
       113,
-      114,
       115,
       116,
       117,
@@ -143,14 +137,10 @@
       120,
       121,
       122,
-      123,
-      124,
-      125,
       126,
       127,
       128,
       129,
-      130,
       131,
       132,
       133,
@@ -159,23 +149,18 @@
       136,
       137,
       138,
-      139,
       140,
       141,
       142,
-      143,
       144,
       145,
       146,
       147,
-      148,
       149,
       150,
       151,
       152,
       153,
-      154,
-      155,
       156,
       157,
       158,
@@ -183,14 +168,11 @@
       160,
       161,
       162,
-      163,
       164,
       165,
       166,
       167,
       168,
-      169,
-      170,
       171,
       172,
       173,
@@ -208,7 +190,6 @@
       185,
       186,
       187,
-      188,
       189,
       190,
       191,
@@ -216,13 +197,9 @@
       193,
       194,
       195,
-      196,
       197,
-      198,
       199,
       200,
-      201,
-      202,
       203,
       204,
       205,
@@ -232,21 +209,14 @@
       209,
       210,
       211,
-      212,
-      213,
       214,
       215,
       216,
-      217,
       218,
       219,
       220,
       221,
-      222,
       223,
-      224,
-      225,
-      226,
       227,
       228,
       229,
@@ -257,61 +227,43 @@
       234,
       235,
       236,
-      237,
       238,
       239,
       240,
       241,
-      242,
       243,
       244,
       245,
       246,
-      247,
       248,
       249,
       250,
-      251,
       252,
       253,
       254,
       255,
       256,
       257,
-      258,
       259,
       260,
       261,
       262,
-      263,
-      264,
       265,
       266,
       267,
-      268,
-      269,
-      270,
-      271,
       272,
       273,
-      274,
       275,
-      276,
       277,
       278,
-      279,
-      280,
-      281,
       282,
       283,
       284,
       285,
       286,
       287,
-      288,
       289,
       290,
-      291,
       292,
       293,
       294,
@@ -333,16 +285,13 @@
       310,
       311,
       312,
-      313,
       314,
       315,
       316,
       317,
       318,
-      319,
       320,
       321,
-      322,
       323,
       324,
       325,
@@ -354,23 +303,19 @@
       331,
       332,
       333,
-      334,
       335,
       336,
       337,
       338,
       339,
-      340,
       341,
       342,
       343,
       344,
-      345,
       346,
       347,
       348,
       349,
-      350,
       351,
       352,
       353,
@@ -379,20 +324,14 @@
       356,
       357,
       358,
-      359,
       360,
       361,
-      362,
-      363,
       364,
       365,
       366,
-      367,
       368,
-      369,
       370,
       371,
-      372,
       373,
       374,
       375,
@@ -401,12 +340,7 @@
       378,
       379,
       380,
-      381,
-      382,
-      383,
       384,
-      385,
-      386,
       387,
       388,
       389,
@@ -414,7 +348,6 @@
       391,
       392,
       393,
-      394,
       395,
       396,
       397,
@@ -424,7 +357,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAACAAIAAQAAAgAHAAAAggAAAPBBwnw9dMS8ACwBAACIAAQFw5ZsYWYAALRCF4pgdr4oAbEry0MAAAAAAAAAAAAA",
+    "data": "ghAAAAICAQIHAALEvMJ8PXQsAegEBAXDlmxhZoQH8QW+KNQXxxYAAPEFAa0G8wkAAAAAAAA=",
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -433,19 +366,182 @@
         "id": 7,
         "name": "p",
         "self": true,
-        "points": 0
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
       },
       {
         "id": 300,
         "name": "Ölaf",
         "self": false,
-        "points": 1
+        "seed": true,
+        "mass": 90,
+        "angle": 0.999979,
+        "head": [
+          189.25,
+          -180.5
+        ],
+        "points": [
+          [
+            183.756201,
+            -189.068434
+          ],
+          [
+            178.262402,
+            -197.636868
+          ],
+          [
+            172.768604,
+            -206.205302
+          ],
+          [
+            167.274805,
+            -214.773736
+          ],
+          [
+            161.781006,
+            -223.34217
+          ],
+          [
+            156.287207,
+            -231.910604
+          ],
+          [
+            150.793408,
+            -240.479038
+          ],
+          [
+            145.29961,
+            -249.047472
+          ],
+          [
+            139.805811,
+            -257.615906
+          ],
+          [
+            134.312012,
+            -266.18434
+          ],
+          [
+            128.818213,
+            -274.752774
+          ],
+          [
+            123.324414,
+            -283.321208
+          ],
+          [
+            117.830616,
+            -291.889642
+          ],
+          [
+            112.336817,
+            -300.458077
+          ],
+          [
+            106.843018,
+            -309.026511
+          ],
+          [
+            101.349219,
+            -317.594945
+          ],
+          [
+            95.85542,
+            -326.163379
+          ],
+          [
+            90.361622,
+            -334.731813
+          ],
+          [
+            84.867823,
+            -343.300247
+          ],
+          [
+            79.374024,
+            -351.868681
+          ],
+          [
+            73.880225,
+            -360.437115
+          ],
+          [
+            68.386427,
+            -369.005549
+          ],
+          [
+            62.892628,
+            -377.573983
+          ],
+          [
+            57.398829,
+            -386.142417
+          ],
+          [
+            51.90503,
+            -394.710851
+          ],
+          [
+            46.411231,
+            -403.279285
+          ],
+          [
+            40.917433,
+            -411.847719
+          ],
+          [
+            35.423634,
+            -420.416153
+          ],
+          [
+            29.929835,
+            -428.984587
+          ],
+          [
+            24.436036,
+            -437.553021
+          ],
+          [
+            18.942237,
+            -446.121455
+          ],
+          [
+            13.448439,
+            -454.689889
+          ],
+          [
+            7.95464,
+            -463.258323
+          ],
+          [
+            2.460841,
+            -471.826757
+          ],
+          [
+            -3.032958,
+            -480.395191
+          ],
+          [
+            -8.526757,
+            -488.963625
+          ],
+          [
+            -14,
+            -497.5
+          ]
+        ]
       }
     ]
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAACAAIAAQAAAgAHAAAAggAAAPBBwnw9dMS8ACwBAACAAAAAtEIXimB2vigBsSvLQwAAAAAAAAAAAAA=",
+    "data": "ggADAAIHAALEvMJ8PXQsAYAEmi8DMlIFBAUCAAAAAAAA",
+    "tick": 3,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -454,19 +550,181 @@
         "id": 7,
         "name": "p",
         "self": true,
-        "points": 0
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
       },
       {
         "id": 300,
         "name": "Ölaf",
         "self": false,
-        "points": 1
+        "mass": 90,
+        "angle": 1.168336,
+        "head": [
+          197.5,
+          -164.5
+        ],
+        "points": [
+          [
+            193.218457,
+            -173.726424
+          ],
+          [
+            187.996336,
+            -182.455284
+          ],
+          [
+            182.502537,
+            -191.023718
+          ],
+          [
+            177.008739,
+            -199.592152
+          ],
+          [
+            171.51494,
+            -208.160586
+          ],
+          [
+            166.021141,
+            -216.72902
+          ],
+          [
+            160.527342,
+            -225.297454
+          ],
+          [
+            155.033543,
+            -233.865888
+          ],
+          [
+            149.539745,
+            -242.434322
+          ],
+          [
+            144.045946,
+            -251.002756
+          ],
+          [
+            138.552147,
+            -259.57119
+          ],
+          [
+            133.058348,
+            -268.139624
+          ],
+          [
+            127.564549,
+            -276.708058
+          ],
+          [
+            122.070751,
+            -285.276492
+          ],
+          [
+            116.576952,
+            -293.844926
+          ],
+          [
+            111.083153,
+            -302.41336
+          ],
+          [
+            105.589354,
+            -310.981794
+          ],
+          [
+            100.095555,
+            -319.550228
+          ],
+          [
+            94.601757,
+            -328.118663
+          ],
+          [
+            89.107958,
+            -336.687097
+          ],
+          [
+            83.614159,
+            -345.255531
+          ],
+          [
+            78.12036,
+            -353.823965
+          ],
+          [
+            72.626561,
+            -362.392399
+          ],
+          [
+            67.132763,
+            -370.960833
+          ],
+          [
+            61.638964,
+            -379.529267
+          ],
+          [
+            56.145165,
+            -388.097701
+          ],
+          [
+            50.651366,
+            -396.666135
+          ],
+          [
+            45.157567,
+            -405.234569
+          ],
+          [
+            39.663769,
+            -413.803003
+          ],
+          [
+            34.16997,
+            -422.371437
+          ],
+          [
+            28.676171,
+            -430.939871
+          ],
+          [
+            23.182372,
+            -439.508305
+          ],
+          [
+            17.688573,
+            -448.076739
+          ],
+          [
+            12.194775,
+            -456.645173
+          ],
+          [
+            6.700976,
+            -465.213607
+          ],
+          [
+            1.207177,
+            -473.782041
+          ],
+          [
+            -4.266066,
+            -482.318416
+          ]
+        ]
       }
     ]
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAACAAIAAQAAAgAHAAAAggAAAPBBwnw9dMS8ACwBAACQAAcAALRCF4pgdr4oAbEry0MAAAAAAAAAAAAA",
+    "data": "ggADAAIHAALEvMJ8PXQsAbAkB/4I4AaVOQMHBAcABQS5BgAAAAAAAA==",
+    "tick": 6,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -475,20 +733,194 @@
         "id": 7,
         "name": "p",
         "self": true,
-        "points": 0
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
       },
       {
         "id": 300,
         "name": "Ölaf",
         "self": false,
         "emote": 7,
-        "points": 1
+        "mass": 115,
+        "angle": 1.413297,
+        "head": [
+          201.75,
+          -147
+        ],
+        "points": [
+          [
+            199.616616,
+            -157.739605
+          ],
+          [
+            195.966137,
+            -168.052103
+          ],
+          [
+            190.919066,
+            -177.762732
+          ],
+          [
+            185.066235,
+            -187.025233
+          ],
+          [
+            179.151742,
+            -196.249804
+          ],
+          [
+            173.23725,
+            -205.474376
+          ],
+          [
+            167.322757,
+            -214.698947
+          ],
+          [
+            161.408265,
+            -223.923519
+          ],
+          [
+            155.493772,
+            -233.14809
+          ],
+          [
+            149.579279,
+            -242.372662
+          ],
+          [
+            143.664787,
+            -251.597233
+          ],
+          [
+            137.750294,
+            -260.821804
+          ],
+          [
+            131.835802,
+            -270.046376
+          ],
+          [
+            125.921309,
+            -279.270947
+          ],
+          [
+            120.006816,
+            -288.495519
+          ],
+          [
+            114.092324,
+            -297.72009
+          ],
+          [
+            108.177831,
+            -306.944662
+          ],
+          [
+            102.263339,
+            -316.169233
+          ],
+          [
+            96.348846,
+            -325.393805
+          ],
+          [
+            90.434353,
+            -334.618376
+          ],
+          [
+            84.519861,
+            -343.842948
+          ],
+          [
+            78.605368,
+            -353.067519
+          ],
+          [
+            72.690876,
+            -362.292091
+          ],
+          [
+            66.776383,
+            -371.516662
+          ],
+          [
+            60.861891,
+            -380.741233
+          ],
+          [
+            54.947398,
+            -389.965805
+          ],
+          [
+            49.032905,
+            -399.190376
+          ],
+          [
+            43.118413,
+            -408.414948
+          ],
+          [
+            37.20392,
+            -417.639519
+          ],
+          [
+            31.289428,
+            -426.864091
+          ],
+          [
+            25.374935,
+            -436.088662
+          ],
+          [
+            19.460442,
+            -445.313234
+          ],
+          [
+            13.54595,
+            -454.537805
+          ],
+          [
+            7.631457,
+            -463.762377
+          ],
+          [
+            1.716965,
+            -472.986948
+          ],
+          [
+            -4.197528,
+            -482.21152
+          ],
+          [
+            -10.11202,
+            -491.436091
+          ],
+          [
+            -13.960058,
+            -497.437704
+          ],
+          [
+            -13.960058,
+            -497.437704
+          ],
+          [
+            -13.960058,
+            -497.437704
+          ]
+        ]
       }
     ]
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAACAAIAAQAAAgAHAAAAggAAAPBBwnw9dMS8ACwBAACAAAAAtEIXimB2vigBsSvLQwEAkANcfj10gxQAAAAAAAAAAA==",
+    "data": "ggADAAIHAALEvMJ8PXQsAaAk/giXB5FDAwcACQAFAd0GAZADXH49dIMUAAAAAAA=",
+    "tick": 9,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -497,13 +929,194 @@
         "id": 7,
         "name": "p",
         "self": true,
-        "points": 0
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
       },
       {
         "id": 300,
         "name": "Ölaf",
         "self": false,
-        "points": 1
+        "mass": 115,
+        "angle": 1.658354,
+        "head": [
+          201.625,
+          -129.125
+        ],
+        "points": [
+          [
+            202.230389,
+            -140.058661
+          ],
+          [
+            201.093447,
+            -150.939319
+          ],
+          [
+            198.458959,
+            -161.559193
+          ],
+          [
+            194.272391,
+            -171.666463
+          ],
+          [
+            188.824789,
+            -181.163183
+          ],
+          [
+            182.910296,
+            -190.387754
+          ],
+          [
+            176.995804,
+            -199.612326
+          ],
+          [
+            171.081311,
+            -208.836897
+          ],
+          [
+            165.166819,
+            -218.061469
+          ],
+          [
+            159.252326,
+            -227.28604
+          ],
+          [
+            153.337833,
+            -236.510612
+          ],
+          [
+            147.423341,
+            -245.735183
+          ],
+          [
+            141.508848,
+            -254.959754
+          ],
+          [
+            135.594356,
+            -264.184326
+          ],
+          [
+            129.679863,
+            -273.408897
+          ],
+          [
+            123.765371,
+            -282.633469
+          ],
+          [
+            117.850878,
+            -291.85804
+          ],
+          [
+            111.936385,
+            -301.082612
+          ],
+          [
+            106.021893,
+            -310.307183
+          ],
+          [
+            100.1074,
+            -319.531755
+          ],
+          [
+            94.192908,
+            -328.756326
+          ],
+          [
+            88.278415,
+            -337.980898
+          ],
+          [
+            82.363922,
+            -347.205469
+          ],
+          [
+            76.44943,
+            -356.430041
+          ],
+          [
+            70.534937,
+            -365.654612
+          ],
+          [
+            64.620445,
+            -374.879183
+          ],
+          [
+            58.705952,
+            -384.103755
+          ],
+          [
+            52.791459,
+            -393.328326
+          ],
+          [
+            46.876967,
+            -402.552898
+          ],
+          [
+            40.962474,
+            -411.777469
+          ],
+          [
+            35.047982,
+            -421.002041
+          ],
+          [
+            29.133489,
+            -430.226612
+          ],
+          [
+            23.218997,
+            -439.451184
+          ],
+          [
+            17.304504,
+            -448.675755
+          ],
+          [
+            11.390011,
+            -457.900327
+          ],
+          [
+            5.475519,
+            -467.124898
+          ],
+          [
+            -0.438974,
+            -476.34947
+          ],
+          [
+            -6.353466,
+            -485.574041
+          ],
+          [
+            -12.267959,
+            -494.798612
+          ],
+          [
+            -13.960058,
+            -497.437704
+          ],
+          [
+            -13.960058,
+            -497.437704
+          ],
+          [
+            -13.960058,
+            -497.437704
+          ]
+        ]
       }
     ],
     "adds": [
@@ -512,7 +1125,8 @@
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAACAAIAAQAAAgAHAAAAggAAAPBBwnw9dMS8ACwBAACAAAAAtEIXimB2vigBsSvLQwAAAAABAJABAAAPAAAAAAA=",
+    "data": "ggADAAIHAALEvMJ8PXQsAaAk/giwB4xNAwcCBwMHAIEHAAABkAMAAAA=",
+    "tick": 12,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -521,40 +1135,202 @@
         "id": 7,
         "name": "p",
         "self": true,
-        "points": 0
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
       },
       {
         "id": 300,
         "name": "Ölaf",
         "self": false,
-        "points": 1
-      }
-    ],
-    "updates": [
-      {
-        "id": 400,
-        "value": 15
-      }
-    ]
-  },
-  {
-    "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAACAAIAAQAAAgAHAAAAggAAAPBBwnw9dMS8ACwBAACAAAAAtEIXimB2vigBsSvLQwAAAQCQAwAAAAAAAA==",
-    "rank": 2,
-    "total": 2,
-    "realPlayers": 1,
-    "snakes": [
-      {
-        "id": 7,
-        "name": "p",
-        "self": true,
-        "points": 0
-      },
-      {
-        "id": 300,
-        "name": "Ölaf",
-        "self": false,
-        "points": 1
+        "mass": 115,
+        "angle": 1.903316,
+        "head": [
+          197.125,
+          -111.625
+        ],
+        "points": [
+          [
+            200.353815,
+            -122.085457
+          ],
+          [
+            201.947146,
+            -132.910219
+          ],
+          [
+            202.012709,
+            -143.847489
+          ],
+          [
+            200.352347,
+            -154.662912
+          ],
+          [
+            197.220238,
+            -165.147869
+          ],
+          [
+            192.542083,
+            -175.048429
+          ],
+          [
+            186.773987,
+            -184.361727
+          ],
+          [
+            180.859495,
+            -193.586299
+          ],
+          [
+            174.945002,
+            -202.81087
+          ],
+          [
+            169.030509,
+            -212.035442
+          ],
+          [
+            163.116017,
+            -221.260013
+          ],
+          [
+            157.201524,
+            -230.484585
+          ],
+          [
+            151.287032,
+            -239.709156
+          ],
+          [
+            145.372539,
+            -248.933727
+          ],
+          [
+            139.458047,
+            -258.158299
+          ],
+          [
+            133.543554,
+            -267.38287
+          ],
+          [
+            127.629061,
+            -276.607442
+          ],
+          [
+            121.714569,
+            -285.832013
+          ],
+          [
+            115.800076,
+            -295.056585
+          ],
+          [
+            109.885584,
+            -304.281156
+          ],
+          [
+            103.971091,
+            -313.505728
+          ],
+          [
+            98.056598,
+            -322.730299
+          ],
+          [
+            92.142106,
+            -331.954871
+          ],
+          [
+            86.227613,
+            -341.179442
+          ],
+          [
+            80.313121,
+            -350.404014
+          ],
+          [
+            74.398628,
+            -359.628585
+          ],
+          [
+            68.484135,
+            -368.853156
+          ],
+          [
+            62.569643,
+            -378.077728
+          ],
+          [
+            56.65515,
+            -387.302299
+          ],
+          [
+            50.740658,
+            -396.526871
+          ],
+          [
+            44.826165,
+            -405.751442
+          ],
+          [
+            38.911673,
+            -414.976014
+          ],
+          [
+            32.99718,
+            -424.200585
+          ],
+          [
+            27.082687,
+            -433.425157
+          ],
+          [
+            21.168195,
+            -442.649728
+          ],
+          [
+            15.253702,
+            -451.8743
+          ],
+          [
+            9.33921,
+            -461.098871
+          ],
+          [
+            3.424717,
+            -470.323443
+          ],
+          [
+            -2.489776,
+            -479.548014
+          ],
+          [
+            -8.404268,
+            -488.772585
+          ],
+          [
+            -13.943091,
+            -497.411241
+          ],
+          [
+            -13.943091,
+            -497.411241
+          ],
+          [
+            -13.943091,
+            -497.411241
+          ],
+          [
+            -13.943091,
+            -497.411241
+          ]
+        ]
       }
     ],
     "removes": [
@@ -563,7 +1339,8 @@
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAACAAIAAQAAAgAHAAAAggAAAPBBwnw9dMS8ACwBAACAAAAAtEIXimB2vigBsSvLQwAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
+    "data": "giADAAECBwACxLzCfD10LAGgJP4IuweIVwMFBQcABQWlBwAAAAAAAQBNj4HXdQDIJf8=",
+    "tick": 15,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -572,28 +1349,220 @@
         "id": 7,
         "name": "p",
         "self": true,
-        "points": 0
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
       },
       {
         "id": 300,
         "name": "Ölaf",
         "self": false,
-        "points": 1
+        "mass": 115,
+        "angle": 2.148373,
+        "head": [
+          188.625,
+          -95.875
+        ],
+        "points": [
+          [
+            194.229756,
+            -105.277369
+          ],
+          [
+            198.431409,
+            -115.380926
+          ],
+          [
+            201.102137,
+            -125.98782
+          ],
+          [
+            202.164144,
+            -136.878898
+          ],
+          [
+            201.61631,
+            -147.80214
+          ],
+          [
+            199.427487,
+            -158.530511
+          ],
+          [
+            195.643754,
+            -168.798675
+          ],
+          [
+            190.495706,
+            -178.457043
+          ],
+          [
+            184.627234,
+            -187.709923
+          ],
+          [
+            178.712742,
+            -196.934494
+          ],
+          [
+            172.798249,
+            -206.159066
+          ],
+          [
+            166.883756,
+            -215.383637
+          ],
+          [
+            160.969264,
+            -224.608208
+          ],
+          [
+            155.054771,
+            -233.83278
+          ],
+          [
+            149.140279,
+            -243.057351
+          ],
+          [
+            143.225786,
+            -252.281923
+          ],
+          [
+            137.311293,
+            -261.506494
+          ],
+          [
+            131.396801,
+            -270.731066
+          ],
+          [
+            125.482308,
+            -279.955637
+          ],
+          [
+            119.567816,
+            -289.180209
+          ],
+          [
+            113.653323,
+            -298.40478
+          ],
+          [
+            107.738831,
+            -307.629352
+          ],
+          [
+            101.824338,
+            -316.853923
+          ],
+          [
+            95.909845,
+            -326.078495
+          ],
+          [
+            89.995353,
+            -335.303066
+          ],
+          [
+            84.08086,
+            -344.527637
+          ],
+          [
+            78.166368,
+            -353.752209
+          ],
+          [
+            72.251875,
+            -362.97678
+          ],
+          [
+            66.337382,
+            -372.201352
+          ],
+          [
+            60.42289,
+            -381.425923
+          ],
+          [
+            54.508397,
+            -390.650495
+          ],
+          [
+            48.593905,
+            -399.875066
+          ],
+          [
+            42.679412,
+            -409.099638
+          ],
+          [
+            36.76492,
+            -418.324209
+          ],
+          [
+            30.850427,
+            -427.548781
+          ],
+          [
+            24.935934,
+            -436.773352
+          ],
+          [
+            19.021442,
+            -445.997924
+          ],
+          [
+            13.106949,
+            -455.222495
+          ],
+          [
+            7.192457,
+            -464.447066
+          ],
+          [
+            1.277964,
+            -473.671638
+          ],
+          [
+            -4.636529,
+            -482.896209
+          ],
+          [
+            -10.551021,
+            -492.120781
+          ],
+          [
+            -13.943091,
+            -497.411241
+          ],
+          [
+            -13.943091,
+            -497.411241
+          ]
+        ]
       }
     ],
     "orbs": [
       {
         "id": 77,
         "type": 0,
-        "vx": 179.99753,
-        "vy": 240.00186
+        "x": 33167,
+        "y": 30167,
+        "vx": 179.997524,
+        "vy": 240.001857
       }
     ],
     "orbTotal": 1
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAQAACBBAgACAAEAAAIABwAAAKIAAADwQcJ8PXTEvAAsAQAAgAAAALRCF4pgdr4oAbEry0MAAAAAAAABAE0AAACPgdd1AMgl/wEA",
+    "data": "gggDAASpAgIHAIIBxLzCfD10LAGgBP4IwAeDYQMFAwcFAwMAAAAAAQDIAgCGiQLFAgA=",
+    "tick": 18,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -602,29 +1571,433 @@
         "id": 7,
         "name": "p",
         "self": true,
-        "points": 0
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
       },
       {
         "id": 300,
         "name": "Ölaf",
         "self": false,
-        "points": 1
+        "mass": 115,
+        "angle": 2.393334,
+        "head": [
+          176.5,
+          -82.625
+        ],
+        "points": [
+          [
+            184.265955,
+            -90.346468
+          ],
+          [
+            190.756325,
+            -99.153962
+          ],
+          [
+            195.88479,
+            -108.818208
+          ],
+          [
+            199.579237,
+            -119.116243
+          ],
+          [
+            201.686931,
+            -129.852688
+          ],
+          [
+            202.2456,
+            -140.788822
+          ],
+          [
+            200.973383,
+            -151.659701
+          ],
+          [
+            198.232545,
+            -162.253529
+          ],
+          [
+            193.939748,
+            -172.316629
+          ],
+          [
+            188.430533,
+            -181.778086
+          ],
+          [
+            182.516041,
+            -191.002658
+          ],
+          [
+            176.601548,
+            -200.227229
+          ],
+          [
+            170.687055,
+            -209.4518
+          ],
+          [
+            164.772563,
+            -218.676372
+          ],
+          [
+            158.85807,
+            -227.900943
+          ],
+          [
+            152.943578,
+            -237.125515
+          ],
+          [
+            147.029085,
+            -246.350086
+          ],
+          [
+            141.114592,
+            -255.574658
+          ],
+          [
+            135.2001,
+            -264.799229
+          ],
+          [
+            129.285607,
+            -274.023801
+          ],
+          [
+            123.371115,
+            -283.248372
+          ],
+          [
+            117.456622,
+            -292.472944
+          ],
+          [
+            111.54213,
+            -301.697515
+          ],
+          [
+            105.627637,
+            -310.922087
+          ],
+          [
+            99.713144,
+            -320.146658
+          ],
+          [
+            93.798652,
+            -329.37123
+          ],
+          [
+            87.884159,
+            -338.595801
+          ],
+          [
+            81.969667,
+            -347.820372
+          ],
+          [
+            76.055174,
+            -357.044944
+          ],
+          [
+            70.140681,
+            -366.269515
+          ],
+          [
+            64.226189,
+            -375.494087
+          ],
+          [
+            58.311696,
+            -384.718658
+          ],
+          [
+            52.397204,
+            -393.94323
+          ],
+          [
+            46.482711,
+            -403.167801
+          ],
+          [
+            40.568218,
+            -412.392373
+          ],
+          [
+            34.653726,
+            -421.616944
+          ],
+          [
+            28.739233,
+            -430.841516
+          ],
+          [
+            22.824741,
+            -440.066087
+          ],
+          [
+            16.910248,
+            -449.290659
+          ],
+          [
+            10.995756,
+            -458.51523
+          ],
+          [
+            5.081263,
+            -467.739801
+          ],
+          [
+            -0.83323,
+            -476.964373
+          ],
+          [
+            -6.747722,
+            -486.188944
+          ],
+          [
+            -11.548047,
+            -493.675798
+          ]
+        ]
       }
     ],
     "orbs": [
       {
         "id": 77,
         "type": 0,
-        "vx": 179.99753,
-        "vy": 240.00186
+        "x": 33331,
+        "y": 30167,
+        "vx": -90.060064,
+        "vy": 60.033856
       }
     ],
     "orbTotal": 1,
-    "bonusRemaining": 10
+    "bonusRemaining": 9.9
   },
   {
     "kind": "snapshot",
-    "data": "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",
+    "data": "gigDAASmAgACBwCCAcS8wnw9dCwBoAT+CMIHfmsDBQUDBwMFAAAAAQAAAA==",
+    "tick": 21,
+    "rank": 2,
+    "total": 2,
+    "realPlayers": 1,
+    "snakes": [
+      {
+        "id": 7,
+        "name": "p",
+        "self": true,
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
+      },
+      {
+        "id": 300,
+        "name": "Ölaf",
+        "self": false,
+        "mass": 115,
+        "angle": 2.638295,
+        "head": [
+          161.5,
+          -72.75
+        ],
+        "points": [
+          [
+            170.917348,
+            -78.333776
+          ],
+          [
+            179.345635,
+            -85.308027
+          ],
+          [
+            186.723577,
+            -93.38348
+          ],
+          [
+            192.751512,
+            -102.513697
+          ],
+          [
+            197.401766,
+            -112.420703
+          ],
+          [
+            200.566471,
+            -122.900638
+          ],
+          [
+            202.018587,
+            -133.749646
+          ],
+          [
+            201.942747,
+            -144.687041
+          ],
+          [
+            200.156413,
+            -155.482273
+          ],
+          [
+            196.886256,
+            -165.921302
+          ],
+          [
+            192.127383,
+            -175.781092
+          ],
+          [
+            186.319192,
+            -185.071051
+          ],
+          [
+            180.404699,
+            -194.295623
+          ],
+          [
+            174.490207,
+            -203.520194
+          ],
+          [
+            168.575714,
+            -212.744766
+          ],
+          [
+            162.661222,
+            -221.969337
+          ],
+          [
+            156.746729,
+            -231.193909
+          ],
+          [
+            150.832236,
+            -240.41848
+          ],
+          [
+            144.917744,
+            -249.643051
+          ],
+          [
+            139.003251,
+            -258.867623
+          ],
+          [
+            133.088759,
+            -268.092194
+          ],
+          [
+            127.174266,
+            -277.316766
+          ],
+          [
+            121.259773,
+            -286.541337
+          ],
+          [
+            115.345281,
+            -295.765909
+          ],
+          [
+            109.430788,
+            -304.99048
+          ],
+          [
+            103.516296,
+            -314.215052
+          ],
+          [
+            97.601803,
+            -323.439623
+          ],
+          [
+            91.687311,
+            -332.664195
+          ],
+          [
+            85.772818,
+            -341.888766
+          ],
+          [
+            79.858325,
+            -351.113338
+          ],
+          [
+            73.943833,
+            -360.337909
+          ],
+          [
+            68.02934,
+            -369.56248
+          ],
+          [
+            62.114848,
+            -378.787052
+          ],
+          [
+            56.200355,
+            -388.011623
+          ],
+          [
+            50.285862,
+            -397.236195
+          ],
+          [
+            44.37137,
+            -406.460766
+          ],
+          [
+            38.456877,
+            -415.685338
+          ],
+          [
+            32.542385,
+            -424.909909
+          ],
+          [
+            26.627892,
+            -434.134481
+          ],
+          [
+            20.7134,
+            -443.359052
+          ],
+          [
+            14.798907,
+            -452.583624
+          ],
+          [
+            8.884414,
+            -461.808195
+          ],
+          [
+            2.969922,
+            -471.032767
+          ],
+          [
+            -2.370244,
+            -479.361585
+          ]
+        ]
+      }
+    ],
+    "bonusRemaining": 9.8
+  },
+  {
+    "kind": "snapshot",
+    "data": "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",
+    "tick": 27,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -634,13 +2007,203 @@
         "id": 7,
         "name": "p",
         "self": true,
-        "points": 0
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
       },
       {
         "id": 300,
         "name": "Ölaf",
         "self": false,
-        "points": 1
+        "seed": true,
+        "mass": 115,
+        "angle": 3.128314,
+        "head": [
+          126.75,
+          -65
+        ],
+        "points": [
+          [
+            137.6698,
+            -65.700721
+          ],
+          [
+            148.343876,
+            -67.856662
+          ],
+          [
+            158.672514,
+            -71.502064
+          ],
+          [
+            168.118664,
+            -76.912443
+          ],
+          [
+            177.084612,
+            -83.157688
+          ],
+          [
+            184.361435,
+            -91.344114
+          ],
+          [
+            190.771311,
+            -100.141802
+          ],
+          [
+            196.037904,
+            -109.745589
+          ],
+          [
+            199.229458,
+            -120.170116
+          ],
+          [
+            201.550978,
+            -130.835223
+          ],
+          [
+            201.855113,
+            -141.784069
+          ],
+          [
+            200.571718,
+            -152.554429
+          ],
+          [
+            197.843954,
+            -163.162399
+          ],
+          [
+            193.219292,
+            -173.061416
+          ],
+          [
+            188.075719,
+            -182.718659
+          ],
+          [
+            182.158643,
+            -191.935922
+          ],
+          [
+            176.241567,
+            -201.153185
+          ],
+          [
+            170.324492,
+            -210.370448
+          ],
+          [
+            164.407416,
+            -219.587711
+          ],
+          [
+            158.49034,
+            -228.804974
+          ],
+          [
+            152.573264,
+            -238.022237
+          ],
+          [
+            146.656188,
+            -247.2395
+          ],
+          [
+            140.739112,
+            -256.456764
+          ],
+          [
+            134.822036,
+            -265.674027
+          ],
+          [
+            128.904961,
+            -274.89129
+          ],
+          [
+            122.987885,
+            -284.108553
+          ],
+          [
+            117.070809,
+            -293.325816
+          ],
+          [
+            111.153733,
+            -302.543079
+          ],
+          [
+            105.236657,
+            -311.760342
+          ],
+          [
+            99.319581,
+            -320.977605
+          ],
+          [
+            93.402506,
+            -330.194869
+          ],
+          [
+            87.48543,
+            -339.412132
+          ],
+          [
+            81.568354,
+            -348.629395
+          ],
+          [
+            75.651278,
+            -357.846658
+          ],
+          [
+            69.734202,
+            -367.063921
+          ],
+          [
+            63.817126,
+            -376.281184
+          ],
+          [
+            57.90005,
+            -385.498447
+          ],
+          [
+            51.982975,
+            -394.71571
+          ],
+          [
+            46.065899,
+            -403.932973
+          ],
+          [
+            40.148823,
+            -413.150237
+          ],
+          [
+            34.231747,
+            -422.3675
+          ],
+          [
+            28.314671,
+            -431.584763
+          ],
+          [
+            22.397595,
+            -440.802026
+          ],
+          [
+            16.515021,
+            -449.965545
+          ]
+        ]
       }
     ],
     "adds": [
@@ -662,7 +2225,6 @@
       15,
       16,
       17,
-      18,
       19,
       20,
       21,
@@ -681,26 +2243,17 @@
       34,
       35,
       36,
-      37,
       38,
       39,
-      40,
-      41,
       42,
       43,
-      44,
-      45,
       46,
       47,
       48,
       49,
-      50,
-      51,
       52,
       53,
       54,
-      55,
-      56,
       57,
       58,
       59,
@@ -708,9 +2261,7 @@
       61,
       62,
       63,
-      64,
       65,
-      66,
       67,
       68,
       69,
@@ -723,7 +2274,6 @@
       76,
       77,
       78,
-      79,
       80,
       81,
       82,
@@ -739,13 +2289,10 @@
       92,
       93,
       94,
-      95,
       96,
       97,
-      98,
       99,
       100,
-      101,
       102,
       103,
       104,
@@ -758,7 +2305,6 @@
       111,
       112,
       113,
-      114,
       115,
       116,
       117,
@@ -767,14 +2313,10 @@
       120,
       121,
       122,
-      123,
-      124,
-      125,
       126,
       127,
       128,
       129,
-      130,
       131,
       132,
       133,
@@ -783,23 +2325,18 @@
       136,
       137,
       138,
-      139,
       140,
       141,
       142,
-      143,
       144,
       145,
       146,
       147,
-      148,
       149,
       150,
       151,
       152,
       153,
-      154,
-      155,
       156,
       157,
       158,
@@ -807,14 +2344,11 @@
       160,
       161,
       162,
-      163,
       164,
       165,
       166,
       167,
       168,
-      169,
-      170,
       171,
       172,
       173,
@@ -832,7 +2366,6 @@
       185,
       186,
       187,
-      188,
       189,
       190,
       191,
@@ -840,13 +2373,9 @@
       193,
       194,
       195,
-      196,
       197,
-      198,
       199,
       200,
-      201,
-      202,
       203,
       204,
       205,
@@ -856,21 +2385,14 @@
       209,
       210,
       211,
-      212,
-      213,
       214,
       215,
       216,
-      217,
       218,
       219,
       220,
       221,
-      222,
       223,
-      224,
-      225,
-      226,
       227,
       228,
       229,
@@ -881,61 +2403,43 @@
       234,
       235,
       236,
-      237,
       238,
       239,
       240,
       241,
-      242,
       243,
       244,
       245,
       246,
-      247,
       248,
       249,
       250,
-      251,
       252,
       253,
       254,
       255,
       256,
       257,
-      258,
       259,
       260,
       261,
       262,
-      263,
-      264,
       265,
       266,
       267,
-      268,
-      269,
-      270,
-      271,
       272,
       273,
-      274,
       275,
-      276,
       277,
       278,
-      279,
-      280,
-      281,
       282,
       283,
       284,
       285,
       286,
       287,
-      288,
       289,
       290,
-      291,
       292,
       293,
       294,
@@ -957,16 +2461,13 @@
       310,
       311,
       312,
-      313,
       314,
       315,
       316,
       317,
       318,
-      319,
       320,
       321,
-      322,
       323,
       324,
       325,
@@ -978,23 +2479,19 @@
       331,
       332,
       333,
-      334,
       335,
       336,
       337,
       338,
       339,
-      340,
       341,
       342,
       343,
       344,
-      345,
       346,
       347,
       348,
       349,
-      350,
       351,
       352,
       353,
@@ -1003,20 +2500,14 @@
       356,
       357,
       358,
-      359,
       360,
       361,
-      362,
-      363,
       364,
       365,
       366,
-      367,
       368,
-      369,
       370,
       371,
-      372,
       373,
       374,
       375,
@@ -1025,12 +2516,7 @@
       378,
       379,
       380,
-      381,
-      382,
-      383,
       384,
-      385,
-      386,
       387,
       388,
       389,
@@ -1038,128 +2524,18 @@
       391,
       392,
       393,
-      394,
       395,
       396,
       397,
       398,
       399
     ],
-    "orbs": [
-      {
-        "id": 77,
-        "type": 0,
-        "vx": 179.99753,
-        "vy": 240.00186
-      }
-    ],
-    "orbTotal": 1,
-    "bonusRemaining": 10
+    "bonusRemaining": 9.6
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAwAACBBAAAgQQIAAgABAAACAAcAAACiAQAA8EHCfD10xLwALAEAAIAAAAC0QheKYHa+KAGxK8tDAAAAAAAAAQBNAAAAj4HXdQDIJf8BAA==",
-    "rank": 2,
-    "total": 2,
-    "realPlayers": 1,
-    "snakes": [
-      {
-        "id": 7,
-        "name": "p",
-        "self": true,
-        "invisible": true,
-        "points": 0
-      },
-      {
-        "id": 300,
-        "name": "Ölaf",
-        "self": false,
-        "points": 1
-      }
-    ],
-    "orbs": [
-      {
-        "id": 77,
-        "type": 0,
-        "vx": 179.99753,
-        "vy": 240.00186
-      }
-    ],
-    "orbTotal": 1,
-    "bonusRemaining": 10,
-    "invisRemaining": 10
-  },
-  {
-    "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RBwAACBBAAAgQQAAIEECAAIAAQAAAgAHAAAAogEAAPBBwnw9dMS8ACwBAACAAAAAtEIXimB2vigBsSvLQwAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
-    "rank": 2,
-    "total": 2,
-    "realPlayers": 1,
-    "snakes": [
-      {
-        "id": 7,
-        "name": "p",
-        "self": true,
-        "invisible": true,
-        "points": 0
-      },
-      {
-        "id": 300,
-        "name": "Ölaf",
-        "self": false,
-        "points": 1
-      }
-    ],
-    "orbs": [
-      {
-        "id": 77,
-        "type": 0,
-        "vx": 179.99753,
-        "vy": 240.00186
-      }
-    ],
-    "orbTotal": 1,
-    "bonusRemaining": 10,
-    "invisRemaining": 10,
-    "zoomRemaining": 10
-  },
-  {
-    "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RCwAACBBAAAgQQAAIEECAAIAAQAAAgAHAAAAogEAAPBBwnw9dMS8ACwBAACAAAAAtEIXimB2vigBsSvLQwAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
-    "rank": 2,
-    "total": 2,
-    "realPlayers": 1,
-    "snakes": [
-      {
-        "id": 7,
-        "name": "p",
-        "self": true,
-        "invisible": true,
-        "points": 0
-      },
-      {
-        "id": 300,
-        "name": "Ölaf",
-        "self": false,
-        "points": 1
-      }
-    ],
-    "orbs": [
-      {
-        "id": 77,
-        "type": 0,
-        "vx": 179.99753,
-        "vy": 240.00186
-      }
-    ],
-    "orbTotal": 1,
-    "bonusRemaining": 10,
-    "invisRemaining": 10,
-    "antiZoomRemaining": 10
-  },
-  {
-    "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RGwAACBBAAAgQQAAIEEAACBBAgACAAEAAAIABwAAAKIDAADwQcJ8PXTEvAAsAQAAgAAAALRCF4pgdr4oAbEry0MAAAAAAAABAE0AAACPgdd1AMgl/wEA",
+    "data": "gggDANydAqkCqQKpAqkCAgcAghnEvMJ8PXQsAYAMcYkDAAkCBQAHThJkVyicBQMTInv7sAQDA1tZYJ4AAQG0fPOvAgQDEYLesQEEAZF1jLIAAwUbWFmaAwIBPX0+sgQCBCWCYbEHAgGDebiyBgMIj3APsAEBAvJ0n68DAg0PVSOaAgEQToE0rwMEA8h+168EBAOtfXGvBAQNpVX7mwYBCUF9ErEDAgGgfwuzBwQBEVXamQEBBZSBYLMFAQmVVhmdAAMEInh7sgABBW5Y+aADAQa2gPGwBAQBq2/YrwEECFt38LADBAZ6eraxBwMBhm8jsAYEEqBYp6AGAgibcuevAAICpFfbnQMCA72DBLMFAgFMd2GyAwEKKFecmgMCAdFYc58FAwQQdoavBAIFUVT5mgQCAo18fa8EBAH7fN2vAwMBdFSnmwAEC219xrEAAQW9cEywAQEFhlUtmgABBKVzFq8GAgfbc5OwBgQFfHVFrwEDATB1UrIAAgQ2WLmcAwMBwnzcsAQEAY5VhZ0ABAHsU+yaBgQDdX2bswABAkN98bEDAgM3dbKxBwMB7FhvmwUDAVqyroEFBAcDfkmwBAMDYVbjnQEDFuxVkpwBAwbsfm+yBQIDtoCWsQEDDCyEGq8HAQY4VSCbBwIFcVfznwABBZ1X/ZkDBAl0VumaAgMDfnzMsQUEAVtZyJwBAQSQeK6yBAQCf3cPrwQDA1B7mbEHBAlPeCWvBAEBc3FWrwADAWxUwZkFBAJXgjmwAQMBz4LwsQMECDd8brMAAQAAAAAA",
+    "tick": 30,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -1170,32 +2546,295 @@
         "self": true,
         "invisible": true,
         "inverted": true,
-        "points": 0
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
       },
       {
         "id": 300,
         "name": "Ölaf",
         "self": false,
-        "points": 1
+        "invisible": true,
+        "mass": 115,
+        "angle": 3.373371,
+        "head": [
+          109,
+          -67.75
+        ],
+        "points": [
+          [
+            119.743537,
+            -65.649899
+          ],
+          [
+            130.666786,
+            -65.0816
+          ],
+          [
+            141.559844,
+            -66.155939
+          ],
+          [
+            152.037181,
+            -69.160182
+          ],
+          [
+            162.263958,
+            -73.009306
+          ],
+          [
+            171.377463,
+            -79.084975
+          ],
+          [
+            179.686652,
+            -86.084983
+          ],
+          [
+            186.963475,
+            -94.271409
+          ],
+          [
+            192.654534,
+            -103.575916
+          ],
+          [
+            197.477086,
+            -113.355334
+          ],
+          [
+            200.20485,
+            -123.963305
+          ],
+          [
+            201.659731,
+            -134.750302
+          ],
+          [
+            201.963865,
+            -145.699148
+          ],
+          [
+            199.596327,
+            -156.347618
+          ],
+          [
+            196.366102,
+            -166.767796
+          ],
+          [
+            191.46774,
+            -176.564519
+          ],
+          [
+            185.959896,
+            -186.01456
+          ],
+          [
+            180.04282,
+            -195.231823
+          ],
+          [
+            174.125745,
+            -204.449086
+          ],
+          [
+            168.208669,
+            -213.666349
+          ],
+          [
+            162.291593,
+            -222.883612
+          ],
+          [
+            156.374517,
+            -232.100875
+          ],
+          [
+            150.457441,
+            -241.318138
+          ],
+          [
+            144.540365,
+            -250.535401
+          ],
+          [
+            138.62329,
+            -259.752665
+          ],
+          [
+            132.706214,
+            -268.969928
+          ],
+          [
+            126.789138,
+            -278.187191
+          ],
+          [
+            120.872062,
+            -287.404454
+          ],
+          [
+            114.954986,
+            -296.621717
+          ],
+          [
+            109.03791,
+            -305.83898
+          ],
+          [
+            103.120834,
+            -315.056243
+          ],
+          [
+            97.203759,
+            -324.273506
+          ],
+          [
+            91.286683,
+            -333.490769
+          ],
+          [
+            85.369607,
+            -342.708033
+          ],
+          [
+            79.452531,
+            -351.925296
+          ],
+          [
+            73.535455,
+            -361.142559
+          ],
+          [
+            67.618379,
+            -370.359822
+          ],
+          [
+            61.701303,
+            -379.577085
+          ],
+          [
+            55.784228,
+            -388.794348
+          ],
+          [
+            49.867152,
+            -398.011611
+          ],
+          [
+            43.950076,
+            -407.228874
+          ],
+          [
+            38.033,
+            -416.446138
+          ],
+          [
+            32.115924,
+            -425.663401
+          ],
+          [
+            26.23335,
+            -434.826919
+          ]
+        ]
       }
     ],
-    "orbs": [
-      {
-        "id": 77,
-        "type": 0,
-        "vx": 179.99753,
-        "vy": 240.00186
-      }
+    "adds": [
+      18,
+      37,
+      40,
+      41,
+      44,
+      45,
+      50,
+      51,
+      55,
+      56,
+      64,
+      66,
+      79,
+      95,
+      98,
+      101,
+      114,
+      123,
+      124,
+      125,
+      130,
+      139,
+      143,
+      148,
+      154,
+      155,
+      163,
+      169,
+      170,
+      188,
+      196,
+      198,
+      201,
+      202,
+      212,
+      213,
+      217,
+      222,
+      224,
+      225,
+      226,
+      237,
+      242,
+      247,
+      251,
+      258,
+      263,
+      264,
+      268,
+      269,
+      270,
+      271,
+      274,
+      276,
+      279,
+      280,
+      281,
+      288,
+      291,
+      313,
+      319,
+      322,
+      334,
+      340,
+      345,
+      350,
+      359,
+      362,
+      363,
+      367,
+      369,
+      372,
+      381,
+      382,
+      383,
+      385,
+      386,
+      394
     ],
-    "orbTotal": 1,
-    "bonusRemaining": 10,
-    "invisRemaining": 10,
-    "antiZoomRemaining": 10,
-    "invertRemaining": 10
+    "bonusRemaining": 9.5,
+    "invisRemaining": 9.9,
+    "zoomRemaining": 9.9,
+    "invertRemaining": 9.9,
+    "magnetRemaining": 9.9
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6ROwAACBBAAAgQQAAIEEAACBBAAAgQQIAAgABAAACAAcAAACiAwAA8EHCfD10xLwALAEAAIAAAAC0QheKYHa+KAGxK8tDAAAAAAAAAQBNAAAAj4HXdQDIJf8BAA==",
+    "data": "gggDAOyaAqYCqQKmAqYCAgcAghnEvMJ8PXQsAYAMbJMDAgcEBQIHAAN6GxIAAAAA",
+    "tick": 33,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -1206,29 +2845,762 @@
         "self": true,
         "invisible": true,
         "inverted": true,
-        "points": 0
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
       },
       {
         "id": 300,
         "name": "Ölaf",
         "self": false,
-        "points": 1
+        "invisible": true,
+        "mass": 115,
+        "angle": 3.618332,
+        "head": [
+          92.375,
+          -74.625
+        ],
+        "points": [
+          [
+            102.302168,
+            -70.012749
+          ],
+          [
+            112.781742,
+            -66.864912
+          ],
+          [
+            123.60647,
+            -65.261961
+          ],
+          [
+            134.53759,
+            -65.334186
+          ],
+          [
+            145.370077,
+            -66.807086
+          ],
+          [
+            155.698715,
+            -70.452488
+          ],
+          [
+            165.494724,
+            -75.163149
+          ],
+          [
+            174.608228,
+            -81.238819
+          ],
+          [
+            182.266308,
+            -88.987096
+          ],
+          [
+            189.254965,
+            -97.376701
+          ],
+          [
+            194.521558,
+            -106.980488
+          ],
+          [
+            198.444087,
+            -117.115893
+          ],
+          [
+            201.17185,
+            -127.723863
+          ],
+          [
+            201.767547,
+            -138.631701
+          ],
+          [
+            201.35709,
+            -149.500206
+          ],
+          [
+            198.629326,
+            -160.108176
+          ],
+          [
+            194.629618,
+            -170.240765
+          ],
+          [
+            189.731256,
+            -180.037488
+          ],
+          [
+            183.862275,
+            -189.282108
+          ],
+          [
+            177.945199,
+            -198.499371
+          ],
+          [
+            172.028123,
+            -207.716634
+          ],
+          [
+            166.111047,
+            -216.933897
+          ],
+          [
+            160.193971,
+            -226.15116
+          ],
+          [
+            154.276895,
+            -235.368423
+          ],
+          [
+            148.359819,
+            -244.585687
+          ],
+          [
+            142.442744,
+            -253.80295
+          ],
+          [
+            136.525668,
+            -263.020213
+          ],
+          [
+            130.608592,
+            -272.237476
+          ],
+          [
+            124.691516,
+            -281.454739
+          ],
+          [
+            118.77444,
+            -290.672002
+          ],
+          [
+            112.857364,
+            -299.889265
+          ],
+          [
+            106.940289,
+            -309.106528
+          ],
+          [
+            101.023213,
+            -318.323792
+          ],
+          [
+            95.106137,
+            -327.541055
+          ],
+          [
+            89.189061,
+            -336.758318
+          ],
+          [
+            83.271985,
+            -345.975581
+          ],
+          [
+            77.354909,
+            -355.192844
+          ],
+          [
+            71.437833,
+            -364.410107
+          ],
+          [
+            65.520758,
+            -373.62737
+          ],
+          [
+            59.603682,
+            -382.844633
+          ],
+          [
+            53.686606,
+            -392.061896
+          ],
+          [
+            47.76953,
+            -401.27916
+          ],
+          [
+            41.852454,
+            -410.496423
+          ],
+          [
+            35.96988,
+            -419.659941
+          ]
+        ]
       }
     ],
-    "orbs": [
+    "removes": [
+      18,
+      37,
+      40,
+      41,
+      44,
+      45,
+      50,
+      51,
+      55,
+      56,
+      64,
+      66,
+      79,
+      95,
+      98,
+      101,
+      114,
+      123,
+      124,
+      125,
+      130,
+      139,
+      143,
+      148,
+      154,
+      155,
+      163,
+      169,
+      170,
+      188,
+      196,
+      198,
+      201,
+      202,
+      212,
+      213,
+      217,
+      222,
+      224,
+      225,
+      226,
+      237,
+      242,
+      247,
+      251,
+      258,
+      263,
+      264,
+      268,
+      269,
+      270,
+      271,
+      274,
+      276,
+      279,
+      280,
+      281,
+      288,
+      291,
+      313,
+      319,
+      322,
+      334,
+      340,
+      345,
+      350,
+      359,
+      362,
+      363,
+      367,
+      369,
+      372,
+      381,
+      382,
+      383,
+      385,
+      386,
+      394
+    ],
+    "bonusRemaining": 9.4,
+    "invisRemaining": 9.8,
+    "antiZoomRemaining": 9.9,
+    "invertRemaining": 9.8,
+    "magnetRemaining": 9.8
+  },
+  {
+    "kind": "snapshot",
+    "data": "gggAAOyaAqYCqQKmAqYCAgcAghnEvMJ8PXQsAYAMbJMAAZEDF6I9dAIKAAAAAAA=",
+    "tick": 33,
+    "rank": 2,
+    "total": 2,
+    "realPlayers": 1,
+    "snakes": [
       {
-        "id": 77,
-        "type": 0,
-        "vx": 179.99753,
-        "vy": 240.00186
+        "id": 7,
+        "name": "p",
+        "self": true,
+        "invisible": true,
+        "inverted": true,
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -60.755322,
+          -220.49897
+        ],
+        "points": []
+      },
+      {
+        "id": 300,
+        "name": "Ölaf",
+        "self": false,
+        "invisible": true,
+        "mass": 115,
+        "angle": 3.618332,
+        "head": [
+          92.375,
+          -74.625
+        ],
+        "points": [
+          [
+            102.302168,
+            -70.012749
+          ],
+          [
+            112.781742,
+            -66.864912
+          ],
+          [
+            123.60647,
+            -65.261961
+          ],
+          [
+            134.53759,
+            -65.334186
+          ],
+          [
+            145.370077,
+            -66.807086
+          ],
+          [
+            155.698715,
+            -70.452488
+          ],
+          [
+            165.494724,
+            -75.163149
+          ],
+          [
+            174.608228,
+            -81.238819
+          ],
+          [
+            182.266308,
+            -88.987096
+          ],
+          [
+            189.254965,
+            -97.376701
+          ],
+          [
+            194.521558,
+            -106.980488
+          ],
+          [
+            198.444087,
+            -117.115893
+          ],
+          [
+            201.17185,
+            -127.723863
+          ],
+          [
+            201.767547,
+            -138.631701
+          ],
+          [
+            201.35709,
+            -149.500206
+          ],
+          [
+            198.629326,
+            -160.108176
+          ],
+          [
+            194.629618,
+            -170.240765
+          ],
+          [
+            189.731256,
+            -180.037488
+          ],
+          [
+            183.862275,
+            -189.282108
+          ],
+          [
+            177.945199,
+            -198.499371
+          ],
+          [
+            172.028123,
+            -207.716634
+          ],
+          [
+            166.111047,
+            -216.933897
+          ],
+          [
+            160.193971,
+            -226.15116
+          ],
+          [
+            154.276895,
+            -235.368423
+          ],
+          [
+            148.359819,
+            -244.585687
+          ],
+          [
+            142.442744,
+            -253.80295
+          ],
+          [
+            136.525668,
+            -263.020213
+          ],
+          [
+            130.608592,
+            -272.237476
+          ],
+          [
+            124.691516,
+            -281.454739
+          ],
+          [
+            118.77444,
+            -290.672002
+          ],
+          [
+            112.857364,
+            -299.889265
+          ],
+          [
+            106.940289,
+            -309.106528
+          ],
+          [
+            101.023213,
+            -318.323792
+          ],
+          [
+            95.106137,
+            -327.541055
+          ],
+          [
+            89.189061,
+            -336.758318
+          ],
+          [
+            83.271985,
+            -345.975581
+          ],
+          [
+            77.354909,
+            -355.192844
+          ],
+          [
+            71.437833,
+            -364.410107
+          ],
+          [
+            65.520758,
+            -373.62737
+          ],
+          [
+            59.603682,
+            -382.844633
+          ],
+          [
+            53.686606,
+            -392.061896
+          ],
+          [
+            47.76953,
+            -401.27916
+          ],
+          [
+            41.852454,
+            -410.496423
+          ],
+          [
+            35.96988,
+            -419.659941
+          ]
+        ]
       }
     ],
-    "orbTotal": 1,
-    "bonusRemaining": 10,
-    "invisRemaining": 10,
-    "antiZoomRemaining": 10,
-    "invertRemaining": 10,
-    "magnetRemaining": 10
+    "adds": [
+      401
+    ],
+    "bonusRemaining": 9.4,
+    "invisRemaining": 9.8,
+    "antiZoomRemaining": 9.9,
+    "invertRemaining": 9.8,
+    "magnetRemaining": 9.8
+  },
+  {
+    "kind": "snapshot",
+    "data": "gggAAMyaAqYCpgKmAgEHAIIZxLzCTD10GxJkVyicBQMWW1lgngABChtYWZoDAh0PVSOaAgEjpVX7mwYBCxFV2pkBAQ6VVhmdAAMJblj5oAMBKKBYp6AGAgqkV9udAwIOKFecmgMCAdFYc58FAwlRVPmaBAIEdFSnmwAEFYZVLZoAARU2WLmcAwMCjlWFnQAEAexT7JoGBAnsWG+bBQMLYVbjnQEDFuxVkpwBAxs4VSCbBwIFcVfznwABBZ1X/ZkDBAl0VumaAgMEW1nInAEBFGxUwZkFBANZICAAAAAA",
+    "tick": 33,
+    "rank": 2,
+    "total": 2,
+    "realPlayers": 1,
+    "snakes": [
+      {
+        "id": 7,
+        "name": "p",
+        "self": true,
+        "invisible": true,
+        "inverted": true,
+        "mass": 30,
+        "angle": 4.633076,
+        "head": [
+          -960.769055,
+          -220.49897
+        ],
+        "points": []
+      }
+    ],
+    "adds": [
+      18,
+      40,
+      50,
+      79,
+      114,
+      125,
+      139,
+      148,
+      188,
+      198,
+      212,
+      213,
+      222,
+      226,
+      247,
+      268,
+      270,
+      271,
+      280,
+      291,
+      313,
+      340,
+      345,
+      350,
+      359,
+      363,
+      383
+    ],
+    "removes": [
+      2,
+      11,
+      13,
+      16,
+      17,
+      19,
+      20,
+      25,
+      27,
+      28,
+      31,
+      32,
+      33,
+      34,
+      38,
+      39,
+      47,
+      57,
+      58,
+      59,
+      61,
+      62,
+      67,
+      68,
+      71,
+      75,
+      76,
+      82,
+      83,
+      84,
+      85,
+      86,
+      90,
+      92,
+      94,
+      97,
+      102,
+      107,
+      108,
+      109,
+      113,
+      116,
+      118,
+      120,
+      126,
+      131,
+      132,
+      133,
+      134,
+      135,
+      136,
+      137,
+      146,
+      147,
+      149,
+      150,
+      152,
+      156,
+      160,
+      165,
+      167,
+      171,
+      174,
+      175,
+      177,
+      179,
+      180,
+      183,
+      184,
+      185,
+      189,
+      191,
+      197,
+      199,
+      205,
+      206,
+      207,
+      210,
+      227,
+      228,
+      229,
+      231,
+      232,
+      235,
+      239,
+      240,
+      241,
+      244,
+      246,
+      249,
+      252,
+      259,
+      261,
+      265,
+      273,
+      278,
+      282,
+      284,
+      286,
+      287,
+      289,
+      290,
+      292,
+      296,
+      298,
+      302,
+      305,
+      307,
+      308,
+      312,
+      314,
+      315,
+      326,
+      330,
+      331,
+      332,
+      335,
+      337,
+      342,
+      347,
+      352,
+      355,
+      356,
+      357,
+      360,
+      365,
+      370,
+      371,
+      374,
+      376,
+      377,
+      378,
+      379,
+      391,
+      392,
+      395,
+      396,
+      397,
+      398,
+      401
+    ],
+    "bonusRemaining": 9.4,
+    "invisRemaining": 9.8,
+    "invertRemaining": 9.8,
+    "magnetRemaining": 9.8
+  },
+  {
+    "kind": "leaderboard",
+    "data": "gwIsAQP+CAXDlmxhZgcAAawCwkw9dAFw",
+    "entries": [
+      {
+        "id": 300,
+        "score": 1150,
+        "hidden": true,
+        "name": "Ölaf"
+      },
+      {
+        "id": 7,
+        "score": 300,
+        "x": 19650,
+        "y": 29757,
+        "name": "p"
+      }
+    ]
+  },
+  {
+    "kind": "leaderboard",
+    "data": "gwIsAQL+CAcAAKwCwkw9dA==",
+    "entries": [
+      {
+        "id": 300,
+        "score": 1150,
+        "hidden": true,
+        "name": "Ölaf"
+      },
+      {
+        "id": 7,
+        "score": 300,
+        "x": 19650,
+        "y": 29757,
+        "name": "p"
+      }
+    ]
+  },
+  {
+    "kind": "death",
+    "data": "hAcALAHSBAAA0AcAAAEFw5ZsYWYD",
+    "victimId": 7,
+    "killerId": 300,
+    "score": 1234,
+    "name": "Ölaf"
+  },
+  {
+    "kind": "remoteDeath",
+    "data": "hywB",
+    "snakeId": 300
   },
   {
     "kind": "orbBoom",
@@ -1239,7 +3611,7 @@
   },
   {
     "kind": "orbReverse",
-    "data": "iQcAAAAAAEhBAADowJqZGUAAAIA/",
+    "data": "iQcAAABIQQAA6MCamRlAAACAPw==",
     "x": 12.5,
     "y": -7.25,
     "angle": 2.4,

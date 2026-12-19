@@ -36,150 +36,36 @@ func (c *flakyConn) TrySend(msg []byte) bool {
 	return c.fakeConn.TrySend(msg)
 }
 
-type decodedSnake struct {
-	id       uint32
-	flags    uint16
-	name     string
-	identity bool
-	emote    uint8
-	hasEmote bool
-	points   int
-}
-
-type decodedOrb struct {
-	id  uint32
-	x   uint16
-	y   uint16
-	typ uint8
-	vx  float64
-	vy  float64
-}
-
-type decodedSnapshot struct {
-	flags             uint8
-	rank              uint16
-	total             uint16
-	realPlayers       uint16
-	bonusRemaining    float32
-	invisRemaining    float32
-	zoomRemaining     float32
-	antiZoomRemaining float32
-	invertRemaining   float32
-	magnetRemaining   float32
-	snakes            []decodedSnake
-	adds              []uint32
-	addValues         map[uint32]uint16
-	removes           []uint32
-	updates           []foodRef
-	orbs              []decodedOrb
-	orbTotal          uint16
-}
-
-func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
-	t.Helper()
-	if len(msg) == 0 || msg[0] != protocol.MsgSnapshot {
-		t.Fatalf("not a snapshot: %v", msg[:min(len(msg), 4)])
-	}
-	r := &protocol.Reader{B: msg, Off: 1}
-	r.U32()
-	r.U32()
-	r.F32()
-	timerMask := r.U8()
-	var timers [8]float32
-	for i := range timers {
-		if timerMask&(1<<uint(i)) != 0 {
-			timers[i] = r.F32()
-		}
-	}
-	var out decodedSnapshot
-	out.bonusRemaining = timers[2]
-	out.invisRemaining = timers[3]
-	out.zoomRemaining = timers[4]
-	out.antiZoomRemaining = timers[5]
-	out.invertRemaining = timers[6]
-	out.magnetRemaining = timers[7]
-	out.rank = r.U16()
-	out.total = r.U16()
-	out.realPlayers = r.U16()
-	out.flags = r.U8()
-	n := int(r.U16())
-	for i := 0; i < n; i++ {
-		var s decodedSnake
-		s.id = r.U32()
-		s.flags = r.U16()
-		if s.flags&protocol.FlagIdentity != 0 {
-			s.identity = true
-			r.U8()
-			s.name = r.Str()
-		}
-		if s.flags&protocol.FlagEmote != 0 {
-			s.hasEmote = true
-			s.emote = r.U8()
-		}
-		r.F32()
-		hx := r.U16()
-		hy := r.U16()
-		r.U16() // angle
-		s.points = int(r.Uvarint())
-		prevX, prevY := int32(hx), int32(hy)
-		for p := 0; p < s.points; p++ {
-			prevX += r.SignedVarint()
-			prevY += r.SignedVarint()
-		}
-		out.snakes = append(out.snakes, s)
-	}
-	adds := int(r.U16())
-	out.addValues = make(map[uint32]uint16, adds)
-	prevFoodID := uint32(0)
-	for i := 0; i < adds; i++ {
-		prevFoodID += uint32(r.Uvarint())
-		id := prevFoodID
-		out.adds = append(out.adds, id)
-		r.U16()
-		r.U16()
-		r.U8()
-		out.addValues[id] = uint16(r.Uvarint())
-	}
-	rem := int(r.U16())
-	prevFoodID = 0
-	for i := 0; i < rem; i++ {
-		prevFoodID += uint32(r.Uvarint())
-		out.removes = append(out.removes, prevFoodID)
-	}
-	ups := int(r.U16())
-	for i := 0; i < ups; i++ {
-		out.updates = append(out.updates, foodRef{id: r.U32(), value: r.U16()})
-	}
-	orbCount := int(r.U16())
-	for i := 0; i < orbCount; i++ {
-		o := decodedOrb{id: r.U32(), x: r.U16(), y: r.U16(), typ: r.U8()}
-		angle := protocol.DequantizeAngle(r.U16())
-		speed := float64(r.U8()) / 255 * orbSpeedMax
-		o.vx = math.Cos(angle) * speed
-		o.vy = math.Sin(angle) * speed
-		out.orbs = append(out.orbs, o)
-	}
-	out.orbTotal = r.U16()
-	if r.Remaining() != 0 {
-		t.Fatalf("snapshot has %d trailing bytes", r.Remaining())
-	}
-	return out
-}
-
+// lastSnapshot decodes everything c received (snapshots are deltas against
+// the previous ones) and returns the newest snapshot.
 func lastSnapshot(t *testing.T, c *fakeConn) decodedSnapshot {
 	t.Helper()
-	for i := len(c.msgs) - 1; i >= 0; i-- {
-		if c.msgs[i][0] == protocol.MsgSnapshot {
-			return decodeSnapshot(t, c.msgs[i])
-		}
+	_, snaps := decodeConn(t, testConfig(), c.msgs)
+	if len(snaps) == 0 {
+		t.Fatal("no snapshot received")
 	}
-	t.Fatal("no snapshot received")
-	return decodedSnapshot{}
+	return snaps[len(snaps)-1]
 }
 
 func joinPlayer(a *Arena, id, profile uint32, conn Conn) *Player {
 	a.handleJoin(Event{Type: EventJoin, ID: id, ProfileID: profile, Name: "p", Conn: conn, Input: &InputSlot{}})
+	flushGreets(a)
 	return a.players[id]
+}
+
+// flushGreets sends the snapshots that join/respawn queue for the next
+// snapshot phase, as that phase would, without advancing the tick.
+func flushGreets(a *Arena) {
+	if a.ranksDirty {
+		a.updateRanks()
+	}
+	a.aliveHumans = a.aliveHumanCount()
+	for _, p := range a.players {
+		if p.greetPending && p.Conn != nil {
+			a.sendSnapshot(p)
+		}
+	}
+	a.greetsPending = false
 }
 
 // ---- S1 / L9: food magnet ----
@@ -273,6 +159,7 @@ func TestSnapshotRankAndTotalIncludeBots(t *testing.T) {
 	a.snakes[2].Mass = 100
 	bot.Mass = 200
 	a.updateRanks()
+	a.aliveHumans = a.aliveHumanCount()
 	a.sendSnapshot(a.players[1])
 	snap := lastSnapshot(t, conn)
 	if snap.rank != 3 || snap.total != 3 {
@@ -587,12 +474,21 @@ func TestFoodSyncMatchesWorldAndRecoversFromDrops(t *testing.T) {
 	conn := &flakyConn{}
 	p := joinPlayer(a, 1, 0, conn)
 	client := map[uint32]bool{}
+	dec := newWireDecoder(a.cfg)
 	apply := func() {
 		for _, msg := range conn.msgs {
+			if msg[0] == protocol.MsgWelcome {
+				if err := dec.welcome(msg); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if msg[0] != protocol.MsgSnapshot {
 				continue
 			}
-			snap := decodeSnapshot(t, msg)
+			snap, err := dec.decode(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if snap.flags&protocol.SnapFoodReset != 0 {
 				clear(client)
 			}
@@ -672,13 +568,8 @@ func TestParallelSnapshotsManyPlayers(t *testing.T) {
 	if a.snapshotsSent < 300*3 {
 		t.Fatalf("snapshots sent = %d", a.snapshotsSent)
 	}
-	for i, c := range conns {
-		for _, m := range c.msgs {
-			if m[0] == protocol.MsgSnapshot {
-				decodeSnapshot(t, m)
-			}
-		}
-		_ = i
+	for _, c := range conns {
+		decodeConn(t, cfg, c.msgs)
 	}
 }
 

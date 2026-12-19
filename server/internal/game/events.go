@@ -109,7 +109,7 @@ func (a *Arena) newPlayer(e Event) *Player {
 		eatTokens:      a.cfg.EatRatePerSec,
 		eatRefillAt:    a.tick,
 		foodSubs:       make(map[int32]*foodSub, 64),
-		known:          make(map[uint32]knownSnake, 64),
+		known:          make(map[uint16]knownSnake, 64),
 	}
 }
 
@@ -174,8 +174,7 @@ func (a *Arena) handleJoin(e Event) {
 	}
 	a.lastHumanTick = a.tick
 	a.joins++
-	a.updateRanks()
-	a.aliveHumans = a.aliveHumanCount()
+	a.ranksDirty = true
 	a.greet(p, s)
 }
 
@@ -186,7 +185,9 @@ func (a *Arena) resumePlayer(old *Player, e Event) {
 	s := a.snakes[old.ID]
 	delete(a.snakes, old.ID)
 	delete(a.players, old.ID)
+	a.freeNetID(old.ID)
 	s.ID = e.ID
+	s.netID = a.netID(e.ID)
 	s.ident = a.nextIdent()
 	a.snakes[e.ID] = s // same object stays in a.order at its slot
 
@@ -195,7 +196,7 @@ func (a *Arena) resumePlayer(old *Player, e Event) {
 	p.Skin = s.Skin
 	p.Alive = true
 	p.BestScore = max(old.BestScore, e.BestScore)
-	p.InputAngle = s.TargetAngle
+	p.InputAngle = a.steerAngle(s, s.TargetAngle)
 	p.LastRespawnTick = old.LastRespawnTick
 	a.players[e.ID] = p
 	a.activeProfiles[e.ProfileID] = e.ID
@@ -211,11 +212,11 @@ func (a *Arena) greet(p *Player, s *Snake) {
 		conn.Close()
 		return
 	}
-	// Send one snapshot immediately so the client has something to render.
-	if !a.sendSnapshot(p) {
-		a.disconnectPlayer(p)
-		conn.Close()
-	}
+	// The first snapshot goes out with this tick's parallel snapshot phase
+	// (or the next tick's, for events handled between ticks) instead of being
+	// encoded here on the arena goroutine.
+	p.greetPending = true
+	a.greetsPending = true
 }
 
 func (a *Arena) dropPlayer(id uint32) {
@@ -223,6 +224,9 @@ func (a *Arena) dropPlayer(id uint32) {
 		if a.activeProfiles[p.ProfileID] == id {
 			delete(a.activeProfiles, p.ProfileID)
 		}
+	}
+	if _, ok := a.players[id]; ok {
+		a.freeNetID(id)
 	}
 	delete(a.players, id)
 	a.removeSnake(id)
@@ -310,11 +314,8 @@ func (a *Arena) handleRespawn(e Event) {
 	p.LastRespawnTick = a.tick
 	a.addSnake(s)
 	a.lastHumanTick = a.tick
-	a.updateRanks()
-	a.aliveHumans = a.aliveHumanCount()
-	if !a.sendSnapshot(p) {
-		conn := p.Conn
-		a.disconnectPlayer(p)
-		conn.Close()
-	}
+	a.ranksDirty = true
+	// The respawn snapshot is sent in the snapshot phase (see greet).
+	p.greetPending = true
+	a.greetsPending = true
 }

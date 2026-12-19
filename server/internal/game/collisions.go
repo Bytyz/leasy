@@ -17,6 +17,7 @@ type collisionScratch struct {
 	clusterWinner map[uint32]uint32
 	stack         []uint32
 	members       []uint32
+	starts        []uint32
 }
 
 type bodyHit struct {
@@ -58,14 +59,17 @@ type deathScratch struct {
 	killerNames    map[uint32]string
 	killerProfiles map[uint32]uint32
 	killerSkins    map[uint32]uint8
+	killerNets     map[uint32]uint16
 	ranks          map[uint32]uint8
 	board          []*Snake
+	victims        []uint32
 }
 
 func newDeathScratch() deathScratch {
 	return deathScratch{
 		killerNames:    make(map[uint32]string, 16),
 		killerProfiles: make(map[uint32]uint32, 16),
+		killerNets:     make(map[uint32]uint16, 16),
 		killerSkins:    make(map[uint32]uint8, 16),
 		ranks:          make(map[uint32]uint8, 16),
 		board:          make([]*Snake, 0, 1024),
@@ -78,24 +82,26 @@ const maxBodyRadius = 80
 func (a *Arena) detectCollisions() {
 	c := &a.col
 	c.reset()
+	a.refreshSlotRadii()
 
 	for _, s := range a.order {
 		if s.removed || a.tick < s.ProtectUntil {
 			continue
 		}
-		headR := s.Radius(a.cfg)
+		headR := a.radiusOf(s)
 		dirX, dirY := math.Cos(s.Angle), math.Sin(s.Angle)
 		items := a.segGrid.query(s.Head.X, s.Head.Y, headR+maxBodyRadius+4, a.segScratch)
 		a.segScratch = items[:0]
-		for _, e := range items {
+		for i := range items {
+			e := &items[i]
 			if e.SnakeID == s.ID {
 				continue
 			}
-			other := a.snakes[e.SnakeID]
+			other := a.entrySnake(e)
 			if other == nil || a.tick < other.ProtectUntil {
 				continue
 			}
-			depth := headR + other.Radius(a.cfg) - e.Dist
+			depth := headR + a.radiusOf(other) - e.Dist
 			if depth <= 0 {
 				continue
 			}
@@ -147,8 +153,15 @@ func (a *Arena) detectCollisions() {
 				}
 			}
 		}
+		// Visit clusters in ID order: duels draw from the arena RNG, so map
+		// iteration order would make seeded runs irreproducible.
+		c.starts = c.starts[:0]
+		for id := range c.adj {
+			c.starts = append(c.starts, id)
+		}
+		slices.Sort(c.starts)
 		clusterIndex := 0
-		for start := range c.adj {
+		for _, start := range c.starts {
 			if c.visited[start] {
 				continue
 			}
@@ -326,6 +339,7 @@ func (a *Arena) applyDeaths() {
 	clear(ds.killerNames)
 	clear(ds.killerProfiles)
 	clear(ds.killerSkins)
+	clear(ds.killerNets)
 	clear(ds.ranks)
 
 	for _, killerID := range a.deaths {
@@ -335,6 +349,9 @@ func (a *Arena) applyDeaths() {
 		if k := a.snakes[killerID]; k != nil {
 			ds.killerNames[killerID] = k.Name
 			ds.killerSkins[killerID] = k.Skin
+			ds.killerNets[killerID] = a.snakeNetID(k)
+		} else if id, ok := a.netIDs.owner[killerID]; ok {
+			ds.killerNets[killerID] = id
 		}
 		if kp := a.players[killerID]; kp != nil {
 			ds.killerProfiles[killerID] = kp.ProfileID
@@ -365,7 +382,14 @@ func (a *Arena) applyDeaths() {
 		ds.ranks[victimID] = rank
 	}
 
-	for victimID, killerID := range a.deaths {
+	// Process victims in ID order (corpse food draws from the arena RNG).
+	ds.victims = ds.victims[:0]
+	for victimID := range a.deaths {
+		ds.victims = append(ds.victims, victimID)
+	}
+	slices.Sort(ds.victims)
+	for _, victimID := range ds.victims {
+		killerID := a.deaths[victimID]
 		s := a.snakes[victimID]
 		if s == nil {
 			continue
@@ -397,7 +421,7 @@ func (a *Arena) applyDeaths() {
 				continue
 			}
 			if popMsg == nil {
-				popMsg = a.encodeRemoteDeath(victimID)
+				popMsg = a.encodeRemoteDeath(a.snakeNetID(s))
 			}
 			viewer.Conn.TrySend(popMsg)
 		}
@@ -432,7 +456,7 @@ func (a *Arena) applyDeaths() {
 				best = score
 			}
 			if p.Conn != nil {
-				msg := a.encodeDeath(victimID, killerID, score, best, newRecord, killerLabel, ds.ranks[victimID])
+				msg := a.encodeDeath(a.snakeNetID(s), ds.killerNets[killerID], score, best, newRecord, killerLabel, ds.ranks[victimID])
 				if !p.Conn.TrySend(msg) {
 					conn := p.Conn
 					a.disconnectPlayer(p)
@@ -544,7 +568,13 @@ func (a *Arena) spawnCorpseFood(s *Snake) {
 	// Distribute drops evenly by arc length along the whole body (including a
 	// half-step inset at both ends), instead of random jitter that can clump
 	// pellets or leave gaps.
-	cum := make([]float64, n)
+	cum := a.corpseCum[:0]
+	if cap(cum) < n {
+		cum = make([]float64, 0, max(n, 256))
+	}
+	cum = cum[:n]
+	a.corpseCum = cum
+	cum[0] = 0
 	for i := 1; i < n; i++ {
 		cum[i] = cum[i-1] + math.Hypot(s.Segments[i].X-s.Segments[i-1].X, s.Segments[i].Y-s.Segments[i-1].Y)
 	}

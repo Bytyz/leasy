@@ -1,0 +1,174 @@
+package game
+
+import (
+	"math"
+	"slices"
+)
+
+// rebuildOrder refreshes the ID-sorted snake list and every snake's slot.
+func (a *Arena) rebuildOrder() {
+	a.order = a.order[:0]
+	for _, s := range a.snakes {
+		a.order = append(a.order, s)
+	}
+	slices.SortFunc(a.order, func(x, y *Snake) int {
+		switch {
+		case x.ID < y.ID:
+			return -1
+		case x.ID > y.ID:
+			return 1
+		}
+		return 0
+	})
+	for i, s := range a.order {
+		s.slot = int32(i)
+		s.removed = false
+	}
+}
+
+// updateRanks assigns each alive snake its 1-based place by mass among all
+// alive snakes (humans + bots) for the HUD rank and snapshot header.
+func (a *Arena) updateRanks() {
+	a.ranksDirty = false
+	a.ranksTick = a.tick
+	a.rankScratch = a.rankScratch[:0]
+	for _, s := range a.order {
+		if s.removed || a.snakes[s.ID] != s {
+			s.Rank = 0
+			continue
+		}
+		a.rankScratch = append(a.rankScratch, s)
+	}
+	slices.SortStableFunc(a.rankScratch, func(x, y *Snake) int {
+		switch {
+		case x.Mass > y.Mass:
+			return -1
+		case x.Mass < y.Mass:
+			return 1
+		}
+		return 0
+	})
+	for i, s := range a.rankScratch {
+		s.Rank = uint16(i + 1)
+	}
+	a.aliveCount = len(a.rankScratch)
+}
+
+// addSnake registers a new snake mid-tick: it becomes visible to lookups,
+// the spatial index and the current order immediately.
+func (a *Arena) addSnake(s *Snake) {
+	s.netID = a.netID(s.ID)
+	a.snakes[s.ID] = s
+	s.removed = false
+	s.slot = int32(len(a.order))
+	a.order = append(a.order, s)
+	a.indexSnake(s)
+}
+
+// removeSnake deletes a snake; stale order/grid entries are skipped until the
+// next rebuild.
+// entrySnake resolves a grid entry to its live snake through the slot index
+// stored at indexing time (a slice access instead of a map lookup). It falls
+// back to the map when the slot no longer matches, e.g. after a removal.
+func (a *Arena) entrySnake(e *segEntry) *Snake {
+	if i := int(e.Slot); i >= 0 && i < len(a.order) {
+		if s := a.order[i]; s.ID == e.SnakeID && !s.removed {
+			return s
+		}
+	}
+	return a.snakes[e.SnakeID]
+}
+
+// refreshSlotRadii caches Radius for every snake in a.order (by slot) so the
+// collision passes compute it once per snake instead of once per grid entry.
+// Masses do not change during the collision/orb-hit phase.
+func (a *Arena) refreshSlotRadii() {
+	if cap(a.slotRadius) < len(a.order) {
+		a.slotRadius = make([]float64, len(a.order), len(a.order)*2)
+	}
+	a.slotRadius = a.slotRadius[:len(a.order)]
+	for i, s := range a.order {
+		a.slotRadius[i] = s.Radius(a.cfg)
+	}
+}
+
+// radiusOf returns s's radius from the slot cache when it is valid.
+func (a *Arena) radiusOf(s *Snake) float64 {
+	if i := int(s.slot); i >= 0 && i < len(a.slotRadius) && a.order[i] == s {
+		return a.slotRadius[i]
+	}
+	return s.Radius(a.cfg)
+}
+
+func (a *Arena) removeSnake(id uint32) {
+	if s := a.snakes[id]; s != nil {
+		s.removed = true
+		delete(a.snakes, id)
+	}
+}
+
+func (a *Arena) safeSpawn(mass float64) (Vec2, float64, bool) {
+	radius := radiusForMass(a.cfg, mass)
+	queryR := radius + 550
+	bestPos := Vec2{}
+	bestAngle := a.rng.Float64() * 2 * math.Pi
+	bestClearance := -1.0
+	for try := 0; try < 48; try++ {
+		r := a.arenaRadius * 0.78 * math.Sqrt(a.rng.Float64())
+		ang := a.rng.Float64() * 2 * math.Pi
+		pos := Vec2{X: math.Cos(ang) * r, Y: math.Sin(ang) * r}
+		entries := a.segGrid.query(pos.X, pos.Y, queryR, a.segScratch)
+		minDist := math.MaxFloat64
+		for _, e := range entries {
+			if a.snakes[e.SnakeID] == nil {
+				continue // stale entry of a snake removed this tick
+			}
+			if e.Dist < minDist {
+				minDist = e.Dist
+			}
+		}
+		a.segScratch = entries[:0]
+		if minDist == math.MaxFloat64 {
+			return pos, a.rng.Float64() * 2 * math.Pi, true
+		}
+		if minDist > bestClearance {
+			bestClearance = minDist
+			bestPos = pos
+			bestAngle = a.rng.Float64() * 2 * math.Pi
+		}
+	}
+	// The arena is crowded; take the roomiest spot and rely on spawn ghosting.
+	return bestPos, bestAngle, bestClearance >= 0
+}
+
+func (a *Arena) indexSnake(s *Snake) {
+	n := len(s.Segments)
+	if n == 0 {
+		return
+	}
+	a.segGrid.insertSegment(s.ID, s.slot, s.Segments[0], s.Segments[0], true)
+	lo, hi := s.Segments[0], s.Segments[0]
+	for i := 0; i+1 < n; i++ {
+		a.segGrid.insertSegment(s.ID, s.slot, s.Segments[i], s.Segments[i+1], false)
+		q := s.Segments[i+1]
+		lo.X, lo.Y = math.Min(lo.X, q.X), math.Min(lo.Y, q.Y)
+		hi.X, hi.Y = math.Max(hi.X, q.X), math.Max(hi.Y, q.Y)
+	}
+	s.bbMin, s.bbMax = lo, hi
+}
+
+// applyInputs copies each connected player's latest steering into the player.
+func (a *Arena) applyInputs() {
+	for _, p := range a.players {
+		if p.Input == nil || !p.Alive || p.Conn == nil {
+			continue
+		}
+		seq, angle, boost := p.Input.Load()
+		if seq == 0 || seq <= p.LastSeq {
+			continue
+		}
+		p.LastSeq = seq
+		p.InputAngle = angle
+		p.InputBoost = boost
+	}
+}

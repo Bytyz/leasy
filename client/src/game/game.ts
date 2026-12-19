@@ -1,12 +1,21 @@
 // Pixi's eval-free polyfill (the export name is historical: it replaces
 // generated sync functions with non-eval equivalents so a strict CSP works).
 import 'pixi.js/unsafe-eval';
-import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
-import type { FoodState, LeaderboardEntry, OrbReverse, OrbState, Point, Snapshot, Welcome } from '../net/protocol';
-import { FOOD_COLORS, foodDisplayColor, skinAt } from './config';
+import { Application, Container, Sprite, Text, Texture } from 'pixi.js';
+import type { LeaderboardEntry, OrbReverse, Point, Snapshot, Welcome } from '../net/protocol';
+import { ArenaBackdrop } from './arena-backdrop';
+import { skinAt } from './config';
+import { FoodLayer } from './food-layer';
+import { FxLayer } from './fx-layer';
+import { HeadHistory } from './head-history';
+import { Minimap } from './minimap';
+import { OrbLayer } from './orb-layer';
+import { CAMERA_ZOOM_RATE, MAX_SNAKE_RADIUS, VIEW_HALF_DIAG } from '../net/constants.ts';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
 import { RemoteSnake, SnapshotClock } from './remote';
-import { createEyeTexture, EYE_FORWARD_FACTOR, SnakeRibbon } from './ribbon';
+import { createEyeTexture, SnakeRibbon } from './ribbon';
+import { loadEmoteTextures, ORB_TEXTURE_SIZE } from './textures';
+import type { ViewRect } from './util';
 
 export type BonusTimerKind = 'speed' | 'slow' | 'invis' | 'zoom' | 'antizoom' | 'invert' | 'magnet';
 const BONUS_TIMER_KINDS: readonly BonusTimerKind[] = ['speed', 'slow', 'invis', 'zoom', 'antizoom', 'invert', 'magnet'];
@@ -18,6 +27,13 @@ export interface GameCallbacks {
   onEatRequest(foodId: number): void;
   onStopState(stopRemaining: number, cooldownRemaining: number): void;
   onBonusTimer(kind: BonusTimerKind, remainingSeconds: number): void;
+  /**
+   * Control inversion started (true) or ended (false) for the live snake.
+   * The server mirrors steering itself (pi - input) and re-anchors its stored
+   * input at both boundaries; the input owner must mirror its pointer angle
+   * the same way so the snake keeps its course.
+   */
+  onControlInvert(active: boolean): void;
 }
 
 interface EmoteView {
@@ -37,76 +53,8 @@ interface RemoteEntry {
   invisible: boolean;
   inverted: boolean;
   reverseAnim: ReverseAnim | null;
-}
-
-interface PopEffect {
-  path: Point[];
-  center: Point;
-  radius: number;
-  color: number;
-  start: number;
-}
-
-interface OrbVisual {
-  id: number;
-  type: number;
-  sprite: Sprite;
-  glow: Sprite | null;
-  x: number;
-  y: number;
-  targetX: number;
-  targetY: number;
-  vx: number;
-  vy: number;
-  /** Local arrival time of the snapshot this orb state came from. */
-  arrivalMs: number;
-  /** Smoothing offset used to keep snapshot corrections visually continuous. */
-  offsetX: number;
-  offsetY: number;
-  phase: number;
-}
-
-interface BlastEffect {
-  x: number;
-  y: number;
-  radius: number;
-  start: number;
-}
-
-interface FoodVisual {
-  id: number;
-  sprite: Sprite;
-  glint: Sprite;
-  glintBaseScale: number;
-  glintSpeed: number;
-  glintPhase: number;
-  glintSpin: number;
-  glintSpinPhase: number;
-  baseX: number;
-  baseY: number;
-  baseScale: number;
-  tintR: number;
-  tintG: number;
-  tintB: number;
-  orbitRadius: number;
-  orbitSpeed: number;
-  orbitPhase: number;
-  wobbleSpeed: number;
-  wobblePhase: number;
-  twinkleSpeed: number;
-  twinklePhase: number;
-  spinSpeed: number;
-  spinPhase: number;
-  collecting: boolean;
-  removed: boolean;
-  collectStart: number;
-  collectDuration: number;
-  collectFromX: number;
-  collectFromY: number;
-  collectScale: number;
-  fadeStart: number;
-  fadeDuration: number;
-  fadeGlintAlpha: number;
+  /** Snapshot generation that last listed this snake. */
+  seenGen: number;
 }
 
 // Slightly under one snapshot interval (100 ms at 10 Hz). Render time still
@@ -114,24 +62,11 @@ interface FoodVisual {
 // path is extrapolated forward by up to 20 ms, which cuts the visible lag at
 // the remote's head without visible stepping.
 const INTERP_DELAY_MS = 90;
-const POP_DURATION_MS = 650;
 // Local prediction runs on a fixed 240 Hz step accumulated from real frame
 // time, so slow frames do not slow the snake down and 60/120/144/240 Hz
 // displays all advance smoothly.
 const FIXED_STEP = 1 / 240;
 const MAX_FIXED_STEPS = 60;
-// Keep in sync with the first-place leaderboard color.
-const LEADER_FIRST_COLOR = '#ff4d5e';
-
-// Rotating radar sweep: visible in the arena and mirrored on the minimap.
-const RADAR_SWEEP_SPEED = (Math.PI * 2) / 20000; // radians per millisecond (20 s per turn)
-const RADAR_SWEEP_TRAIL = 0.62; // trailing wedge width in radians
-
-// Must match the server: the full visual radius of a food pellet
-// (diameter = 5 + 9*value, capped at 50, so radius = 2.5 + 4.5*value).
-function foodCoreRadius(value: number): number {
-  return Math.min(25, 2.5 + 4.5 * Math.max(0.1, value));
-}
 
 /** Point at fractional arc length t (0..1) along a head -> tail polyline. */
 function pointAlongPath(path: Point[], t: number): Point {
@@ -173,134 +108,33 @@ interface ReverseAnim {
   angle: number;
 }
 
-const FOOD_TEXTURE_SIZE = 128;
-const FOOD_GLINT_TEXTURE_SIZE = 64;
-const ORB_RADIUS = 15; // must match server orbRadius (50% larger than 10)
-// 192px canvas gives the emoji room for its soft glow; the scale keeps the
-// emoji itself the same world size as before (96px glyph * 15/64).
-const ORB_TEXTURE_SIZE = 192;
-const ORB_EMOJI_FONT_PX = 96;
-const ORB_SCALE = ORB_RADIUS / 64;
-// Orbs rock +-15 degrees around their heading.
-const ORB_WOBBLE_RADIANS = (15 * Math.PI) / 180;
-// Reverse and magnet orbs also spin continuously around their own center.
-const ORB_SPIN_SPEED = 1.8; // rad/s
-const ORB_TYPE_REVERSE = 3;
-const ORB_TYPE_MAGNET = 6;
 const ORB_TYPE_INVERT = 10;
+// Must match orbInvertSeconds in server/internal/game/orbs.go.
+const ORB_INVERT_SECONDS = 10;
 // On-screen size of the active-inversion icon above the head (the emoji glyph
 // occupies roughly half of the orb texture canvas).
 const INVERT_ICON_SCREEN_PX = 52;
-// Orbs move up to 300 units/s while snapshots arrive at 10 Hz. Render them at
-// the extrapolated current server position (using the velocity sent in the
-// snapshot) so visual contact with the head matches the server's edge-to-edge
-// orb collision instead of lagging behind by a whole snapshot interval.
-const ORB_EXTRAPOLATION_MAX_MS = 220;
-const ORB_CORRECTION_RATE = 30; // 1/s, decay of snapshot correction offsets
-const BLAST_DURATION_MS = 520;
 // Fade the whole arena/food/snakes layer in after Welcome/respawn so the
 // first snapshots and textures have time to arrive smoothly.
 const SCENE_FADE_IN_MS = 850;
 // 98% transparency (fully transparent-looking ghost) while invisibility is active.
 const INVIS_ALPHA = 0.02;
-const ORB_STYLES = [
-  {
-    ball: ['rgba(255,243,205,0.96)', 'rgba(255,166,92,0.72)', 'rgba(126,40,30,0.7)', 'rgba(38,12,18,0.93)'],
-    edge: 'rgba(255,190,110,0.9)',
-    glow: 'rgba(255,205,120,0.85)',
-    emoji: '💣',
-  },
-  {
-    ball: ['rgba(236,255,214,0.96)', 'rgba(120,238,190,0.72)', 'rgba(20,104,92,0.7)', 'rgba(8,32,38,0.93)'],
-    edge: 'rgba(145,255,220,0.9)',
-    glow: 'rgba(160,255,225,0.85)',
-    emoji: '⚡',
-  },
-  {
-    ball: ['rgba(224,244,255,0.96)', 'rgba(122,176,255,0.72)', 'rgba(34,65,138,0.7)', 'rgba(12,20,48,0.93)'],
-    edge: 'rgba(155,205,255,0.9)',
-    glow: 'rgba(170,215,255,0.85)',
-    emoji: '🐌',
-  },
-  {
-    ball: ['rgba(255,230,250,0.96)', 'rgba(240,140,230,0.72)', 'rgba(104,32,112,0.7)', 'rgba(31,10,38,0.93)'],
-    edge: 'rgba(255,170,240,0.9)',
-    glow: 'rgba(255,150,230,0.85)',
-    emoji: '↺',
-  },
-  {
-    ball: ['rgba(235,242,255,0.96)', 'rgba(158,178,255,0.72)', 'rgba(58,72,152,0.7)', 'rgba(18,22,54,0.93)'],
-    edge: 'rgba(190,205,255,0.9)',
-    glow: 'rgba(180,198,255,0.85)',
-    emoji: '👀',
-  },
-  {
-    ball: ['rgba(240,255,250,0.96)', 'rgba(150,230,225,0.72)', 'rgba(45,110,125,0.7)', 'rgba(12,30,42,0.93)'],
-    edge: 'rgba(175,235,240,0.9)',
-    glow: 'rgba(160,235,245,0.85)',
-    emoji: '🔍',
-  },
-  {
-    ball: ['rgba(255,235,240,0.96)', 'rgba(255,140,170,0.72)', 'rgba(140,35,70,0.7)', 'rgba(42,12,26,0.93)'],
-    edge: 'rgba(255,160,190,0.9)',
-    glow: 'rgba(255,130,170,0.85)',
-    emoji: '🧲',
-  },
-  {
-    ball: ['rgba(255,240,245,0.96)', 'rgba(255,160,190,0.72)', 'rgba(150,45,85,0.7)', 'rgba(45,12,28,0.93)'],
-    edge: 'rgba(255,180,205,0.9)',
-    glow: 'rgba(255,150,190,0.85)',
-    emoji: '🎂',
-  },
-  {
-    ball: ['rgba(245,232,214,0.96)', 'rgba(190,140,90,0.72)', 'rgba(95,60,30,0.7)', 'rgba(30,18,8,0.93)'],
-    edge: 'rgba(220,175,120,0.9)',
-    glow: 'rgba(205,150,90,0.85)',
-    emoji: '💩',
-  },
-  {
-    ball: ['rgba(232,226,255,0.96)', 'rgba(150,125,245,0.72)', 'rgba(62,45,140,0.7)', 'rgba(18,12,42,0.93)'],
-    edge: 'rgba(185,165,255,0.9)',
-    glow: 'rgba(155,120,255,0.85)',
-    emoji: '👁️‍🗨️',
-  },
-  {
-    ball: ['rgba(255,245,220,0.96)', 'rgba(255,195,110,0.72)', 'rgba(150,95,35,0.7)', 'rgba(42,26,10,0.93)'],
-    edge: 'rgba(255,215,140,0.9)',
-    glow: 'rgba(255,200,110,0.85)',
-    emoji: '💫',
-  },
-] as const;
-// Magnet bonus radius: matches orbMagnetRadius in server/internal/game/orbs.go.
-const MAGNET_RADIUS = 200;
-const MAGNET_RADIUS_SQ = MAGNET_RADIUS * MAGNET_RADIUS;
-// Removed/expired pellets fade their opacity to zero before disposal.
-const FOOD_FADE_MS = 420;
-// Visual suction starts this far (world units) beyond normal eat reach so the
-// pellet visibly flies into the mouth instead of vanishing under the head.
-const FOOD_MAGNET_MARGIN = 46;
-// Reaction PNGs in client/public/emotes: id 0..9 corresponds to keys 1..9,0.
-const EMOTE_TEXTURE_FILES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] as const;
 const EMOTE_SIZE_PX = 34;
 const EMOTE_FADE_MS = 160;
+// Off-screen culling margin around the camera view: a fraction of the view
+// size plus the widest snake body, plus room (in screen pixels) for the name,
+// emote and inversion icon drawn above a head.
+const CULL_VIEW_MARGIN = 0.25;
+const CULL_LABEL_PAD_PX = 160;
+// Mass-based zoom anchors past the spawn size: [HUD length (mass * 10), zoom
+// factor]. The spawn anchor itself depends on Welcome.startMass.
+const ZOOM_START_FACTOR = 1.5;
+const ZOOM_ANCHORS: readonly (readonly [number, number])[] = [
+  [5000, 1.0],
+  [10000, 0.9],
+  [50000, 0.5],
+];
 
-function seed01(id: number, salt: number): number {
-  let h = (Math.imul(id, 0x9e3779b1) ^ Math.imul(salt + 1, 0x85ebca6b)) >>> 0;
-  h ^= h >>> 16;
-  h = Math.imul(h, 0x7feb352d) >>> 0;
-  h ^= h >>> 15;
-  h = Math.imul(h, 0x846ca68b) >>> 0;
-  h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
-}
-
-// Visual diameter is linear in the reward (raw value * 10 = displayed score
-// units): 1 point -> 5.9 px, 5 points -> 9.5 px, 50 points -> 50 px. No
-// jitter or per-kind multipliers so equal rewards always look equal.
-function foodVisualDiameter(food: FoodState): number {
-  const value = Math.max(0.1, food.value);
-  return Math.min(50, 5 + 9 * value);
-}
 const NAME_STYLE = {
   fontFamily: 'Segoe UI, system-ui, sans-serif',
   fontSize: 14,
@@ -319,28 +153,16 @@ function makeName(text: string): Text {
 export class Game {
   private app: Application;
   private callbacks: GameCallbacks;
-  private minimap: HTMLCanvasElement;
+  private minimap: Minimap;
   private root: HTMLElement;
   private initialized = false;
 
   private world = new Container();
-  private arenaLayer = new Graphics();
-  private arenaDecor = new Container();
-  private arenaRadar = new Graphics();
-  private arenaSweep = new Graphics();
-  private arenaRadarMask = new Graphics();
-  private radarRadius = 0;
-  private foodLayer = new Container();
-  // Additive glints live on their own layer so all normal-blended pellets stay
-  // in one batch and all additive sparkles in another (no per-food batch
-  // switches).
-  private foodGlintLayer = new Container();
-  private orbGlowLayer = new Container();
-  private orbLayer = new Container();
+  private backdrop = new ArenaBackdrop();
+  private food = new FoodLayer((foodId) => this.callbacks.onEatRequest(foodId));
+  private orbs = new OrbLayer();
   private snakeLayer = new Container();
-  private fxLayer = new Container();
-  private fxGfx = new Graphics();
-  private borderLayer = new Graphics();
+  private fx = new FxLayer();
   private nameLayer = new Container();
   private emoteLayer = new Container();
 
@@ -348,7 +170,6 @@ export class Game {
   private cfg: PredictionConfig | null = null;
   private playerId = 0;
   private playRadius = 8000;
-  private drawnArenaRadius = 8000;
   private dead = false;
 
   // RMB slow ability (server-driven): slow remaining, cooldown remaining,
@@ -363,7 +184,10 @@ export class Game {
   private speedBonusFactor = 1;
   private bonusKind: 'speed' | 'slow' | null = null;
   private bonusUntil = 0;
-  private lastBonusShown = '';
+  // Last reported value of each bonus timer in tenths of a second (what the
+  // HUD shows), indexed like BONUS_TIMER_KINDS; -1 = not reported since the
+  // last clear.
+  private lastBonusTenths: number[] = BONUS_TIMER_KINDS.map(() => -1);
   private reverseStopUntil = 0;
   private reverseAnim: ReverseAnim | null = null;
   private spawnProtected = false;
@@ -371,6 +195,8 @@ export class Game {
   private zoomBonusUntil = 0;
   private antiZoomUntil = 0;
   private invertUntil = 0;
+  /** Inversion state last reported through onControlInvert. */
+  private invertActive = false;
   private magnetUntil = 0;
 
   private predicted: PredictedSnake | null = null;
@@ -383,21 +209,13 @@ export class Game {
   private fixedAccumulator = 0;
   private tickMs = 1000 / 30;
   private readonly clock = new SnapshotClock();
-  private headHistory: { t: number; x: number; y: number }[] = [];
+  private readonly headHistory = new HeadHistory();
+  // Scratch buffer for the own body path, rewritten every frame.
+  private readonly ownBody: Point[] = [];
   private roundTripMs = 0;
-  private foodTextures = new Map<number, Texture>();
-  private foodGlintTexture: Texture | null = null;
-  private orbTextures = new Map<number, Texture>();
-  private orbGlowTextures = new Map<number, Texture>();
-  private orbVisuals = new Map<number, OrbVisual>();
-  private blasts: BlastEffect[] = [];
-  private foodSprites = new Map<number, Sprite>();
-  private foodVisuals = new Map<number, FoodVisual>();
-  private fadingFoods = new Set<FoodVisual>();
-  private foodInfo = new Map<number, FoodState>();
-  private eatRequestedAt = new Map<number, number>();
-  private lastEatScan = 0;
   private remotes = new Map<number, RemoteEntry>();
+  /** Incremented per snapshot; entries not stamped with it were not listed. */
+  private snapshotGen = 0;
 
   private leaderboard: LeaderboardEntry[] = [];
   private controlAngle = 0;
@@ -407,18 +225,17 @@ export class Game {
   private cameraX = 0;
   private cameraY = 0;
   private cameraInitialized = false;
-  private lastMinimap = 0;
   private lastScore = -1;
   private lastRank = -1;
   private lastTotal = -1;
-  private impact: { x: number; y: number; start: number; radius: number } | null = null;
-  private pops: PopEffect[] = [];
   private highlightId = 0;
   private highlightUntil = 0;
+  // Camera view plus margin in world units, recomputed every frame.
+  private readonly viewRect: ViewRect = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 
   constructor(root: HTMLElement, minimap: HTMLCanvasElement, callbacks: GameCallbacks) {
     this.root = root;
-    this.minimap = minimap;
+    this.minimap = new Minimap(minimap);
     this.callbacks = callbacks;
     this.app = new Application();
   }
@@ -440,21 +257,18 @@ export class Game {
     this.eyeTexture = createEyeTexture();
 
     this.world.addChild(
-      this.arenaLayer,
-      this.arenaDecor,
-      this.foodLayer,
-      this.foodGlintLayer,
+      this.backdrop.background,
+      this.backdrop.decor,
+      this.food.container,
+      this.food.glintContainer,
       this.snakeLayer,
-      this.fxLayer,
-      this.borderLayer,
+      this.fx.container,
+      this.backdrop.border,
       this.nameLayer,
       this.emoteLayer,
-      this.orbGlowLayer,
-      this.orbLayer,
+      this.orbs.glowContainer,
+      this.orbs.container,
     );
-    this.fxLayer.addChild(this.fxGfx);
-    this.arenaDecor.addChild(this.arenaRadar, this.arenaSweep, this.arenaRadarMask);
-    this.arenaDecor.mask = this.arenaRadarMask;
     this.app.stage.addChild(this.world);
     this.ownView = new SnakeRibbon(this.eyeTexture);
     this.snakeLayer.addChild(this.ownView);
@@ -463,132 +277,13 @@ export class Game {
     this.ownName.visible = false;
     this.world.visible = false;
 
-    for (const color of FOOD_COLORS) {
-      this.foodTextures.set(color, this.createFoodTexture(color));
-    }
-    this.foodGlintTexture = this.createFoodGlintTexture();
-    for (let type = 0; type < ORB_STYLES.length; type++) {
-      this.orbTextures.set(type, this.createOrbTexture(type));
-      if (type !== 0) this.orbGlowTextures.set(type, this.createOrbGlowTexture(type));
-    }
-    await this.loadEmoteTextures();
+    this.food.init();
+    this.orbs.init();
+    this.emoteTextures = await loadEmoteTextures();
     this.ownEmote = this.createEmoteView();
     this.ownInvertIcon = this.createInvertIcon();
     this.app.ticker.add(() => this.frame(Math.min(this.app.ticker.deltaMS / 1000, 0.25)));
     this.initialized = true;
-  }
-
-  private createFoodTexture(color: number): Texture {
-    const size = FOOD_TEXTURE_SIZE;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    const cr = (color >> 16) & 0xff;
-    const cg = (color >> 8) & 0xff;
-    const cb = color & 0xff;
-    const lighten = (amount: number) =>
-      `rgb(${Math.round(cr + (255 - cr) * amount)},${Math.round(cg + (255 - cg) * amount)},${Math.round(cb + (255 - cb) * amount)})`;
-    const darken = (amount: number) =>
-      `rgb(${Math.round(cr * (1 - amount))},${Math.round(cg * (1 - amount))},${Math.round(cb * (1 - amount))})`;
-
-    if (ctx) {
-      const half = size / 2;
-      const R = half;
-      // Dark blue outline disc: defines the outer edge of every pellet and
-      // keeps all inner color/glow strictly inside it.
-      const outline = ctx.createRadialGradient(half, half, 0, half, half, R);
-      outline.addColorStop(0, 'rgba(9,25,56,1)');
-      outline.addColorStop(0.96, 'rgba(9,25,56,1)');
-      outline.addColorStop(0.985, 'rgba(9,25,56,0.85)');
-      outline.addColorStop(1, 'rgba(9,25,56,0)');
-      ctx.fillStyle = outline;
-      ctx.fillRect(0, 0, size, size);
-
-      // Slither-style glossy bead: shaded sphere lit from the top-left with a
-      // bright specular spot and a darker lower-right rim. The pellet's
-      // opaque core stays unblurred past 50% of the radius; only the outer rim
-      // feathers softly into the dark blue outline.
-      const pellet = document.createElement('canvas');
-      pellet.width = size;
-      pellet.height = size;
-      const pctx = pellet.getContext('2d');
-      if (pctx) {
-        const sphereR = R * 0.9;
-        const sx = half - R * 0.2;
-        const sy = half - R * 0.22;
-        pctx.save();
-        pctx.beginPath();
-        pctx.arc(half, half, sphereR, 0, Math.PI * 2);
-        pctx.clip();
-        const sphere = pctx.createRadialGradient(sx, sy, R * 0.04, half + R * 0.04, half + R * 0.06, R * 1.08);
-        sphere.addColorStop(0, lighten(0.72));
-        sphere.addColorStop(0.3, lighten(0.26));
-        sphere.addColorStop(0.6, `rgb(${cr},${cg},${cb})`);
-        sphere.addColorStop(0.85, darken(0.28));
-        sphere.addColorStop(1, darken(0.5));
-        pctx.fillStyle = sphere;
-        pctx.fillRect(0, 0, size, size);
-
-        // Glossy top-left highlight + faint bounce light on the lower right.
-        const gx = half - R * 0.32;
-        const gy = half - R * 0.36;
-        const spec = pctx.createRadialGradient(gx, gy, 0, gx, gy, R * 0.34);
-        spec.addColorStop(0, 'rgba(255,255,255,0.8)');
-        spec.addColorStop(0.35, 'rgba(255,255,255,0.3)');
-        spec.addColorStop(1, 'rgba(255,255,255,0)');
-        pctx.fillStyle = spec;
-        pctx.fillRect(0, 0, size, size);
-
-        const bx = half + R * 0.34;
-        const by = half + R * 0.36;
-        const bounce = pctx.createRadialGradient(bx, by, 0, bx, by, R * 0.32);
-        bounce.addColorStop(0, 'rgba(255,255,255,0.12)');
-        bounce.addColorStop(1, 'rgba(255,255,255,0)');
-        pctx.fillStyle = bounce;
-        pctx.fillRect(0, 0, size, size);
-        pctx.restore();
-
-        // Feather the outer colored rim into the outline (destination-in).
-        pctx.globalCompositeOperation = 'destination-in';
-        const mask = pctx.createRadialGradient(half, half, 0, half, half, sphereR);
-        mask.addColorStop(0, 'rgba(0,0,0,1)');
-        mask.addColorStop(0.78, 'rgba(0,0,0,1)');
-        mask.addColorStop(0.9, 'rgba(0,0,0,0.72)');
-        mask.addColorStop(0.97, 'rgba(0,0,0,0.28)');
-        mask.addColorStop(1, 'rgba(0,0,0,0)');
-        pctx.fillStyle = mask;
-        pctx.fillRect(0, 0, size, size);
-        ctx.drawImage(pellet, 0, 0);
-      }
-    }
-    return Texture.from(canvas);
-  }
-
-  private async loadEmoteTextures(): Promise<void> {
-    const load = async (key: string): Promise<Texture> => {
-      try {
-        const img = new Image();
-        img.src = `/emotes/${key}.png`;
-        await img.decode();
-        return Texture.from(img);
-      } catch {
-        // Fallback if a PNG is missing so emotes still work as plain digits.
-        const canvas = document.createElement('canvas');
-        canvas.width = 72;
-        canvas.height = 72;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.fillStyle = '#ffffff';
-          ctx.font = 'bold 52px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(key, 36, 38);
-        }
-        return Texture.from(canvas);
-      }
-    };
-    this.emoteTextures = await Promise.all(EMOTE_TEXTURE_FILES.map((key) => load(key)));
   }
 
   private createEmoteView(): EmoteView {
@@ -601,7 +296,7 @@ export class Game {
   }
 
   private createInvertIcon(): Sprite {
-    const texture = this.orbTextures.get(ORB_TYPE_INVERT) ?? this.orbTextures.get(0);
+    const texture = this.orbs.texture(ORB_TYPE_INVERT);
     const sprite = new Sprite(texture);
     sprite.anchor.set(0.5, 0.5);
     sprite.visible = false;
@@ -694,79 +389,6 @@ export class Game {
     view.sprite.alpha = 0;
   }
 
-  /** Additive soft halo drawn over each pellet for the twinkle pulse. */
-  private createFoodGlintTexture(): Texture {
-    const size = FOOD_GLINT_TEXTURE_SIZE;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const half = size / 2;
-      const halo = ctx.createRadialGradient(half, half, 0, half, half, half);
-      halo.addColorStop(0, 'rgba(255,255,255,0.65)');
-      halo.addColorStop(0.32, 'rgba(255,255,255,0.38)');
-      halo.addColorStop(0.62, 'rgba(255,255,255,0.16)');
-      halo.addColorStop(0.85, 'rgba(255,255,255,0.04)');
-      halo.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = halo;
-      ctx.fillRect(0, 0, size, size);
-    }
-    return Texture.from(canvas);
-  }
-
-  private createOrbTexture(type: number): Texture {
-    const style = ORB_STYLES[type] ?? ORB_STYLES[0];
-    const size = ORB_TEXTURE_SIZE;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const c = size / 2;
-      ctx.save();
-      ctx.clearRect(0, 0, size, size);
-      // Only the picture flies — no coloured circle/ball behind it. Bomb keeps
-      // its baked glow (exception); speed/slow use the pulsing glow sprite.
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = '#ffffff';
-      if (type === 0) {
-        ctx.shadowColor = style.glow;
-        ctx.shadowBlur = Math.round(ORB_EMOJI_FONT_PX * 0.21);
-      }
-      ctx.font = `${type === 2 ? Math.round(ORB_EMOJI_FONT_PX * 0.8) : ORB_EMOJI_FONT_PX}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(style.emoji, c, c + 4);
-      ctx.restore();
-    }
-    return Texture.from(canvas);
-  }
-
-  private createOrbGlowTexture(type: number): Texture {
-    const style = ORB_STYLES[type] ?? ORB_STYLES[0];
-    const size = ORB_TEXTURE_SIZE;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const c = size / 2;
-      const glowColor = (alpha: number) => style.glow.replace(/[\d.]+\)$/, `${alpha})`);
-      // Soft circular halo with no emoji silhouette: just a lamp-like glow
-      // behind the picture (its brightness flickers in animateOrbs).
-      const halo = ctx.createRadialGradient(c, c, 0, c, c, c);
-      halo.addColorStop(0, glowColor(0.95));
-      halo.addColorStop(0.24, glowColor(0.72));
-      halo.addColorStop(0.48, glowColor(0.34));
-      halo.addColorStop(0.72, glowColor(0.1));
-      halo.addColorStop(1, glowColor(0));
-      ctx.fillStyle = halo;
-      ctx.fillRect(0, 0, size, size);
-    }
-    return Texture.from(canvas);
-  }
-
   reset(welcome: Welcome): void {
     this.welcome = welcome;
     this.cfg = predictionConfig(welcome);
@@ -783,7 +405,7 @@ export class Game {
     this.speedBonusFactor = 1;
     this.bonusKind = null;
     this.bonusUntil = 0;
-    this.lastBonusShown = '';
+    this.lastBonusTenths.fill(-1);
     this.reverseStopUntil = 0;
     this.reverseAnim = null;
     this.spawnProtected = false;
@@ -797,33 +419,25 @@ export class Game {
     this.clearBonusTimers();
     this.predicted = null;
     this.fixedAccumulator = 0;
-    this.headHistory = [];
+    this.headHistory.clear();
     this.tickMs = 1000 / Math.max(1, welcome.tickRate);
     this.clock.reset();
     this.cameraInitialized = false;
-    this.impact = null;
-    this.pops = [];
-    this.blasts = [];
+    this.fx.clear();
     this.highlightId = 0;
     this.highlightUntil = 0;
-    this.fxGfx.clear();
-    this.foodInfo.clear();
-    this.eatRequestedAt.clear();
-    this.lastEatScan = 0;
     this.leaderboard = [];
     this.lastScore = -1;
     this.lastRank = -1;
     this.lastTotal = -1;
-    this.clearFood();
-    this.clearOrbs();
+    this.food.reset();
+    this.orbs.clear();
     this.clearRemotes();
     this.hideEmote(this.ownEmote);
     if (this.ownInvertIcon) this.ownInvertIcon.visible = false;
     this.ownView.hide();
     this.ownName.visible = false;
-    this.arenaLayer.clear();
-    this.borderLayer.clear();
-    this.drawArena(welcome.playRadius);
+    this.backdrop.draw(welcome.playRadius, welcome.arenaRadius);
     this.world.visible = true;
     this.world.alpha = 0;
     this.sceneFadeStart = performance.now();
@@ -847,12 +461,11 @@ export class Game {
     this.stopSnapshotRemaining = snapshot.stopRemaining;
     this.stopSnapshotCooldown = snapshot.stopCooldown;
     this.stopSnapshotAt = now;
-    const seen = new Set<number>();
+    const gen = ++this.snapshotGen;
     const selfSnap = snapshot.snakes.find((s) => s.self || s.id === this.playerId) ?? null;
 
     for (const snake of snapshot.snakes) {
       if (snake.self || snake.id === this.playerId) continue;
-      seen.add(snake.id);
       let entry = this.remotes.get(snake.id);
       if (!entry) {
         const entity = new RemoteSnake(this.cfg, snake, now, serverMs);
@@ -870,6 +483,7 @@ export class Game {
           invisible: snake.invisible,
           inverted: snake.inverted,
           reverseAnim: null,
+          seenGen: gen,
         };
         this.remotes.set(snake.id, entry);
         this.snakeLayer.addChild(view);
@@ -877,6 +491,7 @@ export class Game {
         this.applyEmote(emote, snake.emote, now);
       } else {
         entry.entity.push(snake, now, serverMs);
+        entry.seenGen = gen;
         entry.protected = snake.protected;
         entry.invisible = snake.invisible;
         entry.inverted = snake.inverted;
@@ -886,152 +501,14 @@ export class Game {
     }
 
     for (const [id, entry] of this.remotes) {
-      if (!seen.has(id) && now - entry.entity.lastSeen > 500) {
-        entry.view.dispose();
-        entry.name.destroy();
-        entry.emote.sprite.destroy();
-        entry.invertIcon.destroy();
+      if (entry.seenGen !== gen && now - entry.entity.lastSeen > 500) {
+        this.disposeRemote(entry);
         this.remotes.delete(id);
       }
     }
 
-    // After a lost snapshot the server restarts the food diff from scratch.
-    if (snapshot.foodReset) this.clearFood();
-    for (const food of snapshot.foodAdds) {
-      if (this.foodSprites.has(food.id)) continue;
-      const baseColor = foodDisplayColor(food);
-      let foodTexture = this.foodTextures.get(baseColor);
-      if (!foodTexture) {
-        foodTexture = this.createFoodTexture(baseColor);
-        this.foodTextures.set(baseColor, foodTexture);
-      }
-      const sprite = new Sprite(foodTexture);
-      sprite.anchor.set(0.5);
-      const glint = new Sprite(this.foodGlintTexture!);
-      glint.anchor.set(0.5);
-      glint.blendMode = 'add';
-      sprite.tint = 0xffffff;
-      const baseSize = foodVisualDiameter(food);
-      const baseScale = baseSize / FOOD_TEXTURE_SIZE;
-      const kindBrightness = food.kind === 1 ? 0.88 : 1;
-      const gr = Math.round(((baseColor >> 16) & 0xff) * 0.42 + 255 * 0.58);
-      const gg = Math.round(((baseColor >> 8) & 0xff) * 0.42 + 255 * 0.58);
-      const gb = Math.round((baseColor & 0xff) * 0.42 + 255 * 0.58);
-      glint.tint = (gr << 16) | (gg << 8) | gb;
-      const visual: FoodVisual = {
-        id: food.id,
-        sprite,
-        glint,
-        // Peak pulse stays inside the colored interior (0.78x pellet diameter)
-        // so the additive glow never spills past the dark blue outline.
-        glintBaseScale: baseScale * (FOOD_TEXTURE_SIZE / FOOD_GLINT_TEXTURE_SIZE) * 0.61,
-        glintSpeed: 1.4 + seed01(food.id, 12) * 1.8,
-        glintPhase: seed01(food.id, 13) * Math.PI * 2,
-        glintSpin: (0.5 + seed01(food.id, 14) * 1.2) * (seed01(food.id, 15) < 0.5 ? -1 : 1),
-        glintSpinPhase: seed01(food.id, 16) * Math.PI * 2,
-        baseX: food.x,
-        baseY: food.y,
-        baseScale,
-        // Baked textures carry the pellet color and outline; brightness
-        // animation applies a neutral gray multiplier.
-        tintR: 255 * kindBrightness,
-        tintG: 255 * kindBrightness,
-        tintB: 255 * kindBrightness,
-        orbitRadius: 0.4 + baseSize * (0.055 + seed01(food.id, 2) * 0.05),
-        orbitSpeed: 0.9 + seed01(food.id, 3) * 1.1,
-        orbitPhase: seed01(food.id, 4) * Math.PI * 2,
-        wobbleSpeed: 1.8 + seed01(food.id, 5) * 1.8,
-        wobblePhase: seed01(food.id, 6) * Math.PI * 2,
-        twinkleSpeed: 1.5 + seed01(food.id, 7) * 2.1,
-        twinklePhase: seed01(food.id, 8) * Math.PI * 2,
-        spinSpeed: (0.18 + seed01(food.id, 9) * 0.42) * (seed01(food.id, 10) < 0.5 ? -1 : 1),
-        spinPhase: seed01(food.id, 11) * Math.PI * 2,
-        collecting: false,
-        removed: false,
-        collectStart: 0,
-        collectDuration: 0,
-        collectFromX: food.x,
-        collectFromY: food.y,
-        collectScale: baseScale,
-        fadeStart: 0,
-        fadeDuration: 0,
-        fadeGlintAlpha: 0,
-      };
-      sprite.position.set(food.x, food.y);
-      sprite.scale.set(baseScale);
-      // Normal alpha blending keeps the solid center fully opaque; only the
-      // texture's outer rim fades to transparent.
-      sprite.alpha = 1;
-      sprite.blendMode = 'normal';
-      sprite.rotation = visual.spinPhase;
-      glint.position.set(food.x, food.y);
-      glint.scale.set(visual.glintBaseScale);
-      glint.alpha = 0;
-      glint.rotation = visual.glintSpinPhase;
-      this.foodSprites.set(food.id, sprite);
-      this.foodInfo.set(food.id, food);
-      this.foodVisuals.set(food.id, visual);
-      this.foodLayer.addChild(sprite);
-      this.foodGlintLayer.addChild(glint);
-      this.animateFoodVisual(visual, now);
-    }
-    const magnetActive = now < this.magnetUntil;
-    for (const id of snapshot.foodRemoves) {
-      const sprite = this.foodSprites.get(id);
-      const visual = this.foodVisuals.get(id);
-      const food = this.foodInfo.get(id);
-      this.foodInfo.delete(id);
-      this.eatRequestedAt.delete(id);
-      if (
-        sprite &&
-        visual &&
-        !visual.collecting &&
-        magnetActive &&
-        food &&
-        this.predicted &&
-        Math.hypot(food.x - this.predicted.renderX, food.y - this.predicted.renderY) <=
-          MAGNET_RADIUS + 60
-      ) {
-        // Server magnet consumed this pellet within our radius: animate it
-        // flying into the mouth instead of fading out in place.
-        this.startFoodPull(visual, now);
-      }
-      if (sprite && visual && visual.collecting) {
-        // Keep the magnet animation running; it cleans up when it finishes.
-        visual.removed = true;
-      } else if (sprite && visual) {
-        // Drop it from gameplay/maps immediately, then fade the sprite out.
-        this.foodSprites.delete(id);
-        this.foodVisuals.delete(id);
-        visual.fadeStart = now;
-        visual.fadeDuration = FOOD_FADE_MS;
-        visual.fadeGlintAlpha = visual.glint.alpha;
-        this.fadingFoods.add(visual);
-      } else {
-        if (sprite) {
-          sprite.destroy();
-          this.foodSprites.delete(id);
-        }
-        if (visual) {
-          visual.glint.destroy();
-          this.foodVisuals.delete(id);
-        }
-      }
-    }
-    for (const update of snapshot.foodUpdates) {
-      const food = this.foodInfo.get(update.id);
-      if (!food) continue;
-      food.value = update.value;
-      const visual = this.foodVisuals.get(update.id);
-      if (!visual) continue;
-      const baseSize = foodVisualDiameter(food);
-      const baseScale = baseSize / FOOD_TEXTURE_SIZE;
-      visual.baseScale = baseScale;
-      visual.glintBaseScale = baseScale * (FOOD_TEXTURE_SIZE / FOOD_GLINT_TEXTURE_SIZE) * 0.61;
-      visual.orbitRadius = 0.4 + baseSize * (0.055 + seed01(food.id, 2) * 0.05);
-      if (!visual.collecting) visual.collectScale = baseScale;
-    }
-    this.applyOrbs(snapshot.orbs, now);
+    this.food.applySnapshot(snapshot, now, this.predicted, now < this.magnetUntil);
+    this.orbs.apply(snapshot.orbs, now, this.roundTripMs);
 
     if (selfSnap) {
       this.spawnProtected = selfSnap.protected;
@@ -1042,8 +519,13 @@ export class Game {
         snapshot.zoomRemaining > 0 ? now + snapshot.zoomRemaining * 1000 : 0;
       this.antiZoomUntil =
         snapshot.antiZoomRemaining > 0 ? now + snapshot.antiZoomRemaining * 1000 : 0;
+      // The server ends the inversion at its own tick: this snapshot is about
+      // half a round trip old, and so will be the pointer re-anchor sent at
+      // the local end.
       this.invertUntil =
-        snapshot.invertRemaining > 0 ? now + snapshot.invertRemaining * 1000 : 0;
+        snapshot.invertRemaining > 0
+          ? now + snapshot.invertRemaining * 1000 - this.roundTripMs / 2
+          : 0;
       this.magnetUntil =
         snapshot.magnetRemaining > 0 ? now + snapshot.magnetRemaining * 1000 : 0;
       this.speedBonusFactor = selfSnap.speedUp ? 1.2 : selfSnap.speedDown ? 0.8 : 1;
@@ -1077,7 +559,7 @@ export class Game {
           this.cameraInitialized = true;
         }
         this.ownName.text = selfSnap.name;
-        this.headHistory = [{ t: now, x: selfSnap.head.x, y: selfSnap.head.y }];
+        this.headHistory.reset(now, selfSnap.head.x, selfSnap.head.y);
       } else {
         if (selfSnap.mass > previousMass + 0.15) this.callbacks.onEat();
         this.predicted.mass = selfSnap.mass;
@@ -1090,7 +572,7 @@ export class Game {
           // Reconcile against the predicted head from one RTT ago: the snapshot
           // was generated before its network transit, so comparing with the
           // current (latency-ahead) head shifts the whole body every snapshot.
-          const ref = this.sampleHeadAt(now - this.roundTripMs) ?? this.predicted;
+          const ref = this.headHistory.sampleAt(now - this.roundTripMs) ?? this.predicted;
           const dx = selfSnap.head.x - ref.x;
           const dy = selfSnap.head.y - ref.y;
           const err = Math.hypot(dx, dy);
@@ -1103,16 +585,13 @@ export class Game {
               selfSnap.skin,
               selfSnap.name,
             );
-            this.headHistory = [{ t: now, x: selfSnap.head.x, y: selfSnap.head.y }];
+            this.headHistory.reset(now, selfSnap.head.x, selfSnap.head.y);
           } else if (err > 0.05) {
             // Snap the simulation to the authoritative pose, but hide the jump
             // behind an opposite render offset that decays smoothly each frame.
             this.predicted.applyCorrection(dx, dy);
             this.predicted.addVisualOffset(-dx, -dy);
-            for (const h of this.headHistory) {
-              h.x += dx;
-              h.y += dy;
-            }
+            this.headHistory.offset(dx, dy);
           }
         }
       }
@@ -1146,7 +625,7 @@ export class Game {
           y: reverse.y,
           angle: reverse.angle,
         };
-        this.controlAngle = reverse.angle;
+        this.controlAngle = this.steerForInput(reverse.angle);
         this.fixedAccumulator = 0;
         this.reverseStopUntil = now + durationMs;
       }
@@ -1165,34 +644,40 @@ export class Game {
   }
 
   private clearBonusTimers(): void {
-    this.lastBonusShown = '';
+    this.lastBonusTenths.fill(-1);
     for (const kind of BONUS_TIMER_KINDS) this.callbacks.onBonusTimer(kind, 0);
   }
 
+  private bonusRemaining(kind: BonusTimerKind, now: number): number {
+    switch (kind) {
+      case 'speed':
+        return this.bonusKind === 'speed' ? Math.max(0, (this.bonusUntil - now) / 1000) : 0;
+      case 'slow':
+        return this.bonusKind === 'slow' ? Math.max(0, (this.bonusUntil - now) / 1000) : 0;
+      case 'invis':
+        return Math.max(0, (this.invisUntil - now) / 1000);
+      case 'zoom':
+        return Math.max(0, (this.zoomBonusUntil - now) / 1000);
+      case 'antizoom':
+        return Math.max(0, (this.antiZoomUntil - now) / 1000);
+      case 'invert':
+        return Math.max(0, (this.invertUntil - now) / 1000);
+      case 'magnet':
+        return Math.max(0, (this.magnetUntil - now) / 1000);
+    }
+  }
+
+  // The HUD shows tenths of a second, so a timer is only reported when its
+  // rounded value (or visibility) changes; nothing is allocated per frame.
   private reportBonusTimers(now: number): void {
-    const speed = this.bonusKind === 'speed' ? Math.max(0, (this.bonusUntil - now) / 1000) : 0;
-    const slow = this.bonusKind === 'slow' ? Math.max(0, (this.bonusUntil - now) / 1000) : 0;
-    const invis = Math.max(0, (this.invisUntil - now) / 1000);
-    const zoom = Math.max(0, (this.zoomBonusUntil - now) / 1000);
-    const antiZoom = Math.max(0, (this.antiZoomUntil - now) / 1000);
-    const invert = Math.max(0, (this.invertUntil - now) / 1000);
-    const magnet = Math.max(0, (this.magnetUntil - now) / 1000);
-    const values: readonly [BonusTimerKind, number][] = [
-      ['speed', speed],
-      ['slow', slow],
-      ['invis', invis],
-      ['zoom', zoom],
-      ['antizoom', antiZoom],
-      ['invert', invert],
-      ['magnet', magnet],
-    ];
-    const key = values
-      .map(([kind, remaining]) => `${kind}:${remaining > 0.05 ? remaining.toFixed(1) : '0'}`)
-      .join('|');
-    if (key === this.lastBonusShown) return;
-    this.lastBonusShown = key;
-    for (const [kind, remaining] of values) {
-      this.callbacks.onBonusTimer(kind, remaining > 0.05 ? remaining : 0);
+    for (let i = 0; i < BONUS_TIMER_KINDS.length; i++) {
+      const kind = BONUS_TIMER_KINDS[i];
+      const remaining = this.bonusRemaining(kind, now);
+      const shown = remaining > 0.05 ? remaining : 0;
+      const tenths = shown > 0 ? Math.round(shown * 10) : 0;
+      if (tenths === this.lastBonusTenths[i]) continue;
+      this.lastBonusTenths[i] = tenths;
+      this.callbacks.onBonusTimer(kind, shown);
     }
   }
 
@@ -1205,7 +690,7 @@ export class Game {
       // Reverse the locally predicted pose at its own tail. Using the server's
       // older tail coordinates here (one latency behind the prediction) puts
       // the new head off the local trail and folds the body into a kink.
-      const body = this.predicted.sampleBody();
+      const body = this.predicted.sampleBody(this.ownBody);
       let tail = body.length > 0 ? body[body.length - 1] : { x: anim.x, y: anim.y };
       let tailAngle = anim.angle;
       for (let i = body.length - 2; i >= 0; i -= 1) {
@@ -1219,8 +704,8 @@ export class Game {
       this.predicted.reverse(tail.x, tail.y, tailAngle);
       // Follow the authoritative heading as the steering target; the tiny
       // local/server tangent difference is smoothed by normal prediction.
-      this.controlAngle = anim.angle;
-      this.headHistory = [{ t: now, x: tail.x, y: tail.y }];
+      this.controlAngle = this.steerForInput(anim.angle);
+      this.headHistory.reset(now, tail.x, tail.y);
       this.fixedAccumulator = 0;
     }
   }
@@ -1233,7 +718,7 @@ export class Game {
   markDead(): void {
     this.dead = true;
     this.predicted = null;
-    this.headHistory = [];
+    this.headHistory.clear();
     this.bonusKind = null;
     this.bonusUntil = 0;
     this.reverseStopUntil = 0;
@@ -1246,16 +731,10 @@ export class Game {
     this.magnetUntil = 0;
     this.ownView.alpha = 1;
     this.ownName.alpha = 1;
-    if (this.lastBonusShown !== '') {
+    if (this.lastBonusTenths[0] !== -1) {
       this.clearBonusTimers();
     }
-    for (const id of this.eatRequestedAt.keys()) {
-      const sprite = this.foodSprites.get(id);
-      if (sprite) sprite.visible = true;
-      const visual = this.foodVisuals.get(id);
-      if (visual) visual.collecting = false;
-    }
-    this.eatRequestedAt.clear();
+    this.food.cancelEatRequests();
     this.fixedAccumulator = 0;
     this.hideEmote(this.ownEmote);
     if (this.ownInvertIcon) this.ownInvertIcon.visible = false;
@@ -1266,9 +745,8 @@ export class Game {
   markRespawning(): void {
     this.dead = false;
     this.predicted = null;
-    this.headHistory = [];
+    this.headHistory.clear();
     this.cameraInitialized = false;
-    this.impact = null;
     // A fresh snake has its slow ability ready.
     this.stopRemaining = 0;
     this.stopCooldownRemaining = 0;
@@ -1291,9 +769,7 @@ export class Game {
     this.ownView.alpha = 1;
     this.ownName.alpha = 1;
     this.clearBonusTimers();
-    this.pops = [];
-    this.blasts = [];
-    this.fxGfx.clear();
+    this.fx.clear();
     this.fixedAccumulator = 0;
     this.zoom = this.targetZoomForMass(this.welcome?.startMass ?? 30);
     this.hideEmote(this.ownEmote);
@@ -1328,12 +804,7 @@ export class Game {
   playDeathImpact(killerId: number): void {
     const x = this.predicted?.renderX ?? this.cameraX;
     const y = this.predicted?.renderY ?? this.cameraY;
-    this.impact = {
-      x,
-      y,
-      start: performance.now(),
-      radius: this.predicted?.radius ?? 20,
-    };
+    this.fx.setImpact(x, y, this.predicted?.radius ?? 20, performance.now());
     this.highlightId = killerId;
     this.highlightUntil = performance.now() + 900;
   }
@@ -1351,157 +822,10 @@ export class Game {
         // sample.path is reused by RemoteSnake; copy points for the pop.
         path.push({ x: sample.path[i].x, y: sample.path[i].y });
       }
-      let cx = 0;
-      let cy = 0;
-      for (const p of path) {
-        cx += p.x;
-        cy += p.y;
-      }
-      cx /= path.length;
-      cy /= path.length;
-      this.pops.push({
-        path,
-        center: { x: cx, y: cy },
-        radius: sample.radius,
-        color: skinAt(sample.skin).color,
-        start: now,
-      });
-      if (this.pops.length > 24) this.pops.splice(0, this.pops.length - 24);
+      this.fx.addPop(path, sample.radius, skinAt(sample.skin).color, now);
     }
-    entry.view.dispose();
-    entry.name.destroy();
-    entry.emote.sprite.destroy();
-    entry.invertIcon.destroy();
+    this.disposeRemote(entry);
     this.remotes.delete(id);
-  }
-
-  private drawFx(now: number): void {
-    this.fxGfx.clear();
-    this.drawImpact(now);
-    this.drawPops(now);
-    this.drawBlasts(now);
-  }
-
-  private drawBlasts(now: number): void {
-    if (this.blasts.length === 0) return;
-    let write = 0;
-    for (const blast of this.blasts) {
-      const elapsed = now - blast.start;
-      if (elapsed >= BLAST_DURATION_MS) continue;
-      this.blasts[write++] = blast;
-      const t = elapsed / BLAST_DURATION_MS;
-      const ease = 1 - (1 - t) * (1 - t);
-      const ringR = blast.radius * (0.25 + 0.8 * ease);
-      const fade = 1 - t;
-      this.fxGfx.circle(blast.x, blast.y, ringR).stroke({
-        width: Math.max(1.5, blast.radius * 0.12 * fade),
-        color: 0xffb347,
-        alpha: fade * 0.9,
-      });
-      this.fxGfx.circle(blast.x, blast.y, ringR * 0.72).stroke({
-        width: Math.max(1, blast.radius * 0.065 * fade),
-        color: 0xfff0b8,
-        alpha: fade * 0.8,
-      });
-      this.fxGfx.circle(blast.x, blast.y, ringR * 0.52).fill({
-        color: 0xff8a3d,
-        alpha: fade * fade * 0.3,
-      });
-      for (let i = 0; i < 8; i++) {
-        const ang = (i / 8) * Math.PI * 2 + 0.35;
-        const r0 = blast.radius * (0.28 + 0.72 * ease);
-        const r1 = r0 + blast.radius * 0.2 * fade;
-        this.fxGfx
-          .moveTo(blast.x + Math.cos(ang) * r0, blast.y + Math.sin(ang) * r0)
-          .lineTo(blast.x + Math.cos(ang) * r1, blast.y + Math.sin(ang) * r1)
-          .stroke({ width: Math.max(1, blast.radius * 0.035 * fade), color: 0xffd166, alpha: fade * 0.85 });
-      }
-    }
-    this.blasts.length = write;
-  }
-
-  private drawPops(now: number): void {
-    if (this.pops.length === 0) return;
-    let write = 0;
-    for (const pop of this.pops) {
-      const elapsed = now - pop.start;
-      if (elapsed >= POP_DURATION_MS) continue;
-      this.pops[write++] = pop;
-      const t = elapsed / POP_DURATION_MS;
-      const ease = 1 - (1 - t) * (1 - t);
-      const fade = 1 - t;
-      const r = pop.radius;
-      // Expanding pop ring from the body center.
-      const ring = r * (0.8 + ease * 4.2);
-      this.fxGfx.circle(pop.center.x, pop.center.y, ring).stroke({
-        width: Math.max(1.2, r * 0.4 * fade),
-        color: 0xffffff,
-        alpha: fade * 0.45,
-      });
-      this.fxGfx.circle(pop.center.x, pop.center.y, ring * 0.72).stroke({
-        width: Math.max(1, r * 0.22 * fade),
-        color: 0xffd166,
-        alpha: fade * 0.35,
-      });
-      // Every body point pops into a colored bubble flying away from the body.
-      for (let i = 0; i < pop.path.length; i++) {
-        const p = pop.path[i];
-        let dx = p.x - pop.center.x;
-        let dy = p.y - pop.center.y;
-        let len = Math.hypot(dx, dy);
-        if (len < 0.001) {
-          const a = i * 2.399963;
-          dx = Math.cos(a);
-          dy = Math.sin(a);
-          len = 1;
-        } else {
-          dx /= len;
-          dy /= len;
-        }
-        const fly = r * (0.35 + ease * (2.0 + (i % 4) * 0.42));
-        const x = p.x + dx * fly;
-        const y = p.y + dy * fly;
-        const chunk = Math.max(1.1, r * (0.82 - t * 0.35) * (0.72 + (i % 3) * 0.14));
-        this.fxGfx.circle(x, y, chunk).fill({ color: pop.color, alpha: fade * 0.85 });
-        this.fxGfx.circle(x, y, chunk * 0.42).fill({ color: 0xffffff, alpha: fade * 0.6 });
-      }
-    }
-    this.pops.length = write;
-  }
-
-  private drawImpact(now: number): void {
-    if (!this.impact) return;
-    const elapsed = now - this.impact.start;
-    const t = elapsed / 750;
-    if (t >= 1) {
-      this.impact = null;
-      return;
-    }
-    const ease = 1 - (1 - t) * (1 - t);
-    const r = this.impact.radius;
-    for (let i = 0; i < 3; i++) {
-      const radius = r * (0.8 + ease * (2.2 + i * 0.8));
-      this.fxGfx.circle(this.impact.x, this.impact.y, radius).stroke({
-        width: 3 - i * 0.6,
-        color: i === 0 ? 0xffffff : 0xff5f7c,
-        alpha: (1 - t) * (0.8 - i * 0.2),
-      });
-    }
-    this.fxGfx.circle(this.impact.x, this.impact.y, r * (1 + t * 2)).fill({
-      color: 0xff5f7c,
-      alpha: (1 - t) * 0.16,
-    });
-    const sparks = 16;
-    for (let i = 0; i < sparks; i++) {
-      const angle = (i / sparks) * Math.PI * 2 + 0.35;
-      const dist = r * (1.2 + ease * (2.2 + (i % 4) * 0.5));
-      const px = this.impact.x + Math.cos(angle) * dist;
-      const py = this.impact.y + Math.sin(angle) * dist;
-      this.fxGfx.circle(px, py, Math.max(1, r * 0.18 * (1 - t))).fill({
-        color: i % 3 === 0 ? 0xffd166 : 0xffffff,
-        alpha: 1 - t,
-      });
-    }
   }
 
   get ownMass(): number {
@@ -1517,6 +841,34 @@ export class Game {
     return performance.now() < this.invertUntil;
   }
 
+  /**
+   * Steering target for an input angle (and, as the mirror is its own
+   * inverse, the input angle for a heading): pi - angle while inverted, the
+   * same mirror the server applies.
+   */
+  steerForInput(angle: number): number {
+    if (!this.controlInverted) return angle;
+    const twoPi = Math.PI * 2;
+    return (((Math.PI - angle) % twoPi) + twoPi) % twoPi;
+  }
+
+  /**
+   * The inversion orb was just collected: start mirroring now rather than at
+   * the next snapshot, so the pointer re-anchor reaches the server sooner.
+   */
+  noteOrbPickup(orbType: number): void {
+    if (orbType !== ORB_TYPE_INVERT || this.controlInverted) return;
+    this.invertUntil = performance.now() + ORB_INVERT_SECONDS * 1000 - this.roundTripMs / 2;
+  }
+
+  /** Reports inversion boundaries of the live snake (see onControlInvert). */
+  private updateControlInversion(now: number): void {
+    const active = now < this.invertUntil;
+    if (active === this.invertActive) return;
+    this.invertActive = active;
+    if (this.predicted && !this.dead) this.callbacks.onControlInvert(active);
+  }
+
   setRoundTripMs(rttMs: number): void {
     if (!Number.isFinite(rttMs) || rttMs <= 0) return;
     const clamped = Math.min(800, rttMs);
@@ -1525,24 +877,7 @@ export class Game {
 
   private recordHead(now: number): void {
     if (!this.predicted) return;
-    const h = this.headHistory;
-    h.push({ t: now, x: this.predicted.x, y: this.predicted.y });
-    const cutoff = now - 2000;
-    while (h.length > 1 && (h[0].t < cutoff || h.length > 600)) h.shift();
-  }
-
-  private sampleHeadAt(time: number): { x: number; y: number } | null {
-    const h = this.headHistory;
-    if (h.length === 0) return null;
-    if (time >= h[h.length - 1].t) return h[h.length - 1];
-    if (time <= h[0].t) return h[0];
-    let i = h.length - 1;
-    while (i > 0 && h[i - 1].t > time) i--;
-    const a = h[i - 1];
-    const b = h[i];
-    const span = b.t - a.t;
-    const u = span > 1e-6 ? (time - a.t) / span : 1;
-    return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+    this.headHistory.record(now, this.predicted.x, this.predicted.y);
   }
 
   get isDead(): boolean {
@@ -1571,7 +906,7 @@ export class Game {
       x: this.predicted?.renderX ?? 0,
       y: this.predicted?.renderY ?? 0,
       mass: this.predicted?.mass ?? 0,
-      food: this.foodSprites.size,
+      food: this.food.size,
       remotes,
     };
   }
@@ -1599,7 +934,7 @@ export class Game {
       }
     }
     if (this.reverseAnim && now >= this.reverseAnim.endMs) this.finishSelfReverse(now);
-    this.arenaSweep.rotation = this.radarSweepAngle(now);
+    this.backdrop.updateSweep(now);
     this.clock.advance(dt * 1000);
     const stopElapsed = Math.max(0, (now - this.stopSnapshotAt) / 1000);
     this.stopRemaining = Math.max(0, this.stopSnapshotRemaining - stopElapsed);
@@ -1608,12 +943,13 @@ export class Game {
     this.reportBonusTimers(now);
     const slowed = this.stopRemaining > 0;
     const reverseFrozen = now < this.reverseStopUntil;
+    this.updateControlInversion(now);
     if (this.predicted && !this.dead) {
       if (!reverseFrozen) {
         this.fixedAccumulator += dt;
         let steps = 0;
         while (this.fixedAccumulator >= FIXED_STEP && steps < MAX_FIXED_STEPS) {
-          this.predicted.update(FIXED_STEP, this.controlAngle, this.controlBoost, slowed, this.speedBonusFactor);
+          this.predicted.update(FIXED_STEP, this.steerForInput(this.controlAngle), this.controlBoost, slowed, this.speedBonusFactor);
           this.fixedAccumulator -= FIXED_STEP;
           steps++;
         }
@@ -1622,7 +958,7 @@ export class Game {
         this.fixedAccumulator = 0;
       }
       this.recordHead(now);
-      this.scanFood(now);
+      this.food.scan(now, this.predicted, now < this.magnetUntil);
     } else {
       this.fixedAccumulator = 0;
     }
@@ -1633,7 +969,7 @@ export class Game {
     let ownEye: Point | null = null;
     let ownEyeAngle = 0;
     if (this.predicted && !this.dead) {
-      ownBody = this.predicted.sampleBody();
+      ownBody = this.predicted.sampleBody(this.ownBody);
       ownEye = ownBody[0];
       ownEyeAngle = this.predicted.angle;
       if (this.reverseAnim) {
@@ -1653,7 +989,7 @@ export class Game {
       now < this.zoomBonusUntil,
       now < this.antiZoomUntil,
     );
-    this.zoom += (targetZoom - this.zoom) * (1 - Math.exp(-dt * 3));
+    this.zoom += (targetZoom - this.zoom) * (1 - Math.exp(-dt * CAMERA_ZOOM_RATE));
 
     if (this.predicted && !this.dead) {
       const follow = 1 - Math.exp(-dt * 9);
@@ -1671,6 +1007,7 @@ export class Game {
 
     this.world.scale.set(this.zoom);
     this.world.position.set(screenW / 2 - this.cameraX * this.zoom, screenH / 2 - this.cameraY * this.zoom);
+    this.updateViewRect(screenW, screenH);
 
     const edgeScale = 1 / Math.max(this.zoom, 0.01);
     if (this.predicted && !this.dead && ownBody && ownEye) {
@@ -1722,7 +1059,11 @@ export class Game {
       const sample = highlighted
         ? entry.entity.sample(entry.entity.latestServerMs())
         : entry.entity.render(renderServerMs, dt * 1000);
-      if (!sample) {
+      // render() above runs for off-screen snakes too: it advances the
+      // smoothing filter, so a snake entering the view looks exactly as if
+      // it had been drawn all along. Only the ribbon rebuild/upload and the
+      // label updates are skipped while it is outside the view.
+      if (!sample || !this.pathInView(sample.path, sample.radius)) {
         entry.view.hide();
         entry.name.visible = false;
         entry.emote.sprite.visible = false;
@@ -1768,365 +1109,46 @@ export class Game {
       );
     }
 
-    this.animateFood(now);
-    this.animateOrbs(now, dt);
-    this.drawFx(now);
+    this.food.animate(now, this.viewRect, this.predicted);
+    this.orbs.animate(now, dt, this.playRadius, this.roundTripMs);
+    this.fx.draw(now);
     this.updateMinimap(now, false);
   }
 
-  private orbHorizonSeconds(elapsedMs: number): number {
-    // The snapshot was generated one-way latency before it arrived.
-    const oneWay = Math.min(0.15, Math.max(0, this.roundTripMs) / 2000);
-    return Math.min(
-      ORB_EXTRAPOLATION_MAX_MS / 1000,
-      Math.max(0, elapsedMs) / 1000 + oneWay,
-    );
+  /** Camera view in world units, grown by the culling margin. */
+  private updateViewRect(screenW: number, screenH: number): void {
+    const zoom = Math.max(this.zoom, 0.01);
+    const viewW = screenW / zoom;
+    const viewH = screenH / zoom;
+    const pad = MAX_SNAKE_RADIUS + CULL_LABEL_PAD_PX / zoom;
+    const halfW = viewW / 2 + viewW * CULL_VIEW_MARGIN + pad;
+    const halfH = viewH / 2 + viewH * CULL_VIEW_MARGIN + pad;
+    const v = this.viewRect;
+    v.minX = this.cameraX - halfW;
+    v.maxX = this.cameraX + halfW;
+    v.minY = this.cameraY - halfH;
+    v.maxY = this.cameraY + halfH;
   }
 
-  private makeOrbGlow(type: number, x: number, y: number): Sprite | null {
-    const texture = this.orbGlowTextures.get(type);
-    if (!texture) return null;
-    const glow = new Sprite(texture);
-    glow.anchor.set(0.5);
-    glow.position.set(x, y);
-    glow.scale.set(ORB_SCALE);
-    glow.alpha = 0.6;
-    // Glow lives beneath the picture in its own top-level layer above snakes.
-    this.orbGlowLayer.addChild(glow);
-    return glow;
-  }
-
-  private applyOrbs(orbs: OrbState[], now: number): void {
-    const seen = new Set<number>();
-    for (const orb of orbs) {
-      seen.add(orb.id);
-      const texture = this.orbTextures.get(orb.type) ?? this.orbTextures.get(0);
-      let visual = this.orbVisuals.get(orb.id);
-      if (!visual) {
-        if (!texture) continue;
-        const sprite = new Sprite(texture);
-        sprite.anchor.set(0.5);
-        sprite.scale.set(ORB_SCALE);
-        sprite.position.set(orb.x, orb.y);
-        this.orbLayer.addChild(sprite);
-        const glow = orb.type !== 0 ? this.makeOrbGlow(orb.type, orb.x, orb.y) : null;
-        const lead = this.orbHorizonSeconds(0);
-        visual = {
-          id: orb.id,
-          type: orb.type,
-          sprite,
-          glow,
-          x: orb.x,
-          y: orb.y,
-          targetX: orb.x,
-          targetY: orb.y,
-          vx: orb.vx,
-          vy: orb.vy,
-          arrivalMs: now,
-          // Start exactly at the snapshotted point, then glide onto the
-          // extrapolated server-time trajectory instead of jumping ahead.
-          offsetX: -orb.vx * lead,
-          offsetY: -orb.vy * lead,
-          phase: seed01(orb.id, 31) * Math.PI * 2,
-        };
-        this.orbVisuals.set(orb.id, visual);
-      } else {
-        if (visual.type !== orb.type && texture) {
-          visual.type = orb.type;
-          visual.sprite.texture = texture;
-          if (orb.type === 0 && visual.glow) {
-            visual.glow.destroy();
-            visual.glow = null;
-          } else if (orb.type !== 0 && !visual.glow) {
-            visual.glow = this.makeOrbGlow(orb.type, orb.x, orb.y);
-          } else if (visual.glow) {
-            visual.glow.texture = this.orbGlowTextures.get(orb.type) ?? visual.glow.texture;
-          }
-        }
-        visual.targetX = orb.x;
-        visual.targetY = orb.y;
-        visual.vx = orb.vx;
-        visual.vy = orb.vy;
-        visual.arrivalMs = now;
-        const lead = this.orbHorizonSeconds(0);
-        // Continue from the currently rendered point and decay this offset
-        // smoothly, so the new prediction never makes the orb jump.
-        visual.offsetX = visual.x - (orb.x + orb.vx * lead);
-        visual.offsetY = visual.y - (orb.y + orb.vy * lead);
-      }
+  /** True when the bounding box of a body path (plus radius) meets the view. */
+  private pathInView(path: Point[], radius: number): boolean {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < path.length; i++) {
+      const p = path[i];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
     }
-    for (const [id, visual] of this.orbVisuals) {
-      if (!seen.has(id)) {
-        visual.sprite.destroy();
-        visual.glow?.destroy();
-        this.orbVisuals.delete(id);
-      }
-    }
-  }
-
-  private animateOrbs(now: number, dt: number): void {
-    if (this.orbVisuals.size === 0) return;
-    const correction = Math.exp(-dt * ORB_CORRECTION_RATE);
-    const t = now * 0.001;
-    const limit = Math.max(0, this.playRadius - ORB_RADIUS);
-    const limit2 = limit * limit;
-    for (const visual of this.orbVisuals.values()) {
-      visual.offsetX *= correction;
-      visual.offsetY *= correction;
-      const horizon = this.orbHorizonSeconds(now - visual.arrivalMs);
-      let x = visual.targetX + visual.vx * horizon + visual.offsetX;
-      let y = visual.targetY + visual.vy * horizon + visual.offsetY;
-      if (limit2 > 0) {
-        const d2 = x * x + y * y;
-        if (d2 > limit2) {
-          const scale = limit / Math.sqrt(d2);
-          x *= scale;
-          y *= scale;
-        }
-      }
-      visual.x = x;
-      visual.y = y;
-      const isBomb = visual.type === 0;
-      // Bomb: sharp red blink so the emoji itself stands out while flying.
-      const wave = isBomb ? 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.3 + visual.phase) : 0;
-      const flash = wave * wave;
-      // Every emoji gently pulses and rocks side to side.
-      const pulse = 1 + 0.06 * Math.sin(t * 4.1 + visual.phase) + (isBomb ? 0.12 * flash : 0);
-      const wobble = Math.sin(t * 3.2 + visual.phase * 1.3) * ORB_WOBBLE_RADIANS;
-      const spins = visual.type === ORB_TYPE_REVERSE || visual.type === ORB_TYPE_MAGNET;
-      let rotation = wobble;
-      if (spins) {
-        const dir = visual.type === ORB_TYPE_REVERSE ? -1 : 1;
-        rotation += dir * t * ORB_SPIN_SPEED + visual.phase;
-      }
-      visual.sprite.position.set(x, y);
-      visual.sprite.scale.set(ORB_SCALE * pulse);
-      visual.sprite.rotation = rotation;
-      if (isBomb) {
-        const gb = Math.round(255 - 170 * flash);
-        visual.sprite.tint = (255 << 16) | (gb << 8) | gb;
-      } else {
-        if (visual.sprite.tint !== 0xffffff) visual.sprite.tint = 0xffffff;
-        if (visual.glow) {
-          // Speed/slow: lamp-like brightness flicker on a fixed soft halo,
-          // without changing its size or showing an emoji silhouette.
-          const gw = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.4 + visual.phase);
-          const gp = Math.pow(gw, 1.6);
-          visual.glow.position.set(x, y);
-          visual.glow.scale.set(ORB_SCALE);
-          visual.glow.alpha = 0.16 + 0.84 * gp;
-        }
-      }
-    }
+    const v = this.viewRect;
+    return maxX + radius >= v.minX && minX - radius <= v.maxX && maxY + radius >= v.minY && minY - radius <= v.maxY;
   }
 
   playOrbBlast(x: number, y: number, radius: number): void {
-    this.blasts.push({ x, y, radius, start: performance.now() });
-    if (this.blasts.length > 16) this.blasts.splice(0, this.blasts.length - 16);
-  }
-
-  private animateFood(now: number): void {
-    for (const visual of this.foodVisuals.values()) {
-      this.animateFoodVisual(visual, now);
-    }
-    for (const visual of this.fadingFoods) {
-      this.animateFadingFood(visual, now);
-    }
-  }
-
-  private animateFadingFood(visual: FoodVisual, now: number): void {
-    const u =
-      visual.fadeDuration > 0
-        ? Math.min(1, Math.max(0, (now - visual.fadeStart) / visual.fadeDuration))
-        : 1;
-    const eased = u * u * (3 - 2 * u);
-    const alpha = 1 - eased;
-    visual.sprite.alpha = alpha;
-    visual.glint.alpha = visual.fadeGlintAlpha * alpha;
-    if (u >= 1) {
-      visual.sprite.destroy();
-      visual.glint.destroy();
-      this.fadingFoods.delete(visual);
-    }
-  }
-
-  /** Point midway between the snake's eyes, where eaten food is pulled. */
-  private foodPullTarget(): { x: number; y: number } | null {
-    const snake = this.predicted;
-    if (!snake) return null;
-    const forward = snake.radius * EYE_FORWARD_FACTOR;
-    return {
-      x: snake.renderX + Math.cos(snake.angle) * forward,
-      y: snake.renderY + Math.sin(snake.angle) * forward,
-    };
-  }
-
-  private startFoodPull(visual: FoodVisual, now: number): void {
-    if (visual.collecting) return;
-    const sprite = visual.sprite;
-    const target = this.foodPullTarget();
-    const headX = target?.x ?? visual.baseX;
-    const headY = target?.y ?? visual.baseY;
-    const dist = Math.hypot(sprite.x - headX, sprite.y - headY);
-    visual.collecting = true;
-    visual.removed = false;
-    visual.collectStart = now;
-    visual.collectDuration = Math.min(360, 220 + dist * 2.2);
-    visual.collectFromX = sprite.x;
-    visual.collectFromY = sprite.y;
-    visual.collectScale = sprite.scale.x || visual.baseScale;
-    sprite.visible = true;
-  }
-
-  private disposeFoodVisual(visual: FoodVisual): void {
-    visual.sprite.destroy();
-    visual.glint.destroy();
-    this.fadingFoods.delete(visual);
-    this.foodSprites.delete(visual.id);
-    this.foodVisuals.delete(visual.id);
-    this.foodInfo.delete(visual.id);
-    this.eatRequestedAt.delete(visual.id);
-  }
-
-  private animateFoodVisual(visual: FoodVisual, now: number): void {
-    const sprite = visual.sprite;
-    const glint = visual.glint;
-    if (!sprite.visible) {
-      glint.alpha = 0;
-      return;
-    }
-    const t = now * 0.001;
-    // Sparkle wave: a sharp periodic flash so pellets visibly twinkle/glint.
-    const flashWave = 0.5 + 0.5 * Math.sin(t * visual.glintSpeed + visual.glintPhase);
-    const flash = flashWave * flashWave * flashWave;
-
-    if (visual.collecting) {
-      const u = Math.min(1, Math.max(0, (now - visual.collectStart) / visual.collectDuration));
-      const target = this.foodPullTarget();
-      const targetX = target?.x ?? visual.collectFromX;
-      const targetY = target?.y ?? visual.collectFromY;
-      const pull = u * u;
-      // Sucked under the head: accelerate toward the point between the eyes
-      // while shrinking all the way to zero before vanishing.
-      const shrink = Math.max(0, 1 - Math.pow(u, 1.6));
-      sprite.x = visual.collectFromX + (targetX - visual.collectFromX) * pull;
-      sprite.y = visual.collectFromY + (targetY - visual.collectFromY) * pull;
-      sprite.scale.set(visual.collectScale * shrink);
-      const twinkle = 0.5 + 0.5 * Math.sin(t * visual.twinkleSpeed + visual.twinklePhase);
-      const brightness = Math.min(1, 0.82 + 0.18 * twinkle + 0.14 * u);
-      sprite.tint =
-        (Math.round(visual.tintR * brightness) << 16) |
-        (Math.round(visual.tintG * brightness) << 8) |
-        Math.round(visual.tintB * brightness);
-      sprite.alpha = u < 0.8 ? 1 : Math.max(0, 1 - (u - 0.8) / 0.2);
-      sprite.rotation = visual.spinPhase + t * visual.spinSpeed * (1 + u * 2);
-      glint.x = sprite.x;
-      glint.y = sprite.y;
-      glint.scale.set(visual.glintBaseScale * shrink * (0.72 + 0.55 * flash));
-      glint.alpha = (0.35 + 0.65 * flash) * (1 - u * u);
-      glint.rotation = visual.glintSpinPhase + t * visual.glintSpin * (1 + u * 2);
-      if (u >= 1) {
-        if (visual.removed) {
-          visual.collecting = false;
-          sprite.visible = false;
-          glint.alpha = 0;
-          this.disposeFoodVisual(visual);
-        }
-        // Still waiting for the server removal snapshot: hold the tiny pellet
-        // at the mouth instead of snapping it back to its old spot.
-      }
-      return;
-    }
-
-    const orbit = t * visual.orbitSpeed + visual.orbitPhase;
-    sprite.x = visual.baseX + Math.cos(orbit) * visual.orbitRadius;
-    sprite.y = visual.baseY + Math.sin(orbit) * visual.orbitRadius * 0.9;
-    const pulse = 1 + Math.sin(t * visual.wobbleSpeed + visual.wobblePhase) * 0.085;
-    sprite.scale.set(visual.baseScale * pulse);
-    // Flicker via brightness only: alpha stays 1 so the pellet center never
-    // becomes translucent.
-    const twinkle = 0.5 + 0.5 * Math.sin(t * visual.twinkleSpeed + visual.twinklePhase);
-    const brightness = 0.8 + 0.2 * twinkle;
-    const r = Math.round(visual.tintR * brightness);
-    const g = Math.round(visual.tintG * brightness);
-    const b = Math.round(visual.tintB * brightness);
-    sprite.tint = (r << 16) | (g << 8) | b;
-    sprite.alpha = 1;
-    sprite.rotation = visual.spinPhase + t * visual.spinSpeed;
-    glint.x = sprite.x;
-    glint.y = sprite.y;
-    glint.scale.set(visual.glintBaseScale * (0.72 + 0.55 * flash));
-    glint.alpha = 0.08 + 0.92 * flash;
-    glint.rotation = visual.glintSpinPhase + t * visual.glintSpin;
-  }
-
-  /** Ask the server to eat pellets that touch the visible predicted head. */
-  private scanFood(now: number): void {
-    if (!this.predicted || this.dead) return;
-    if (now - this.lastEatScan < 60) return;
-    this.lastEatScan = now;
-    // Optimistic hide: food vanishes under the head immediately. If the
-    // server rejects the request (huge lag), it reappears and can be retried.
-    for (const [id, at] of this.eatRequestedAt) {
-      if (now - at < 500) continue;
-      this.eatRequestedAt.delete(id);
-      const sprite = this.foodSprites.get(id);
-      if (sprite) sprite.visible = true;
-      const visual = this.foodVisuals.get(id);
-      if (visual) visual.collecting = false;
-    }
-    const r = this.predicted.radius;
-    const sizeBonus = r * 0.08;
-    const headingX = Math.cos(this.predicted.angle);
-    const headingY = Math.sin(this.predicted.angle);
-    const magnetActive = now < this.magnetUntil;
-    let sent = 0;
-    let started = 0;
-    for (const food of this.foodInfo.values()) {
-      const reach = r + foodCoreRadius(food.value) + sizeBonus;
-      const dx = food.x - this.predicted.x;
-      const dy = food.y - this.predicted.y;
-      const d2 = dx * dx + dy * dy;
-      // Forward distance along the heading and lateral offset from the path.
-      const fwd = dx * headingX + dy * headingY;
-      const lateral = Math.abs(dx * headingY - dy * headingX);
-      // Only pull pellets the head will actually pass through (inside the eat
-      // corridor); side pellets must not fly in and then reappear uneaten.
-      const onPath = fwd > 0 && lateral <= reach;
-      const keepPath = fwd > -reach && lateral <= reach + 8;
-      const magnetR = reach + FOOD_MAGNET_MARGIN;
-      const visual = this.foodVisuals.get(food.id);
-      if (visual && visual.collecting && !visual.removed && !this.eatRequestedAt.has(food.id)) {
-        // Cancel a speculative suction if the snake turned away or the pellet
-        // fell out of the corridor before being eaten. Magnet pulls are valid
-        // in every direction while the bonus is active.
-        if (!magnetActive && (!keepPath || d2 > (magnetR * 1.35) * (magnetR * 1.35))) {
-          visual.collecting = false;
-        }
-      }
-      if (magnetActive) {
-        if (visual && !visual.collecting && !visual.removed && d2 <= MAGNET_RADIUS_SQ) {
-          this.startFoodPull(visual, now);
-        }
-      } else if (visual && !visual.collecting && !visual.removed && onPath && d2 <= magnetR * magnetR) {
-        if (started < 4) {
-          this.startFoodPull(visual, now);
-          started++;
-        }
-      }
-      if (d2 > reach * reach) continue;
-      const last = this.eatRequestedAt.get(food.id) ?? 0;
-      if (now - last < 450 || sent >= 3) continue;
-      this.eatRequestedAt.set(food.id, now);
-      if (visual) {
-        this.startFoodPull(visual, now);
-      } else {
-        const sprite = this.foodSprites.get(food.id);
-        if (sprite) sprite.visible = false;
-      }
-      this.callbacks.onEatRequest(food.id);
-      sent++;
-    }
+    this.fx.addBlast(x, y, radius, performance.now());
   }
 
   /**
@@ -2148,31 +1170,34 @@ export class Game {
     const baseZoom = screenW / targetWorldWidth;
     const startSize = (this.welcome?.startMass ?? 30) * 10;
     const size = Math.max(0, mass * 10);
-    const anchors: readonly [number, number][] = [
-      [startSize, 1.5],
-      [5000, 1.0],
-      [10000, 0.9],
-      [50000, 0.5],
-    ];
-    let zoomFactor = anchors[anchors.length - 1][1];
-    if (size <= anchors[0][0]) {
-      zoomFactor = anchors[0][1];
+    // Anchors: [startSize, ZOOM_START_FACTOR] followed by ZOOM_ANCHORS.
+    let zoomFactor = ZOOM_ANCHORS[ZOOM_ANCHORS.length - 1][1];
+    if (size <= startSize) {
+      zoomFactor = ZOOM_START_FACTOR;
     } else {
-      for (let i = 1; i < anchors.length; i++) {
-        const [endSize, endFactor] = anchors[i];
+      let prevSize = startSize;
+      let prevFactor = ZOOM_START_FACTOR;
+      for (let i = 0; i < ZOOM_ANCHORS.length; i++) {
+        const [endSize, endFactor] = ZOOM_ANCHORS[i];
         if (size <= endSize) {
-          const [prevSize, prevFactor] = anchors[i - 1];
           const t = (size - prevSize) / Math.max(1, endSize - prevSize);
           zoomFactor = prevFactor + (endFactor - prevFactor) * t;
           break;
         }
+        prevSize = endSize;
+        prevFactor = endFactor;
       }
     }
     const factorDelta = (antiZoom ? 0.5 : 0) - (zoomBonus ? 0.5 : 0);
     if (factorDelta !== 0) {
       zoomFactor = Math.min(1.5, Math.max(0.5, zoomFactor + factorDelta));
     }
-    return baseZoom * zoomFactor;
+    // The server sends what lies within VIEW_HALF_DIAG / zoomFactor (+ a
+    // margin) of the head. Very tall windows zoom in a little so the screen
+    // corners never fall outside it (a 4:3 or wider window is unaffected).
+    const screenH = this.app.screen.height;
+    const minZoom = (0.5 * Math.hypot(screenW, screenH) * zoomFactor) / VIEW_HALF_DIAG;
+    return Math.max(baseZoom * zoomFactor, minZoom);
   }
 
   private positionName(label: Text, head: Point, radius: number): void {
@@ -2180,246 +1205,29 @@ export class Game {
     label.scale.set(1 / this.zoom);
   }
 
-  private drawArena(radius: number): void {
-    this.drawArenaBackground(radius);
-    this.drawBorder(radius);
-    this.drawnArenaRadius = radius;
-  }
-
-  private drawArenaBackground(radius: number): void {
-    this.arenaLayer.clear();
-    if (this.radarRadius !== this.welcome?.arenaRadius) {
-      this.radarRadius = this.welcome?.arenaRadius ?? radius;
-      this.buildArenaRadar(this.radarRadius);
-    }
-    // Base depth bands are cheap to redraw; the radar linework itself is
-    // static for the full arena radius and only its circular mask/resize
-    // ticks follow the dynamic playable circle.
-    const g = this.arenaLayer;
-    g.circle(0, 0, radius).fill({ color: 0x05131d, alpha: 0.85 });
-    g.circle(0, 0, radius * 0.7).fill({ color: 0x081d29, alpha: 0.45 });
-    g.circle(0, 0, radius * 0.35).fill({ color: 0x0b2835, alpha: 0.35 });
-
-    for (let i = 0; i < 96; i++) {
-      const a = (i / 96) * Math.PI * 2;
-      const major = i % 8 === 0;
-      const r0 = radius * (major ? 0.972 : 0.987);
-      g.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
-      g.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
-    }
-    g.stroke({ width: 2, color: 0x8bf2ec, alpha: 0.16 });
-
-    this.arenaRadarMask.clear().circle(0, 0, radius).fill(0xffffff);
-  }
-
-  private radarSweepAngle(now: number): number {
-    return (now * RADAR_SWEEP_SPEED) % (Math.PI * 2);
-  }
-
-  private buildArenaSweep(radius: number): void {
-    const g = this.arenaSweep;
-    g.clear();
-    const slices = 16;
-    for (let k = 0; k < slices; k++) {
-      const a0 = (-RADAR_SWEEP_TRAIL * (k + 1)) / slices;
-      const a1 = (-RADAR_SWEEP_TRAIL * k) / slices;
-      const pts: number[] = [0, 0];
-      for (let s = 0; s <= 3; s++) {
-        const a = a0 + ((a1 - a0) * s) / 3;
-        pts.push(Math.cos(a) * radius, Math.sin(a) * radius);
-      }
-      const alpha = 0.004 + 0.085 * Math.pow(1 - (k + 0.5) / slices, 1.6);
-      g.poly(pts, true).fill({ color: 0x4fe5d8, alpha });
-    }
-    g.moveTo(0, 0);
-    g.lineTo(radius, 0);
-    g.stroke({ width: 12, color: 0x6ff5e8, alpha: 0.055 });
-    g.moveTo(0, 0);
-    g.lineTo(radius, 0);
-    g.stroke({ width: 3.6, color: 0x9dfbf1, alpha: 0.36 });
-    g.rotation = this.radarSweepAngle(performance.now());
-  }
-
-  private buildArenaRadar(radius: number): void {
-    const g = this.arenaRadar;
-    g.clear();
-
-    const ringStep = 240;
-    const rings = Math.floor(radius / ringStep);
-    for (let i = 1; i <= rings; i++) {
-      if (i % 5 !== 0) g.circle(0, 0, i * ringStep);
-    }
-    g.stroke({ width: 1.4, color: 0x58d9d4, alpha: 0.11 });
-    for (let i = 5; i <= rings; i += 5) g.circle(0, 0, i * ringStep);
-    g.stroke({ width: 3, color: 0x58d9d4, alpha: 0.22 });
-
-    for (let i = 0; i < 120; i++) {
-      const a = (i / 120) * Math.PI * 2;
-      if (i % 30 === 0) continue;
-      g.moveTo(Math.cos(a) * 40, Math.sin(a) * 40);
-      g.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
-    }
-    g.stroke({ width: 1.3, color: 0x46c4c8, alpha: 0.085 });
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2;
-      g.moveTo(Math.cos(a) * 40, Math.sin(a) * 40);
-      g.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
-    }
-    g.stroke({ width: 2.4, color: 0x46c4c8, alpha: 0.18 });
-
-    g.circle(0, 0, 120).circle(0, 0, 260);
-    g.stroke({ width: 2.6, color: 0x7ff0e8, alpha: 0.24 });
-    g.circle(0, 0, 34).fill({ color: 0x8ff8f0, alpha: 0.35 });
-    for (let i = 5; i <= rings; i += 5) {
-      const r = i * ringStep;
-      for (let j = 0; j < 8; j++) {
-        const a = (j * Math.PI) / 4;
-        g.circle(Math.cos(a) * r, Math.sin(a) * r, 6);
-      }
-    }
-    g.fill({ color: 0xa4fff6, alpha: 0.28 });
-    this.buildArenaSweep(radius);
-  }
-
-  private drawBorder(radius: number): void {
-    this.borderLayer.clear();
-    this.borderLayer.circle(0, 0, radius).stroke({ width: 18, color: 0xff4f6d, alpha: 0.1 });
-    this.borderLayer.circle(0, 0, radius).stroke({ width: 5, color: 0xff5f7c, alpha: 0.65 });
-    this.borderLayer.circle(0, 0, radius).stroke({ width: 1.5, color: 0xffc2cc, alpha: 0.55 });
-  }
-
-  // The server updates the playable circle as players join and leave. The
-  // border follows every snapshot; the filled background/grid is rebuilt only
-  // once the change is visible to avoid needless Graphics rebuilds.
+  // The server updates the playable circle as players join and leave; the
+  // backdrop follows it (see ArenaBackdrop.resize).
   private setPlayRadius(radius: number): void {
     if (!Number.isFinite(radius) || radius <= 0) return;
     if (Math.abs(radius - this.playRadius) < 0.01) return;
     this.playRadius = radius;
-    const redrawThreshold = Math.max(16, radius * 0.0025);
-    if (Math.abs(radius - this.drawnArenaRadius) >= redrawThreshold) {
-      this.drawArenaBackground(radius);
-      this.drawnArenaRadius = radius;
-    }
-    this.drawBorder(radius);
+    this.backdrop.resize(radius, this.welcome?.arenaRadius);
   }
 
-  private clearFood(): void {
-    for (const visual of this.foodVisuals.values()) visual.glint.destroy();
-    for (const sprite of this.foodSprites.values()) sprite.destroy();
-    for (const visual of this.fadingFoods) {
-      visual.sprite.destroy();
-      visual.glint.destroy();
-    }
-    this.fadingFoods.clear();
-    this.foodSprites.clear();
-    this.foodVisuals.clear();
-    this.foodInfo.clear();
-    this.eatRequestedAt.clear();
-  }
-
-  private clearOrbs(): void {
-    for (const visual of this.orbVisuals.values()) {
-      visual.sprite.destroy();
-      visual.glow?.destroy();
-    }
-    this.orbVisuals.clear();
-    this.blasts = [];
+  /** Destroys every display object owned by a remote snake entry. */
+  private disposeRemote(entry: RemoteEntry): void {
+    entry.view.dispose();
+    entry.name.destroy();
+    entry.emote.sprite.destroy();
+    entry.invertIcon.destroy();
   }
 
   private clearRemotes(): void {
-    for (const entry of this.remotes.values()) {
-      entry.view.dispose();
-      entry.name.destroy();
-      entry.emote.sprite.destroy();
-      entry.invertIcon.destroy();
-    }
+    for (const entry of this.remotes.values()) this.disposeRemote(entry);
     this.remotes.clear();
   }
 
   private updateMinimap(now: number, force: boolean): void {
-    if (!force && now - this.lastMinimap < 80) return;
-    this.lastMinimap = now;
-    const canvas = this.minimap;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-    const cx = w / 2;
-    const cy = h / 2;
-    const r = Math.min(w, h) / 2 - 5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(6, 12, 24, 0.55)';
-    ctx.fill();
-
-    // Rotating radar sweep clipped to the minimap circle, in sync with the
-    // world-space sweep.
-    const sweep = this.radarSweepAngle(now);
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.clip();
-    const slices = 8;
-    for (let k = 0; k < slices; k++) {
-      const a1 = sweep - (RADAR_SWEEP_TRAIL * k) / slices;
-      const a0 = sweep - (RADAR_SWEEP_TRAIL * (k + 1)) / slices;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, r, a0, a1, false);
-      ctx.closePath();
-      const alpha = 0.02 + 0.22 * Math.pow(1 - (k + 0.5) / slices, 1.6);
-      ctx.fillStyle = `rgba(79, 229, 216, ${alpha.toFixed(3)})`;
-      ctx.fill();
-    }
-    const ex = cx + Math.cos(sweep) * r;
-    const ey = cy + Math.sin(sweep) * r;
-    ctx.strokeStyle = 'rgba(111, 245, 232, 0.22)';
-    ctx.lineWidth = 4.5;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(ex, ey);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(175, 255, 246, 0.9)';
-    ctx.lineWidth = 1.7;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(ex, ey);
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 110, 135, 0.55)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    const scale = r / this.playRadius;
-    for (const [index, entry] of this.leaderboard.entries()) {
-      ctx.beginPath();
-      ctx.arc(
-        cx + entry.x * scale,
-        cy + entry.y * scale,
-        index === 0 ? 2.8 : 2.4,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fillStyle = index === 0 ? LEADER_FIRST_COLOR : 'rgba(255, 209, 102, 0.9)';
-      ctx.fill();
-    }
-    if (this.predicted) {
-      const selfIsFirst = this.leaderboard[0]?.id === this.playerId;
-      const sx = cx + this.predicted.renderX * scale;
-      const sy = cy + this.predicted.renderY * scale;
-      ctx.beginPath();
-      ctx.arc(sx, sy, 3.4, 0, Math.PI * 2);
-      ctx.fillStyle = selfIsFirst ? LEADER_FIRST_COLOR : '#ffffff';
-      ctx.fill();
-      if (selfIsFirst) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-        ctx.lineWidth = 1.1;
-        ctx.stroke();
-      }
-    }
+    this.minimap.update(now, force, this.playRadius, this.leaderboard, this.playerId, this.predicted);
   }
 }

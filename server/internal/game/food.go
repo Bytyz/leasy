@@ -1,6 +1,10 @@
 package game
 
-import "math"
+import (
+	"math"
+
+	"leasy/server/internal/protocol"
+)
 
 const (
 	foodColorCount = 8
@@ -78,10 +82,13 @@ func foodRadiusForValue(value float64) float64 {
 	return r
 }
 
+// eatMouthFactor widens the mouth of bigger snakes (client: EAT_MOUTH_FACTOR).
+const eatMouthFactor = 0.08
+
 func (a *Arena) eatRadius(s *Snake, f *Food) float64 {
 	r := s.Radius(a.cfg)
 	// Bigger snakes get a slightly wider mouth, not just the bare head radius.
-	return r + foodRadiusForValue(f.Value) + r*0.08
+	return r + foodRadiusForValue(f.Value) + r*eatMouthFactor
 }
 
 func (a *Arena) consumeFood(s *Snake, f *Food) bool {
@@ -198,7 +205,7 @@ func (a *Arena) spawnFood(pos Vec2, value float64, color uint8, kind FoodKind) *
 	// (part 0 = primary body colour, 1 = striped accent colour).
 	f := &Food{
 		ID:    a.nextFoodID,
-		Pos:   pos,
+		Pos:   a.snapToWire(pos),
 		Value: value,
 		Color: storedColor,
 		Kind:  kind,
@@ -530,4 +537,33 @@ func (a *Arena) withinEatReach(s *Snake, f *Food) bool {
 		}
 	}
 	return false
+}
+
+// snapToWire moves a pellet onto the wire quantization grid. Pellets never
+// move, so the server and every client then hold bit-identical positions,
+// and clients can derive each pellet's food cell themselves (cell drops in
+// snapshots, see diffFood). The shift is at most half a grid step (~0.2).
+func (a *Arena) snapToWire(p Vec2) Vec2 {
+	r := a.quantRadius()
+	qx, qy := protocol.Quantize(p.X, r), protocol.Quantize(p.Y, r)
+	out := Vec2{X: protocol.Dequantize(qx, r), Y: protocol.Dequantize(qy, r)}
+	// Rounding may push a pellet on the border just outside the playable
+	// circle; step it back inside on the grid.
+	lim := a.arenaRadius
+	if l1 := lim + 1; p.X*p.X+p.Y*p.Y <= l1*l1 {
+		for i := 0; i < 4 && out.X*out.X+out.Y*out.Y > lim*lim; i++ {
+			if out.X > 0 {
+				qx--
+			} else if out.X < 0 {
+				qx++
+			}
+			if out.Y > 0 {
+				qy--
+			} else if out.Y < 0 {
+				qy++
+			}
+			out = Vec2{X: protocol.Dequantize(qx, r), Y: protocol.Dequantize(qy, r)}
+		}
+	}
+	return out
 }

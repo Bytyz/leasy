@@ -48,6 +48,18 @@ type Snake struct {
 	// segments are sampled along it, so the tail never sticks or snaps.
 	Trail    []Vec2
 	TrailLen float64
+	// trailBuf is Trail's backing array. Trimming advances Trail inside it and
+	// appends compact in place, so long-lived snakes do not reallocate and copy
+	// their whole trail every few seconds.
+	trailBuf []Vec2
+	// trailSeq numbers trail points: Trail[len-1] is point trailSeq. Snapshot
+	// body sync sends viewers only the points appended since their last frame.
+	trailSeq uint64
+	// bodyEpoch changes whenever Trail is replaced rather than extended (new
+	// snake, reverse orb); viewers then need a full body seed.
+	bodyEpoch uint32
+	// segArc[i] is the arc length along Trail from the head to Segments[i].
+	segArc []float64
 
 	SpawnTick    uint64
 	ProtectUntil uint64
@@ -73,6 +85,12 @@ type Snake struct {
 	EmoteUntil uint64
 	// Current 1-based place among all alive snakes (humans + bots).
 	Rank uint16
+
+	// netID is the owner's 16-bit wire ID (see netid.go).
+	netID uint16
+	// viewFactor is the eased camera zoom factor of a human snake (see
+	// updateViewFactors); 0 until first computed.
+	viewFactor float64
 
 	// slot is the snake's index in Arena.order for the current tick; removed
 	// marks snakes deleted mid-tick so stale order/grid entries are skipped.
@@ -189,7 +207,8 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	if s.Speed <= 0 {
 		s.Speed = a.cfg.BaseSpeed
 	}
-	s.Speed += (targetSpeed - s.Speed) * (1 - math.Exp(-dt*speedResponseRate))
+	f := a.factors(dt)
+	s.Speed += (targetSpeed - s.Speed) * f.speed
 	speed := s.Speed
 
 	oldHead := s.Head
@@ -197,18 +216,18 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	s.Head.Y += math.Sin(s.Angle) * speed * dt
 
 	if len(s.Trail) == 0 {
-		s.Trail = append(s.Trail, oldHead)
+		s.appendTrail(oldHead)
 	}
 	if d := oldHead.Sub(s.Head).Len(); d > 1e-9 {
 		s.TrailLen += d
 	}
-	s.Trail = append(s.Trail, s.Head)
+	s.appendTrail(s.Head)
 
 	targetLen := a.bodyLengthForMass(s.Mass)
 	if s.BodyLen <= 0 {
 		s.BodyLen = targetLen
 	} else {
-		s.BodyLen = smoothBodyLength(s.BodyLen, targetLen, dt)
+		s.BodyLen = smoothBodyLengthK(s.BodyLen, targetLen, dt, f.tailGrow, f.tailShrink)
 	}
 
 	// Keep the spine anchored at fixed arc-length steps from the head while the
@@ -257,18 +276,59 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	s.trimTrail(maxKeep)
 }
 
+// appendTrail adds the newest head position. When the slice is full and its
+// backing array has room left at the front (trimTrail advanced past it), the
+// live points are moved back to the start instead of growing a new array.
+func (s *Snake) appendTrail(p Vec2) {
+	if len(s.Trail) == cap(s.Trail) {
+		if s.trailOwned() && len(s.Trail) <= cap(s.trailBuf)*3/4 {
+			n := copy(s.trailBuf, s.Trail)
+			s.Trail = s.trailBuf[:n]
+		} else {
+			grown := make([]Vec2, len(s.Trail), max(16, len(s.Trail)*2))
+			copy(grown, s.Trail)
+			s.Trail = grown
+			s.trailBuf = grown[:cap(grown)]
+		}
+	}
+	s.Trail = append(s.Trail, p)
+	s.trailSeq++
+}
+
+// trailOwned reports whether Trail is a window into trailBuf (false after
+// something replaced Trail with a fresh slice).
+func (s *Snake) trailOwned() bool {
+	if len(s.Trail) == 0 || len(s.trailBuf) == 0 {
+		return false
+	}
+	off := cap(s.trailBuf) - cap(s.Trail)
+	return off >= 0 && off < len(s.trailBuf) && &s.trailBuf[off] == &s.Trail[0]
+}
+
+// setTrail replaces the whole trail (new snake, reverse orb).
+func (s *Snake) setTrail(t []Vec2) {
+	s.Trail = t
+	s.trailBuf = t[:cap(t)]
+}
+
 func (s *Snake) sampleBody(spacing float64, tailIndex int, bodyLen float64) {
 	n := len(s.Segments)
 	if n == 0 {
 		return
 	}
+	if cap(s.segArc) < n {
+		s.segArc = make([]float64, n, max(n, 32))
+	}
+	s.segArc = s.segArc[:n]
 	s.Segments[0] = s.Head
+	s.segArc[0] = 0
 	if n == 1 {
 		return
 	}
 	if len(s.Trail) == 0 {
 		for i := 1; i < n; i++ {
 			s.Segments[i] = s.Head
+			s.segArc[i] = 0
 		}
 		return
 	}
@@ -295,6 +355,7 @@ func (s *Snake) sampleBody(spacing float64, tailIndex int, bodyLen float64) {
 					X: a.X + (b.X-a.X)*t,
 					Y: a.Y + (b.Y-a.Y)*t,
 				}
+				s.segArc[i] = target
 				placed = true
 				break
 			}
@@ -309,6 +370,7 @@ func (s *Snake) sampleBody(spacing float64, tailIndex int, bodyLen float64) {
 			tail := s.Trail[0]
 			for k := i; k < n; k++ {
 				s.Segments[k] = tail
+				s.segArc[k] = acc
 			}
 			return
 		}
@@ -316,9 +378,13 @@ func (s *Snake) sampleBody(spacing float64, tailIndex int, bodyLen float64) {
 }
 
 func (s *Snake) trimTrail(maxLen float64) {
-	for s.TrailLen > maxLen && len(s.Trail) > 2 {
-		s.TrailLen -= s.Trail[0].Sub(s.Trail[1]).Len()
-		s.Trail = s.Trail[1:]
+	drop := 0
+	for s.TrailLen > maxLen && len(s.Trail)-drop > 2 {
+		s.TrailLen -= s.Trail[drop].Sub(s.Trail[drop+1]).Len()
+		drop++
+	}
+	if drop > 0 {
+		s.Trail = s.Trail[drop:]
 	}
 	if s.TrailLen < 0 {
 		s.TrailLen = 0
@@ -360,11 +426,12 @@ func (a *Arena) newSnake(id uint32, name string, skin uint8, isBot bool, pos Vec
 
 	bodyLen = spacing * float64(segments-1)
 	step := math.Max(2, spacing*0.5)
-	s.Trail = make([]Vec2, 0, int(bodyLen/step)+2)
+	s.setTrail(make([]Vec2, 0, 2*(int(bodyLen/step)+2)))
 	for d := bodyLen; d > 0; d -= step {
-		s.Trail = append(s.Trail, Vec2{X: pos.X - dirX*d, Y: pos.Y - dirY*d})
+		s.appendTrail(Vec2{X: pos.X - dirX*d, Y: pos.Y - dirY*d})
 	}
-	s.Trail = append(s.Trail, pos)
+	s.appendTrail(pos)
 	s.TrailLen = bodyLen
+	s.bodyEpoch = a.nextBodyEpoch()
 	return s
 }

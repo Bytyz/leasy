@@ -1,6 +1,7 @@
 package profiles
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -333,5 +334,62 @@ func TestTopScoresCached(t *testing.T) {
 	store.topAt = time.Now().Add(-topCacheTTL)
 	if top := store.TopScores(10); len(top) != 2 || top[0].Name != "B" {
 		t.Fatalf("stale cache after TTL: %+v", top)
+	}
+}
+
+func TestRecordGameIsAsyncWhileRunning(t *testing.T) {
+	store, _ := New("", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { store.Run(ctx); close(done) }()
+	for !store.running.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	p := store.Create("Async", 1)
+	store.RecordGame(game.GameResult{ProfileID: p.ID, Name: "Async", Skin: 1, Score: 70})
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if got, _ := store.Get(p.ID); got.Games == 1 && got.BestScore == 70 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("queued result was not applied")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+}
+
+func TestBotResultsDoNotDirtyTheStore(t *testing.T) {
+	store, _ := New("", nil)
+	store.mu.Lock()
+	store.dirty = false
+	before := store.version
+	store.mu.Unlock()
+	store.RecordGame(game.GameResult{ProfileID: 0x80000001, Name: "Bot", Score: 400, KillerProfileID: 0x80000002})
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.dirty {
+		t.Fatal("bot-only result marked the store for a disk flush")
+	}
+	if store.version == before {
+		t.Fatal("bot result did not invalidate the top list")
+	}
+}
+
+func TestPruneDropsExpiredProfiles(t *testing.T) {
+	store, _ := New("", nil)
+	old := store.Create("Old", 1)
+	fresh := store.Create("Fresh", 2)
+	store.mu.Lock()
+	store.profiles[old.ID].UpdatedAt = time.Now().Add(-profileRetention - time.Hour).Unix()
+	store.mu.Unlock()
+	store.prune(time.Now())
+	if _, ok := store.Get(old.ID); ok {
+		t.Fatal("expired profile kept")
+	}
+	if _, ok := store.Get(fresh.ID); !ok {
+		t.Fatal("fresh profile pruned")
 	}
 }

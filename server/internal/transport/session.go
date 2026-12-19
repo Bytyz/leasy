@@ -56,6 +56,10 @@ func (s *Session) TrySend(data []byte) bool {
 	}
 }
 
+// Backlogged reports a full send queue: the next snapshot would be dropped,
+// so the arena skips encoding it (S11).
+func (s *Session) Backlogged() bool { return len(s.Send) >= cap(s.Send) }
+
 // Close is idempotent and never blocks (onClose only queues a leave), so it
 // is safe to call from the arena goroutine.
 func (s *Session) Close() {

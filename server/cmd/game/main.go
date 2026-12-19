@@ -25,7 +25,7 @@ func main() {
 	cfg := game.DefaultConfig()
 	addr := flag.String("addr", ":8090", "HTTP/WS listen address")
 	flag.IntVar(&cfg.MaxPlayers, "max-players", cfg.MaxPlayers, "maximum connected players")
-	flag.IntVar(&cfg.Bots, "bots", cfg.Bots, "total AI snakes, split evenly across medium/smart/pro")
+	flag.IntVar(&cfg.Bots, "bots", cfg.Bots, "total AI snakes: a few super bots, the rest rotate medium/smart/pro")
 	flag.IntVar(&cfg.TickRate, "tick-rate", cfg.TickRate, "simulation ticks per second")
 	flag.IntVar(&cfg.SnapshotRate, "snapshot-rate", cfg.SnapshotRate, "snapshots per second per player")
 	flag.Float64Var(&cfg.ArenaRadius, "arena-radius", cfg.ArenaRadius, "arena radius in world units")
