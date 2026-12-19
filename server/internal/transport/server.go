@@ -247,7 +247,7 @@ func (s *Server) handleRecords(w http.ResponseWriter, _ *http.Request) {
 	records := make([]record, 0, 10)
 	if s.profiles != nil {
 		for _, p := range s.profiles.TopScores(10) {
-			records = append(records, record{Name: p.Name, Score: p.BestScore, Kills: p.Kills})
+			records = append(records, record{Name: p.Name, Score: p.DailyBestScore, Kills: p.Kills})
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")

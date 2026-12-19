@@ -24,6 +24,10 @@ function snakeAt(x: number): SnakeState {
     boost: false,
     self: false,
     stopped: false,
+    speedUp: false,
+    speedDown: false,
+    protected: false,
+    invisible: false,
     skin: 0,
     mass: 30,
     head: { x, y: 0 },
@@ -222,6 +226,22 @@ test('predicted speed eases in on boost and out on release', () => {
   const settled = predicted.x;
   predicted.update(dt, 0, false, false);
   assert.ok(Math.abs((predicted.x - settled) / dt - cfg.baseSpeed) < 1, 'settles back to base speed');
+});
+
+test('predicted reverse swaps head and tail and flips the body path', () => {
+  const predicted = new PredictedSnake(cfg, 0, 0, 0, 100, 0, 'self');
+  for (let i = 0; i < 120; i++) predicted.update(1 / 60, 0.5, false, false);
+  const before = predicted.sampleBody();
+  const oldHead = { x: predicted.x, y: predicted.y };
+  const oldTail = before[before.length - 1];
+  const newAngle = predicted.angle + Math.PI;
+  predicted.reverse(oldTail.x, oldTail.y, newAngle);
+  assert.ok(Math.abs(predicted.x - oldTail.x) < 1e-6);
+  assert.ok(Math.abs(predicted.y - oldTail.y) < 1e-6);
+  assert.equal(predicted.angle, newAngle);
+  const after = predicted.sampleBody();
+  assert.ok(Math.hypot(after[0].x - oldTail.x, after[0].y - oldTail.y) < 1e-6);
+  assert.ok(Math.hypot(after[after.length - 1].x - oldHead.x, after[after.length - 1].y - oldHead.y) < 2);
 });
 
 test('boost mass drain does not teleport the body when segments drop', () => {

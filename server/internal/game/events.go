@@ -175,6 +175,7 @@ func (a *Arena) handleJoin(e Event) {
 	a.lastHumanTick = a.tick
 	a.joins++
 	a.updateRanks()
+	a.aliveHumans = a.aliveHumanCount()
 	a.greet(p, s)
 }
 
@@ -310,6 +311,7 @@ func (a *Arena) handleRespawn(e Event) {
 	a.addSnake(s)
 	a.lastHumanTick = a.tick
 	a.updateRanks()
+	a.aliveHumans = a.aliveHumanCount()
 	if !a.sendSnapshot(p) {
 		conn := p.Conn
 		a.disconnectPlayer(p)

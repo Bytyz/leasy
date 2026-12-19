@@ -1,4 +1,4 @@
-// Package profiles stores lightweight guest profiles and all-time records.
+// Package profiles stores lightweight guest profiles and daily records.
 //
 // The default backing store is a small JSON file. It is deliberately simple:
 // one game node, at most a few thousand profiles, and a handful of writes per
@@ -28,14 +28,16 @@ import (
 )
 
 type Profile struct {
-	ID        uint32 `json:"id"`
-	Name      string `json:"name"`
-	Skin      uint8  `json:"skin"`
-	BestScore uint32 `json:"bestScore"`
-	Games     uint32 `json:"games"`
-	Kills     uint32 `json:"kills"`
-	CreatedAt int64  `json:"createdAt"`
-	UpdatedAt int64  `json:"updatedAt"`
+	ID             uint32 `json:"id"`
+	Name           string `json:"name"`
+	Skin           uint8  `json:"skin"`
+	BestScore      uint32 `json:"bestScore"`
+	Games          uint32 `json:"games"`
+	Kills          uint32 `json:"kills"`
+	DailyBestScore uint32 `json:"dailyBestScore,omitempty"`
+	DailyDay       string `json:"dailyDay,omitempty"`
+	CreatedAt      int64  `json:"createdAt"`
+	UpdatedAt      int64  `json:"updatedAt"`
 }
 
 type fileData struct {
@@ -56,7 +58,25 @@ type Store struct {
 	topCache   []Profile
 	topN       int
 	topVersion uint64
+	topDay     string
 	topAt      time.Time
+	clock      func() time.Time
+}
+
+// Daily top scores reset at 00:00 UTC every day.
+func utcDay(t time.Time) string { return t.UTC().Format("2006-01-02") }
+
+// Bot profiles use IDs with the high bit set (the arena's bot ID range), which
+// never collides with random 31-bit human profile IDs. They live only in
+// memory: the daily leaderboard resets on restart anyway, and keeping them out
+// of the file prevents an old bot identity's stats leaking into a new roster.
+func isEphemeralBotProfile(id uint32) bool { return id&0x80000000 != 0 }
+
+func (s *Store) currentDay() string {
+	if s.clock == nil {
+		return utcDay(time.Now())
+	}
+	return utcDay(s.clock())
 }
 
 // topCacheTTL bounds how often /api/records sorts the whole store.
@@ -75,6 +95,7 @@ func New(path string, logger *slog.Logger) (*Store, error) {
 		path:     path,
 		logger:   logger,
 		profiles: make(map[uint32]*Profile),
+		clock:    time.Now,
 	}
 	if path == "" {
 		return s, nil
@@ -99,6 +120,16 @@ func New(path string, logger *slog.Logger) (*Store, error) {
 	}
 	for _, p := range file.Profiles {
 		if p != nil && p.ID != 0 {
+			if isEphemeralBotProfile(p.ID) {
+				s.markDirtyLocked()
+				continue
+			}
+			// Every server restart starts with a fresh daily leaderboard.
+			if p.DailyBestScore != 0 || p.DailyDay != "" {
+				p.DailyBestScore = 0
+				p.DailyDay = ""
+				s.markDirtyLocked()
+			}
 			s.profiles[p.ID] = p
 		}
 	}
@@ -147,15 +178,30 @@ func (s *Store) profileLocked(id uint32, name string, skin uint8) *Profile {
 	return p
 }
 
+func (s *Store) applyScoreLocked(p *Profile, score uint32, day string) {
+	if score > p.BestScore {
+		p.BestScore = score
+	}
+	if score == 0 {
+		return
+	}
+	if p.DailyDay != day {
+		p.DailyDay = day
+		p.DailyBestScore = 0
+	}
+	if score > p.DailyBestScore {
+		p.DailyBestScore = score
+	}
+}
+
 func (s *Store) applyResult(r game.GameResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	day := s.currentDay()
 	if r.ProfileID != 0 {
 		p := s.profileLocked(r.ProfileID, r.Name, r.Skin)
 		p.Games++
-		if r.Score > p.BestScore {
-			p.BestScore = r.Score
-		}
+		s.applyScoreLocked(p, r.Score, day)
 		s.markDirtyLocked()
 	}
 	if r.KillerProfileID != 0 && r.KillerProfileID != r.ProfileID {
@@ -278,24 +324,26 @@ func (s *Store) PlayerDied(profileID uint32, score uint32, killerProfileID uint3
 		p.BestScore = score
 		newRecord = true
 	}
+	s.applyScoreLocked(p, score, s.currentDay())
 	p.UpdatedAt = now()
 	s.markDirtyLocked()
 	return p.BestScore, newRecord
 }
 
-// TopScores returns the n best profiles. Results are cached for a few
-// seconds so that an unauthenticated endpoint cannot make the server sort the
-// whole store on every request.
+// TopScores returns the n best daily profiles for the current UTC day.
+// Results are cached for a few seconds so that an unauthenticated endpoint
+// cannot make the server sort the whole store on every request.
 func (s *Store) TopScores(n int) []Profile {
 	if n <= 0 {
 		return nil
 	}
+	day := s.currentDay()
 	s.mu.Lock()
 	ver := s.version
 	s.mu.Unlock()
 	s.topMu.Lock()
 	defer s.topMu.Unlock()
-	if s.topCache != nil && n <= s.topN &&
+	if s.topCache != nil && s.topDay == day && n <= s.topN &&
 		(ver == s.topVersion || time.Since(s.topAt) < topCacheTTL) {
 		out := s.topCache
 		if len(out) > n {
@@ -304,33 +352,49 @@ func (s *Store) TopScores(n int) []Profile {
 		return append([]Profile(nil), out...)
 	}
 	s.topN = max(n, 10)
-	top := s.computeTop(s.topN)
-	s.topCache, s.topVersion, s.topAt = top, ver, time.Now()
+	top, ver := s.computeTop(s.topN, day)
+	s.topCache, s.topVersion, s.topDay, s.topAt = top, ver, day, time.Now()
 	if len(top) > n {
 		top = top[:n]
 	}
 	return append([]Profile(nil), top...)
 }
 
-func (s *Store) computeTop(n int) []Profile {
+func (s *Store) computeTop(n int, day string) ([]Profile, uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list := make([]Profile, 0, len(s.profiles))
+	changed := false
 	for _, p := range s.profiles {
-		if p.BestScore > 0 {
+		// Once a new UTC day starts, yesterday's scores are cleared.
+		if p.DailyDay != day {
+			if p.DailyBestScore != 0 || p.DailyDay != "" {
+				p.DailyBestScore = 0
+				p.DailyDay = day
+				changed = true
+			}
+			continue
+		}
+		if p.DailyBestScore > 0 {
 			list = append(list, copyProfile(p))
 		}
 	}
+	if changed {
+		s.markDirtyLocked()
+	}
 	sort.Slice(list, func(i, j int) bool {
-		if list[i].BestScore != list[j].BestScore {
-			return list[i].BestScore > list[j].BestScore
+		if list[i].DailyBestScore != list[j].DailyBestScore {
+			return list[i].DailyBestScore > list[j].DailyBestScore
 		}
-		return list[i].Kills > list[j].Kills
+		if list[i].Kills != list[j].Kills {
+			return list[i].Kills > list[j].Kills
+		}
+		return list[i].Name < list[j].Name
 	})
 	if len(list) > n {
 		list = list[:n]
 	}
-	return list
+	return list, s.version
 }
 
 func (s *Store) Run(ctx context.Context) {
@@ -365,6 +429,9 @@ func (s *Store) Flush() error {
 	}
 	file := fileData{Version: 1, Profiles: make([]*Profile, 0, len(s.profiles))}
 	for _, p := range s.profiles {
+		if isEphemeralBotProfile(p.ID) {
+			continue
+		}
 		cp := copyProfile(p)
 		file.Profiles = append(file.Profiles, &cp)
 	}

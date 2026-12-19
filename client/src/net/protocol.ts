@@ -2,7 +2,7 @@
 // protocol/PROTOCOL.md.
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 11;
 
 /** Must match orbSpeedMax in server/internal/game/orbs.go. */
 export const ORB_SPEED_MAX = 300;
@@ -23,6 +23,8 @@ export const Msg = {
   Error: 0x86,
   RemoteDeath: 0x87,
   OrbBoom: 0x88,
+  OrbReverse: 0x89,
+  KillNotice: 0x8A,
 } as const;
 
 export const FlagBoost = 1 << 0;
@@ -35,6 +37,10 @@ export const FlagEmote = 1 << 4;
 /** Active orb speed bonus: +20% / -20% of base speed. */
 export const FlagSpeedUp = 1 << 5;
 export const FlagSpeedDown = 1 << 6;
+/** Spawn invulnerability is still active. */
+export const FlagProtected = 1 << 7;
+/** Invisibility bonus is active (98% transparent). */
+export const FlagInvisible = 1 << 8;
 /** Snapshot header flag: drop every known pellet before applying adds. */
 export const SnapFoodReset = 1 << 0;
 
@@ -86,6 +92,8 @@ export interface SnakeState {
   stopped: boolean;
   speedUp: boolean;
   speedDown: boolean;
+  protected: boolean;
+  invisible: boolean;
   skin: number;
   mass: number;
   head: Point;
@@ -130,10 +138,16 @@ export interface Snapshot {
   stopCooldown: number;
   /** Remaining active orb speed bonus time in seconds (0 = none). */
   bonusRemaining: number;
+  /** Remaining invisibility bonus time in seconds for the viewing player (0 = none). */
+  invisRemaining: number;
+  /** Remaining zoom/max-visibility bonus time in seconds for the viewing player (0 = none). */
+  zoomRemaining: number;
   /** 1-based current place among all alive snakes (humans + bots). */
   rank: number;
   /** Total alive snakes in the arena, including bots. */
   total: number;
+  /** Alive human players in the arena (bots excluded). */
+  realPlayers: number;
   /** All previously known pellets are stale; clear them before adding. */
   foodReset: boolean;
   snakes: SnakeState[];
@@ -182,6 +196,20 @@ export interface OrbBoom {
   radius: number;
 }
 
+export interface OrbReverse {
+  type: 'orbReverse';
+  snakeId: number;
+  x: number;
+  y: number;
+  angle: number;
+  freeze: number;
+}
+
+export interface KillNotice {
+  type: 'killNotice';
+  victimName: string;
+}
+
 export interface Pong {
   type: 'pong';
   clientTime: number;
@@ -201,6 +229,8 @@ export type ServerMessage =
   | RemoteDeath
   | Pong
   | OrbBoom
+  | OrbReverse
+  | KillNotice
   | ErrorMessage;
 
 class Reader {
@@ -331,14 +361,17 @@ export function decodeServerMessage(
       const stopRemaining = r.f32();
       const stopCooldown = r.f32();
       const bonusRemaining = r.f32();
+      const invisRemaining = r.f32();
+      const zoomRemaining = r.f32();
       const rank = r.u16();
       const total = r.u16();
+      const realPlayers = r.u16();
       const headerFlags = r.u8();
       const snakeCount = r.u16();
       const snakes: SnakeState[] = [];
       for (let i = 0; i < snakeCount; i++) {
         const id = r.u32();
-        const flags = r.u8();
+        const flags = r.u16();
         let identity = identities.get(id);
         if ((flags & FlagIdentity) !== 0) {
           const skin = r.u8();
@@ -369,6 +402,8 @@ export function decodeServerMessage(
           stopped: (flags & FlagStopped) !== 0,
           speedUp: (flags & FlagSpeedUp) !== 0,
           speedDown: (flags & FlagSpeedDown) !== 0,
+          protected: (flags & FlagProtected) !== 0,
+          invisible: (flags & FlagInvisible) !== 0,
           skin,
           mass,
           head: { x: dequantize(hx, arenaRadius), y: dequantize(hy, arenaRadius) },
@@ -420,8 +455,11 @@ export function decodeServerMessage(
         stopRemaining,
         stopCooldown,
         bonusRemaining,
+        invisRemaining,
+        zoomRemaining,
         rank,
         total,
+        realPlayers,
         foodReset: (headerFlags & SnapFoodReset) !== 0,
         snakes,
         foodAdds,
@@ -467,6 +505,17 @@ export function decodeServerMessage(
       return { type: 'remoteDeath', id: r.u32() };
     case Msg.OrbBoom:
       return { type: 'orbBoom', x: r.f32(), y: r.f32(), radius: r.f32() };
+    case Msg.OrbReverse:
+      return {
+        type: 'orbReverse',
+        snakeId: r.u32(),
+        x: r.f32(),
+        y: r.f32(),
+        angle: r.f32(),
+        freeze: r.f32(),
+      };
+    case Msg.KillNotice:
+      return { type: 'killNotice', victimName: r.str() };
     case Msg.Pong:
       return { type: 'pong', clientTime: r.f64() };
     case Msg.Error:

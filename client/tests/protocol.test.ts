@@ -19,6 +19,7 @@ interface FixtureSnake {
   name: string;
   self: boolean;
   emote?: number;
+  invisible?: boolean;
   points: number;
 }
 
@@ -41,6 +42,7 @@ interface FixtureMsg {
   protocolVersion?: number;
   rank?: number;
   total?: number;
+  realPlayers?: number;
   foodReset?: boolean;
   snakes?: FixtureSnake[];
   adds?: number[];
@@ -49,9 +51,15 @@ interface FixtureMsg {
   orbs?: FixtureOrb[];
   orbTotal?: number;
   bonusRemaining?: number;
+  invisRemaining?: number;
+  zoomRemaining?: number;
   x?: number;
   y?: number;
+  angle?: number;
+  freeze?: number;
   radius?: number;
+  snakeId?: number;
+  name?: string;
 }
 
 const fixtures = JSON.parse(
@@ -86,14 +94,45 @@ test('client decoder matches server fixtures', () => {
       assert.ok(Math.abs(msg.radius - (fx.radius ?? 0)) < 1e-4);
       continue;
     }
+    if (fx.kind === 'orbReverse') {
+      assert.equal(msg.type, 'orbReverse');
+      if (msg.type !== 'orbReverse') continue;
+      assert.equal(msg.snakeId, fx.snakeId ?? 0);
+      assert.ok(Math.abs(msg.x - (fx.x ?? 0)) < 1e-4);
+      assert.ok(Math.abs(msg.y - (fx.y ?? 0)) < 1e-4);
+      assert.ok(Math.abs(msg.angle - (fx.angle ?? 0)) < 1e-4);
+      assert.ok(Math.abs(msg.freeze - (fx.freeze ?? 0)) < 1e-4);
+      continue;
+    }
+    if (fx.kind === 'killNotice') {
+      assert.equal(msg.type, 'killNotice');
+      if (msg.type !== 'killNotice') continue;
+      assert.equal(msg.victimName, fx.name ?? '');
+      continue;
+    }
     assert.equal(msg.type, 'snapshot');
     if (msg.type !== 'snapshot') continue;
     assert.equal(msg.foodReset, fx.foodReset ?? false, `fixture ${i} foodReset`);
     assert.equal(msg.rank, fx.rank ?? 0, `fixture ${i} rank`);
     assert.equal(msg.total, fx.total ?? 0, `fixture ${i} total`);
+    assert.equal(msg.realPlayers, fx.realPlayers ?? 0, `fixture ${i} realPlayers`);
     assert.deepEqual(
-      msg.snakes.map((s) => ({ id: s.id, name: s.name, self: s.self, emote: s.emote, points: s.points.length })),
-      (fx.snakes ?? []).map((s) => ({ id: s.id, name: s.name, self: s.self, emote: s.emote ?? null, points: s.points })),
+      msg.snakes.map((s) => ({
+        id: s.id,
+        name: s.name,
+        self: s.self,
+        emote: s.emote,
+        invisible: s.invisible,
+        points: s.points.length,
+      })),
+      (fx.snakes ?? []).map((s) => ({
+        id: s.id,
+        name: s.name,
+        self: s.self,
+        emote: s.emote ?? null,
+        invisible: s.invisible ?? false,
+        points: s.points,
+      })),
       `fixture ${i} snakes`,
     );
     assert.deepEqual(msg.foodAdds.map((f) => f.id), fx.adds ?? [], `fixture ${i} adds`);
@@ -118,6 +157,14 @@ test('client decoder matches server fixtures', () => {
     assert.ok(
       Math.abs(msg.bonusRemaining - (fx.bonusRemaining ?? 0)) < 1e-4,
       `fixture ${i} bonusRemaining`,
+    );
+    assert.ok(
+      Math.abs(msg.invisRemaining - (fx.invisRemaining ?? 0)) < 1e-4,
+      `fixture ${i} invisRemaining`,
+    );
+    assert.ok(
+      Math.abs(msg.zoomRemaining - (fx.zoomRemaining ?? 0)) < 1e-4,
+      `fixture ${i} zoomRemaining`,
     );
   }
 });

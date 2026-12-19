@@ -325,6 +325,7 @@ export class SnakeRibbon extends Container {
     highlighted: boolean,
     angle: number,
     edgeScale = 1,
+    eyePoint?: Point,
   ): void {
     if (this.disposed) return;
     const L = path.length;
@@ -377,9 +378,10 @@ export class SnakeRibbon extends Container {
     params.uBoost = boost ? 1 : 0;
     params.uHighlight = highlighted ? 1 : 0;
 
-    // Eyes: white+pupil sprite rotated along the heading.
-    const headX = path[0].x;
-    const headY = path[0].y;
+    // Eyes: white+pupil sprite rotated along the heading. During the reverse
+    // orb animation the eye point slides along the body while angle turns.
+    const headX = eyePoint?.x ?? path[0].x;
+    const headY = eyePoint?.y ?? path[0].y;
     const dirX = Math.cos(angle);
     const dirY = Math.sin(angle);
     const perpX = -dirY;

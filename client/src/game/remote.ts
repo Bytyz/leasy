@@ -209,6 +209,31 @@ export class RemoteSnake {
     if (this.frames.length > MAX_FRAMES) this.frames.shift();
   }
 
+  /** Reverses the buffered body immediately when a reverse orb is collected. */
+  reverse(x: number, y: number, angle: number): void {
+    const last = this.frames[this.frames.length - 1];
+    if (!last) return;
+    const path = [last.head, ...last.points].map(copyPoint);
+    path.reverse();
+    if (path.length === 0) path.push({ x, y });
+    else path[0] = { x, y };
+    this.frames = [
+      {
+        serverMs: last.serverMs,
+        head: path[0],
+        points: path.slice(1),
+        angle,
+        mass: last.mass,
+        skin: last.skin,
+        name: last.name,
+        boost: last.boost,
+        sampled: null,
+        sampledCount: 0,
+      },
+    ];
+    this.smoothReady = false;
+  }
+
   latestServerMs(): number {
     const last = this.frames[this.frames.length - 1];
     return last ? last.serverMs : 0;

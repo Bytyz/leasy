@@ -215,12 +215,32 @@ func TestSimplifyBodyPreservesBends(t *testing.T) {
 	}
 }
 
-func TestBoostMassDrainScalesWithSnakeSize(t *testing.T) {
+func TestBoostDrainScalesDownWithSnakeLength(t *testing.T) {
 	a := NewArena(testConfig(), nil)
+	cases := []struct {
+		mass float64
+		want float64
+	}{
+		{30, 0.10},    // length 300
+		{99.9, 0.10},  // length 999
+		{100, 0.09},   // length 1000
+		{199.9, 0.09}, // length 1999
+		{200, 0.08},   // length 2000
+		{500, 0.05},   // length 5000
+		{900, 0.01},   // length 9000
+		{1200, 0.01},  // clamped at 1%
+		{50000, 0.01}, // clamped at 1%
+	}
+	for i, tc := range cases {
+		s := a.newSnake(uint32(i+1), "snake", 0, false, Vec2{}, 0, tc.mass)
+		if got := a.boostDrainRate(s); math.Abs(got-tc.want) > 1e-12 {
+			t.Fatalf("mass %v (length %d): drain rate = %v, want %v", tc.mass, s.Score(), got, tc.want)
+		}
+	}
+
 	const dt = 1.0 / 30.0
-	small := a.newSnake(1, "small", 0, false, Vec2{}, 0, a.cfg.StartMass)
-	largeMass := a.cfg.StartMass * 100
-	large := a.newSnake(2, "large", 0, false, Vec2{}, 0, largeMass)
+	small := a.newSnake(100, "small", 0, false, Vec2{}, 0, a.cfg.StartMass)
+	large := a.newSnake(101, "large", 0, false, Vec2{}, 0, 300)
 	small.Boost = true
 	large.Boost = true
 	smallBefore, largeBefore := small.Mass, large.Mass
@@ -230,8 +250,8 @@ func TestBoostMassDrainScalesWithSnakeSize(t *testing.T) {
 
 	smallLoss := smallBefore - small.Mass
 	largeLoss := largeBefore - large.Mass
-	wantSmall := smallBefore * a.cfg.BoostDrain * dt
-	wantLarge := largeBefore * a.cfg.BoostDrain * dt
+	wantSmall := smallBefore * 0.10 * dt
+	wantLarge := largeBefore * 0.07 * dt // length 3000 -> 7%/s
 	if math.Abs(smallLoss-wantSmall) > 1e-9 {
 		t.Fatalf("start-mass boost loss = %v, want %v", smallLoss, wantSmall)
 	}
@@ -241,9 +261,9 @@ func TestBoostMassDrainScalesWithSnakeSize(t *testing.T) {
 	if largeLoss <= smallLoss {
 		t.Fatalf("large snake loss %v is not greater than small loss %v", largeLoss, smallLoss)
 	}
-	// The default config drains 10% of current mass per second.
+	// The default config keeps 10% as the base rate before length tiers.
 	if math.Abs(a.cfg.BoostDrain-0.10) > 1e-12 {
-		t.Fatalf("BoostDrain = %v, want 0.10 (10%%/s)", a.cfg.BoostDrain)
+		t.Fatalf("BoostDrain = %v, want 0.10 (10%%/s base)", a.cfg.BoostDrain)
 	}
 }
 
@@ -320,6 +340,27 @@ func TestHeadCollisionsOnlyCountInFrontHalf(t *testing.T) {
 			t.Fatalf("rear-hit snake died unexpectedly, killer=%d", killer)
 		}
 	})
+}
+
+func TestHumanKillerGetsKillNotice(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	joinPlayer(a, 1, 0, conn)
+	a.tick = 20
+	victim := a.newSnake(900, "Victim", 0, true, Vec2{X: 100}, 0, 30)
+	a.addSnake(victim)
+	a.deaths[900] = 1
+	a.applyDeaths()
+	var got string
+	for _, m := range conn.msgs {
+		if len(m) > 0 && m[0] == protocol.MsgKillNotice {
+			r := &protocol.Reader{B: m, Off: 1}
+			got = r.Str()
+		}
+	}
+	if got != "Victim" {
+		t.Fatalf("kill notice = %q, want %q", got, "Victim")
+	}
 }
 
 func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
@@ -416,7 +457,7 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 }
 
 func TestBotsSeekFood(t *testing.T) {
-	for _, difficulty := range []BotDifficulty{BotMedium, BotSmart, BotPro} {
+	for _, difficulty := range []BotDifficulty{BotMedium, BotSmart, BotPro, BotSuper} {
 		a := NewArena(testConfig(), nil)
 		// Clear random ambient food so only the test pellet remains.
 		a.foods = nil
@@ -441,7 +482,7 @@ func TestBotsSeekFood(t *testing.T) {
 }
 
 func TestBotsPrioritizeNearbyLargeFood(t *testing.T) {
-	for _, difficulty := range []BotDifficulty{BotMedium, BotSmart, BotPro} {
+	for _, difficulty := range []BotDifficulty{BotMedium, BotSmart, BotPro, BotSuper} {
 		a := NewArena(testConfig(), nil)
 		a.foods = nil
 		a.foodByID = make(map[uint32]*Food)
@@ -506,6 +547,221 @@ func TestBotActionsLimitedToThreePerSecond(t *testing.T) {
 	}
 }
 
+func TestSuperBotHuntsEncirclesAndUsesSlow(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	s := a.newSnake(1, "Super", 0, true, Vec2{}, 0, 100)
+	prey := a.newSnake(2, "Prey", 0, true, Vec2{X: 0, Y: 160}, 0, 50)
+	s.ProtectUntil, prey.ProtectUntil = 0, 0
+	b := &Bot{ID: 1, Difficulty: BotSuper}
+	a.snakes = map[uint32]*Snake{1: s, 2: prey}
+	a.bots = map[uint32]*Bot{1: b}
+	a.botList = []*Bot{b}
+	a.rebuildOrder()
+	a.segGrid.reset()
+	a.indexSnake(s)
+	a.indexSnake(prey)
+	a.tick = 100
+	s.StopReadyAt = 0
+
+	a.thinkSuper(b, s)
+	if b.TargetID != 2 {
+		t.Fatalf("super target = %d, want prey 2", b.TargetID)
+	}
+	if b.OrbitDir != 1 && b.OrbitDir != -1 {
+		t.Fatalf("super orbit direction = %v, want +/-1", b.OrbitDir)
+	}
+	if !a.snakeSlowed(s) {
+		t.Fatal("super bot should use slow ability when cutting tightly around prey")
+	}
+}
+
+func TestSuperBotBoostsWhileHunting(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	s := a.newSnake(1, "Super", 0, true, Vec2{}, 0, 100)
+	prey := a.newSnake(2, "Prey", 0, true, Vec2{X: 550, Y: 300}, 0, 50)
+	s.ProtectUntil, prey.ProtectUntil = 0, 0
+	b := &Bot{ID: 1, Difficulty: BotSuper}
+	a.snakes = map[uint32]*Snake{1: s, 2: prey}
+	a.bots = map[uint32]*Bot{1: b}
+	a.botList = []*Bot{b}
+	a.rebuildOrder()
+	a.segGrid.reset()
+	a.indexSnake(s)
+	a.indexSnake(prey)
+	a.tick = 100
+	s.StopReadyAt = 0
+
+	a.thinkSuper(b, s)
+	if b.TargetID != 2 || !b.WantBoost {
+		t.Fatalf("super hunt target=%d boost=%v, want prey 2 and boost", b.TargetID, b.WantBoost)
+	}
+}
+
+func TestSuperBotEscapesArenaWall(t *testing.T) {
+	cfg := testConfig()
+	cfg.ArenaRadius = 4000 // initial playable radius is half = 2000
+	a := NewArena(cfg, nil)
+	b := &Bot{ID: 0x80000000, Name: "Wall", Difficulty: BotSuper}
+	s := a.newSnake(b.ID, b.Name, 0, true, Vec2{X: 0, Y: 1900}, math.Pi/2, 100)
+	s.ProtectUntil = 0
+	b.WantAngle = s.Angle
+	b.HasWant = true
+	b.NextThink = 0
+	a.bots[b.ID] = b
+	a.botList = append(a.botList, b)
+	a.addSnake(s)
+
+	for i := 0; i < 180; i++ {
+		a.lastHumanTick = a.tick
+		a.step()
+		if a.snakes[b.ID] == nil {
+			t.Fatalf("super bot died against the arena wall at tick %d", i)
+		}
+	}
+}
+
+func TestSuperBotSteersClearOfBodyAhead(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	a.arenaRadius = 2000
+	s := a.newSnake(1, "Super", 0, true, Vec2{X: -160, Y: 0}, 0, 100)
+	other := a.newSnake(2, "Wall", 0, true, Vec2{X: 0, Y: 200}, math.Pi/2, 300)
+	s.ProtectUntil, other.ProtectUntil = 0, 0
+	b := &Bot{ID: 1, Difficulty: BotSuper, WantAngle: s.Angle, HasWant: true}
+	a.snakes = map[uint32]*Snake{1: s, 2: other}
+	a.bots = map[uint32]*Bot{1: b}
+	a.botList = []*Bot{b}
+	a.rebuildOrder()
+	a.segGrid.reset()
+	for _, sn := range a.order {
+		a.indexSnake(sn)
+	}
+	a.tick = 100
+
+	a.thinkSuper(b, s)
+	a.collectSuperObstacles(s)
+	ev := a.evalSuperPath(s, b.WantAngle, a.cfg.BaseSpeed)
+	if ev.collision {
+		t.Fatalf("super bot chose a colliding path: wantAngle=%v eval=%+v", b.WantAngle, ev)
+	}
+	if b.WantBoost {
+		t.Fatal("super bot tried to boost toward a body blocking its path")
+	}
+}
+
+func TestSuperBotSteersClearOfBombAhead(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	a.arenaRadius = 2000
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	if a.spawnFood(Vec2{X: 200, Y: 0}, 5, 0, FoodAmbient) == nil {
+		t.Fatal("failed to spawn target food")
+	}
+	s := a.newSnake(1, "Super", 0, true, Vec2{X: -120, Y: 0}, 0, 100)
+	s.ProtectUntil = 0
+	b := &Bot{ID: 1, Difficulty: BotSuper, WantAngle: s.Angle, HasWant: true}
+	a.snakes = map[uint32]*Snake{1: s}
+	a.bots = map[uint32]*Bot{1: b}
+	a.botList = []*Bot{b}
+	a.rebuildOrder()
+	a.segGrid.reset()
+	a.indexSnake(s)
+	a.tick = 100
+	a.orbs = []*Orb{{ID: 9, Pos: Vec2{X: 0, Y: 0}, Type: OrbTypeBomb, Alive: true}}
+
+	a.thinkSuper(b, s)
+	a.collectSuperObstacles(s)
+	ev := a.evalSuperPath(s, b.WantAngle, a.cfg.BaseSpeed)
+	if ev.collision {
+		t.Fatalf("super bot chose a path into a bomb: wantAngle=%v eval=%+v", b.WantAngle, ev)
+	}
+	if b.WantBoost {
+		t.Fatal("super bot tried to boost near a bomb")
+	}
+}
+
+func TestSuperBotActionsAtTenPerSecond(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	s := a.newSnake(1, "bot", 0, true, Vec2{}, 0, 100)
+	b := &Bot{ID: 1, Difficulty: BotSuper}
+	a.snakes = map[uint32]*Snake{1: s}
+	a.bots = map[uint32]*Bot{1: b}
+	a.botList = []*Bot{b}
+	a.tick = 100
+	acts := 0
+	prev := b.NextThink
+	for i := 0; i < 90; i++ {
+		a.tick = 100 + uint64(i)
+		a.updateBots()
+		if b.NextThink != prev {
+			acts++
+			prev = b.NextThink
+		}
+	}
+	if acts < 15 {
+		t.Fatalf("super bot actions in 3s = %d, want near 30 (10/s)", acts)
+	}
+}
+
+func TestBotDeathRecordedForDailyTop(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	sink := &recordingSink{}
+	a.SetStatsSink(sink)
+	joinPlayer(a, 1, 77, &fakeConn{})
+	human := a.players[1]
+	human.Name = "Killer"
+	human.Skin = 4
+
+	bot := &Bot{ID: 0x80000005, Name: "Super", Skin: 3, Difficulty: BotSuper}
+	a.bots[bot.ID] = bot
+	a.botList = append(a.botList, bot)
+	s := a.newSnake(bot.ID, bot.Name, bot.Skin, true, Vec2{X: 1000, Y: 1000}, 0, 85)
+	a.addSnake(s)
+	wantScore := s.Score()
+	a.deaths[bot.ID] = 1
+	a.applyDeaths()
+
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.results) != 1 {
+		t.Fatalf("bot death results = %+v, want one", sink.results)
+	}
+	got := sink.results[0]
+	if got.ProfileID != bot.ID || got.Name != "Super" || got.Skin != 3 || got.Score != wantScore {
+		t.Fatalf("bot result = %+v, want profile=%d name=Super skin=3 score=%d", got, bot.ID, wantScore)
+	}
+	if got.KillerProfileID != 77 || got.KillerName != "Killer" || got.KillerSkin != 4 {
+		t.Fatalf("bot victim killer = %+v, want human profile 77", got)
+	}
+}
+
+func TestBotKillCreditedInHumanDeathResult(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	sink := &recordingSink{}
+	a.SetStatsSink(sink)
+	joinPlayer(a, 1, 99, &fakeConn{})
+
+	bot := &Bot{ID: 0x80000007, Name: "Hunter", Skin: 2, Difficulty: BotSuper}
+	a.bots[bot.ID] = bot
+	a.botList = append(a.botList, bot)
+	killer := a.newSnake(bot.ID, bot.Name, bot.Skin, true, Vec2{X: 1200, Y: 0}, 0, 120)
+	a.addSnake(killer)
+	a.deaths[1] = bot.ID
+	a.applyDeaths()
+
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.results) != 1 {
+		t.Fatalf("human death results = %+v, want one", sink.results)
+	}
+	got := sink.results[0]
+	if got.ProfileID != 99 || got.KillerProfileID != bot.ID ||
+		got.KillerName != "Hunter" || got.KillerSkin != 2 {
+		t.Fatalf("human death result = %+v, want bot killer %d (Hunter)", got, bot.ID)
+	}
+}
+
 func TestSlowAbility(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	a.handleJoin(Event{Type: EventJoin, ID: 1, Name: "slower", Conn: &fakeConn{}})
@@ -559,7 +815,7 @@ func TestSlowAbility(t *testing.T) {
 	if !s.Boosting {
 		t.Fatal("boost should stay active while slowed")
 	}
-	if want := massBefore - massBefore*a.cfg.BoostDrain/30.0; math.Abs(s.Mass-want) > 1e-6 {
+	if want := massBefore - massBefore*a.boostDrainRate(s)/30.0; math.Abs(s.Mass-want) > 1e-6 {
 		t.Fatalf("mass after slowed boost = %v, want %v", s.Mass, want)
 	}
 
@@ -616,6 +872,11 @@ func TestBotRoster(t *testing.T) {
 
 	counts := map[BotDifficulty]int{}
 	names := make(map[string]bool, 150)
+	superNames := make(map[string]bool, botSuperCount)
+	pool := make(map[string]bool, len(superBotNamePool))
+	for _, name := range superBotNamePool {
+		pool[name] = true
+	}
 	for _, b := range a.bots {
 		counts[b.Difficulty]++
 		if b.Name == "" || strings.HasPrefix(b.Name, "Bot ") {
@@ -628,11 +889,42 @@ func TestBotRoster(t *testing.T) {
 			t.Fatalf("duplicate bot name %q", b.Name)
 		}
 		names[b.Name] = true
+		if b.Difficulty == BotSuper {
+			if !pool[b.Name] {
+				t.Fatalf("super bot name %q is not from the AI model pool", b.Name)
+			}
+			superNames[b.Name] = true
+		}
+	}
+	if counts[BotSuper] != 3 {
+		t.Fatalf("super bots = %d, want 3", counts[BotSuper])
+	}
+	if len(superNames) != botSuperCount {
+		t.Fatalf("super bot names = %v, want %d distinct names", superNames, botSuperCount)
 	}
 	for _, d := range []BotDifficulty{BotMedium, BotSmart, BotPro} {
-		if counts[d] != 50 {
-			t.Fatalf("%s bots = %d, want 50", d, counts[d])
+		if counts[d] != 49 {
+			t.Fatalf("%s bots = %d, want 49", d, counts[d])
 		}
+	}
+}
+
+func TestSuperBotNamesChangeBetweenRosters(t *testing.T) {
+	combos := map[string]bool{}
+	for seed := int64(1); seed <= 12; seed++ {
+		c := testConfig()
+		c.Bots = botSuperCount
+		c.Seed = seed
+		a := NewArena(c, nil)
+		names := make([]string, 0, botSuperCount)
+		for _, b := range a.bots {
+			names = append(names, b.Name)
+		}
+		sort.Strings(names)
+		combos[strings.Join(names, ",")] = true
+	}
+	if len(combos) < 2 {
+		t.Fatalf("super bot names never varied across seeded rosters: %v", combos)
 	}
 }
 

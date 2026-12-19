@@ -40,7 +40,8 @@ type Event struct {
 	Emote     uint8
 }
 
-// GameResult is a finished game of a human player with a profile.
+// GameResult is a finished game with a profile: a human player, or a bot run
+// using the bot's high-bit ID as an ephemeral profile ID for the daily top.
 type GameResult struct {
 	ProfileID       uint32
 	Name            string
@@ -90,6 +91,8 @@ type Player struct {
 }
 
 type Bot struct {
+	// ID is also used as the bot's ephemeral profile ID on the daily
+	// leaderboard; its high bit keeps it disjoint from real profile IDs.
 	ID             uint32
 	Name           string
 	Skin           uint8
@@ -100,6 +103,11 @@ type Bot struct {
 	HasWant        bool
 	WantBoost      bool
 	BoostLockUntil uint64
+	// Super-bot hunt/orbit state: current prey, last orbit direction and
+	// whether the orbit side was chosen for this prey.
+	TargetID     uint32
+	LastTargetID uint32
+	OrbitDir     float64
 	// Disabled bots stay in the roster (and keep their identity) while the
 	// human count temporarily reduces the desired active bot count.
 	Disabled bool
@@ -173,6 +181,7 @@ type Arena struct {
 	order       []*Snake
 	rankScratch []*Snake
 	aliveCount  int
+	aliveHumans int
 	identSeq    uint32
 	encoders    []*snapEncoder
 	dueScratch  []*Player
@@ -207,12 +216,15 @@ type Arena struct {
 
 	deaths map[uint32]uint32
 
-	foodScratch    []*Food
-	segScratch     []segEntry
-	botFoodScratch []*Food
-	botSegScratch  []segEntry
-	col            collisionScratch
-	deathScratch   deathScratch
+	foodScratch     []*Food
+	segScratch      []segEntry
+	superObstacles  []superObstacle
+	superDynamic    []superDynamicObstacle
+	superSegScratch []segEntry
+	botFoodScratch  []*Food
+	botSegScratch   []segEntry
+	col             collisionScratch
+	deathScratch    deathScratch
 
 	statsMu sync.Mutex
 	stats   Stats
@@ -267,6 +279,9 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		orbBlastScratch: make([]segEntry, 0, 128),
 		foodScratch:     make([]*Food, 0, 1024),
 		segScratch:      make([]segEntry, 0, 512),
+		superObstacles:  make([]superObstacle, 0, 128),
+		superDynamic:    make([]superDynamicObstacle, 0, 32),
+		superSegScratch: make([]segEntry, 0, 256),
 		botFoodScratch:  make([]*Food, 0, 64),
 		botSegScratch:   make([]segEntry, 0, 64),
 		rankScratch:     make([]*Snake, 0, cfg.MaxPlayers+cfg.Bots),
@@ -291,12 +306,26 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		}
 	}
 
-	names := a.botRoster(cfg.Bots)
+	regularBots := cfg.Bots - botSuperCount
+	if regularBots < 0 {
+		regularBots = 0
+	}
+	var superNames []string
+	if cfg.Bots > 0 {
+		superNames = a.pickSuperBotNames()
+	}
+	names := a.botRoster(regularBots, superNames...)
 	for i := 0; i < cfg.Bots; i++ {
+		name := ""
+		if i < botSuperCount {
+			name = superNames[i]
+		} else {
+			name = names[i-botSuperCount]
+		}
 		id := uint32(0x80000000) + uint32(i)
 		b := &Bot{
 			ID:         id,
-			Name:       names[i],
+			Name:       name,
 			Skin:       uint8(a.rng.Intn(SkinCount)),
 			Difficulty: botDifficultyForIndex(i),
 		}
@@ -671,6 +700,9 @@ func (a *Arena) spawnBotSnake(b *Bot) {
 	b.WantBoost = false
 	b.BoostLockUntil = a.tick
 	b.NextThink = a.tick
+	b.TargetID = 0
+	b.LastTargetID = 0
+	b.OrbitDir = 0
 	// Index immediately so safeSpawn sees this body while the roster spawns.
 	a.addSnake(s)
 }
@@ -768,10 +800,6 @@ func (a *Arena) syncBotCount() {
 func (a *Arena) updateBots() {
 	a.syncBotCount()
 	dt := 1.0 / float64(a.cfg.TickRate)
-	minActionTicks := uint64(math.Ceil(float64(a.cfg.TickRate) / botActionsPerSecond))
-	if minActionTicks < 1 {
-		minActionTicks = 1
-	}
 	for _, b := range a.botList {
 		if b.Disabled {
 			continue
@@ -783,8 +811,18 @@ func (a *Arena) updateBots() {
 			}
 			continue
 		}
+		rate := float64(botActionsPerSecond)
+		if b.Difficulty == BotSuper {
+			rate = botSuperActionsPerSecond
+		}
+		minActionTicks := uint64(math.Ceil(float64(a.cfg.TickRate) / rate))
+		if minActionTicks < 1 {
+			minActionTicks = 1
+		}
 		if a.tick >= b.NextThink {
 			switch b.Difficulty {
+			case BotSuper:
+				a.thinkSuper(b, s)
 			case BotSmart:
 				a.thinkSmart(b, s)
 			case BotPro:
@@ -792,8 +830,8 @@ func (a *Arena) updateBots() {
 			default:
 				a.thinkMedium(b, s)
 			}
-			// Cap decisions at botActionsPerSecond regardless of difficulty
-			// or urgency branch; movement itself stays continuously smoothed.
+			// Cap decisions at the difficulty's action rate; movement itself
+			// stays continuously smoothed.
 			if earliest := a.tick + minActionTicks; b.NextThink < earliest {
 				b.NextThink = earliest
 			}

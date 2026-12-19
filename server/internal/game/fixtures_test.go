@@ -19,15 +19,22 @@ import (
 // Regenerate after a protocol change: UPDATE_FIXTURES=1 go test ./internal/game -run Fixtures
 
 type fixtureSnake struct {
-	ID     uint32 `json:"id"`
-	Name   string `json:"name"`
-	Self   bool   `json:"self"`
-	Emote  *uint8 `json:"emote,omitempty"`
-	Points int    `json:"points"`
+	ID        uint32 `json:"id"`
+	Name      string `json:"name"`
+	Self      bool   `json:"self"`
+	Emote     *uint8 `json:"emote,omitempty"`
+	Invisible bool   `json:"invisible,omitempty"`
+	Points    int    `json:"points"`
 }
 
-func makeFixtureSnake(id uint32, name string, flags uint8, emote uint8, hasEmote bool, points int) fixtureSnake {
-	s := fixtureSnake{ID: id, Name: name, Self: flags&protocol.FlagSelf != 0, Points: points}
+func makeFixtureSnake(id uint32, name string, flags uint16, emote uint8, hasEmote bool, points int) fixtureSnake {
+	s := fixtureSnake{
+		ID:        id,
+		Name:      name,
+		Self:      flags&protocol.FlagSelf != 0,
+		Invisible: flags&protocol.FlagInvisible != 0,
+		Points:    points,
+	}
 	if hasEmote {
 		e := emote
 		s.Emote = &e
@@ -54,6 +61,7 @@ type fixtureMsg struct {
 	Version        uint8               `json:"protocolVersion,omitempty"`
 	Rank           uint16              `json:"rank,omitempty"`
 	Total          uint16              `json:"total,omitempty"`
+	RealPlayers    uint16              `json:"realPlayers,omitempty"`
 	FoodReset      bool                `json:"foodReset,omitempty"`
 	Snakes         []fixtureSnake      `json:"snakes,omitempty"`
 	Adds           []uint32            `json:"adds,omitempty"`
@@ -62,9 +70,15 @@ type fixtureMsg struct {
 	Orbs           []fixtureOrb        `json:"orbs,omitempty"`
 	OrbTotal       uint16              `json:"orbTotal,omitempty"`
 	BonusRemaining float32             `json:"bonusRemaining,omitempty"`
+	InvisRemaining float32             `json:"invisRemaining,omitempty"`
+	ZoomRemaining  float32             `json:"zoomRemaining,omitempty"`
 	X              float32             `json:"x,omitempty"`
 	Y              float32             `json:"y,omitempty"`
+	Angle          float32             `json:"angle,omitempty"`
 	Radius         float32             `json:"radius,omitempty"`
+	SnakeID        uint32              `json:"snakeId,omitempty"`
+	Freeze         float32             `json:"freeze,omitempty"`
+	Name           string              `json:"name,omitempty"`
 }
 
 func fixturePath() string {
@@ -105,6 +119,10 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 	conn.fail = 1
 	a.sendSnapshot(p) // dropped -> next one resets food
 	a.sendSnapshot(p)
+	a.applyOrbInvis(self)
+	a.sendSnapshot(p) // active invisibility bit + remaining time
+	a.applyOrbZoom(self)
+	a.sendSnapshot(p) // active zoom bonus + remaining time
 
 	identities := map[uint32]string{}
 	var out []fixtureMsg
@@ -120,6 +138,7 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 			d := decodeSnapshot(t, m)
 			fm.Rank = d.rank
 			fm.Total = d.total
+			fm.RealPlayers = d.realPlayers
 			fm.FoodReset = d.flags&protocol.SnapFoodReset != 0
 			for _, s := range d.snakes {
 				if s.identity {
@@ -136,6 +155,8 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 			}
 			fm.OrbTotal = d.orbTotal
 			fm.BonusRemaining = d.bonusRemaining
+			fm.InvisRemaining = d.invisRemaining
+			fm.ZoomRemaining = d.zoomRemaining
 		default:
 			continue
 		}
@@ -148,6 +169,22 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 		X:      12.5,
 		Y:      -7.25,
 		Radius: 120,
+	})
+	rev := a.encodeOrbReverse(7, 12.5, -7.25, 2.4, 1.0)
+	out = append(out, fixtureMsg{
+		Kind:    "orbReverse",
+		Data:    base64.StdEncoding.EncodeToString(rev),
+		SnakeID: 7,
+		X:       12.5,
+		Y:       -7.25,
+		Angle:   2.4,
+		Freeze:  1.0,
+	})
+	kill := encodeKillNotice("Victim")
+	out = append(out, fixtureMsg{
+		Kind: "killNotice",
+		Data: base64.StdEncoding.EncodeToString(kill),
+		Name: "Victim",
 	})
 	return out
 }
@@ -187,6 +224,18 @@ func TestProtocolFixtures(t *testing.T) {
 			}
 			continue
 		}
+		if fm.Kind == "orbReverse" {
+			if len(data) != 1+4+16 || data[0] != protocol.MsgOrbReverse {
+				t.Fatalf("fixture %d bad orbReverse payload", i)
+			}
+			continue
+		}
+		if fm.Kind == "killNotice" {
+			if len(data) < 1+1 || data[0] != protocol.MsgKillNotice {
+				t.Fatalf("fixture %d bad killNotice payload", i)
+			}
+			continue
+		}
 		if fm.Kind != "snapshot" {
 			continue
 		}
@@ -203,7 +252,8 @@ func TestProtocolFixtures(t *testing.T) {
 			orbs = append(orbs, fixtureOrb{ID: o.id, Type: o.typ, VX: float32(o.vx), VY: float32(o.vy)})
 		}
 		if !reflect.DeepEqual(snakes, fm.Snakes) || !reflect.DeepEqual(orbs, fm.Orbs) || d.orbTotal != fm.OrbTotal ||
-			d.bonusRemaining != fm.BonusRemaining ||
+			d.bonusRemaining != fm.BonusRemaining || d.invisRemaining != fm.InvisRemaining ||
+			d.zoomRemaining != fm.ZoomRemaining || d.realPlayers != fm.RealPlayers ||
 			(d.flags&protocol.SnapFoodReset != 0) != fm.FoodReset ||
 			d.rank != fm.Rank || d.total != fm.Total || len(d.updates) != len(fm.Updates) {
 			t.Fatalf("fixture %d decodes differently: %+v vs %+v (rank %d/%d vs %d/%d)", i, snakes, fm.Snakes, d.rank, d.total, fm.Rank, fm.Total)
@@ -216,7 +266,8 @@ func TestProtocolFixtures(t *testing.T) {
 	for i := range fresh {
 		if fresh[i].Kind != committed[i].Kind || len(fresh[i].Snakes) != len(committed[i].Snakes) ||
 			len(fresh[i].Orbs) != len(committed[i].Orbs) || fresh[i].OrbTotal != committed[i].OrbTotal ||
-			fresh[i].BonusRemaining != committed[i].BonusRemaining {
+			fresh[i].BonusRemaining != committed[i].BonusRemaining || fresh[i].InvisRemaining != committed[i].InvisRemaining ||
+			fresh[i].ZoomRemaining != committed[i].ZoomRemaining || fresh[i].RealPlayers != committed[i].RealPlayers {
 			t.Fatalf("message %d layout changed: regenerate fixtures and update the client", i)
 		}
 	}

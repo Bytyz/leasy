@@ -300,10 +300,139 @@ func TestOrbSpeedBonusRefreshResetsTimerToMax(t *testing.T) {
 	}
 }
 
-func TestOrbSpawnTypesAreRandomAcrossAllThree(t *testing.T) {
+func TestInvisibilityOrbGivesTenSecondsAndRefreshes(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	a.tick = 100
+	s.ProtectUntil = 0
+	s.Head = Vec2{X: 0, Y: 0}
+	s.Angle = 0
+	s.Segments = []Vec2{s.Head}
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	hasSelfFlag := func(snap decodedSnapshot, flag uint16) (found, set bool) {
+		for _, sn := range snap.snakes {
+			if sn.flags&protocol.FlagSelf != 0 {
+				found = true
+				set = sn.flags&flag != 0
+			}
+		}
+		return found, set
+	}
+
+	a.orbs = []*Orb{{ID: 60, Pos: s.Head, Type: OrbTypeInvis, Alive: true}}
+	a.detectOrbHits()
+	if a.orbs[0].Alive {
+		t.Fatal("invisibility orb stayed alive after collection")
+	}
+	wantUntil := a.tick + uint64(a.cfg.TickRate*orbInvisSeconds)
+	if s.InvisUntil != wantUntil {
+		t.Fatalf("invisibility until = %d, want %d", s.InvisUntil, wantUntil)
+	}
+	a.sendSnapshot(p)
+	snap := lastSnapshot(t, conn)
+	if math.Abs(float64(snap.invisRemaining)-float64(orbInvisSeconds)) > 1e-3 {
+		t.Fatalf("snapshot invisRemaining = %v, want %d", snap.invisRemaining, orbInvisSeconds)
+	}
+	if found, set := hasSelfFlag(snap, protocol.FlagInvisible); !found || !set {
+		t.Fatalf("snapshot self invisible flag found=%v set=%v, want true", found, set)
+	}
+
+	// Picking up another invisibility orb resets the timer to the full 10s.
+	a.tick += uint64(a.cfg.TickRate * 4)
+	a.orbs = []*Orb{{ID: 61, Pos: s.Head, Type: OrbTypeInvis, Alive: true}}
+	a.detectOrbHits()
+	wantUntil = a.tick + uint64(a.cfg.TickRate*orbInvisSeconds)
+	if s.InvisUntil != wantUntil {
+		t.Fatalf("refreshed invisibility until = %d, want %d", s.InvisUntil, wantUntil)
+	}
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	if math.Abs(float64(snap.invisRemaining)-float64(orbInvisSeconds)) > 1e-3 {
+		t.Fatalf("snapshot invisRemaining after refresh = %v, want %d", snap.invisRemaining, orbInvisSeconds)
+	}
+
+	// After the timer expires the flag and remaining time clear.
+	a.tick = s.InvisUntil
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	if snap.invisRemaining != 0 {
+		t.Fatalf("expired invisRemaining = %v, want 0", snap.invisRemaining)
+	}
+	if found, set := hasSelfFlag(snap, protocol.FlagInvisible); !found || set {
+		t.Fatalf("snapshot self invisible flag after expiry found=%v set=%v, want false", found, set)
+	}
+}
+
+func TestZoomOrbGivesMaxVisibilityForTenSecondsAndRefreshes(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	a.tick = 100
+	s.ProtectUntil = 0
+	s.Head = Vec2{X: 0, Y: 0}
+	s.Angle = 0
+	s.Segments = []Vec2{s.Head}
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	normalView := a.viewRadiusForSnake(s)
+	if normalView >= a.cfg.ViewRadius {
+		t.Fatalf("start view radius = %v, want less than max %v", normalView, a.cfg.ViewRadius)
+	}
+	a.orbs = []*Orb{{ID: 70, Pos: s.Head, Type: OrbTypeZoom, Alive: true}}
+	a.detectOrbHits()
+	if a.orbs[0].Alive {
+		t.Fatal("zoom orb stayed alive after collection")
+	}
+	wantUntil := a.tick + uint64(a.cfg.TickRate*orbZoomSeconds)
+	if s.ZoomUntil != wantUntil {
+		t.Fatalf("zoom until = %d, want %d", s.ZoomUntil, wantUntil)
+	}
+	if got := a.viewRadiusForSnake(s); got != a.cfg.ViewRadius {
+		t.Fatalf("zoomed view radius = %v, want max %v", got, a.cfg.ViewRadius)
+	}
+	a.sendSnapshot(p)
+	snap := lastSnapshot(t, conn)
+	if math.Abs(float64(snap.zoomRemaining)-float64(orbZoomSeconds)) > 1e-3 {
+		t.Fatalf("snapshot zoomRemaining = %v, want %d", snap.zoomRemaining, orbZoomSeconds)
+	}
+
+	// Picking up another zoom orb resets the timer to the full 10s.
+	a.tick += uint64(a.cfg.TickRate * 4)
+	a.orbs = []*Orb{{ID: 71, Pos: s.Head, Type: OrbTypeZoom, Alive: true}}
+	a.detectOrbHits()
+	wantUntil = a.tick + uint64(a.cfg.TickRate*orbZoomSeconds)
+	if s.ZoomUntil != wantUntil {
+		t.Fatalf("refreshed zoom until = %d, want %d", s.ZoomUntil, wantUntil)
+	}
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	if math.Abs(float64(snap.zoomRemaining)-float64(orbZoomSeconds)) > 1e-3 {
+		t.Fatalf("snapshot zoomRemaining after refresh = %v, want %d", snap.zoomRemaining, orbZoomSeconds)
+	}
+
+	// After expiry the view radius returns to the mass-based radius and the
+	// snapshot timer clears.
+	a.tick = s.ZoomUntil
+	if got := a.viewRadiusForSnake(s); got != normalView {
+		t.Fatalf("expired view radius = %v, want %v", got, normalView)
+	}
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	if snap.zoomRemaining != 0 {
+		t.Fatalf("expired zoomRemaining = %v, want 0", snap.zoomRemaining)
+	}
+}
+
+func TestOrbSpawnTypesAreRandomAcrossAllSix(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	seen := map[uint8]bool{}
-	for i := 0; i < 60; i++ {
+	for i := 0; i < 80; i++ {
 		a.spawnOrb()
 	}
 	for _, o := range a.orbs {
@@ -312,10 +441,100 @@ func TestOrbSpawnTypesAreRandomAcrossAllThree(t *testing.T) {
 		}
 		seen[o.Type] = true
 	}
-	for _, typ := range []uint8{OrbTypeBomb, OrbTypeSpeed, OrbTypeSlow} {
+	for _, typ := range []uint8{OrbTypeBomb, OrbTypeSpeed, OrbTypeSlow, OrbTypeReverse, OrbTypeInvis, OrbTypeZoom} {
 		if !seen[typ] {
 			t.Fatalf("random spawn never produced orb type %d: %v", typ, seen)
 		}
+	}
+}
+
+func TestReverseOrbSwapsHeadAndTailAndReverses(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	a.tick = 100
+	s.ProtectUntil = 0
+	s.Angle = 0
+	s.TargetAngle = 0
+	s.Head = Vec2{X: 0, Y: 0}
+	s.Segments = []Vec2{
+		{X: 0, Y: 0},
+		{X: -20, Y: 0},
+		{X: -40, Y: 0},
+		{X: -60, Y: 0},
+	}
+	s.BodyLen = 60
+	s.Trail = []Vec2{{X: -60, Y: 0}, {X: -40, Y: 0}, {X: -20, Y: 0}, {X: 0, Y: 0}}
+	s.TrailLen = 60
+	s.Speed = a.cfg.BaseSpeed
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	a.orbs = []*Orb{{ID: 50, Pos: s.Head, Type: OrbTypeReverse, Alive: true}}
+	a.detectOrbHits()
+
+	if a.orbs[0].Alive {
+		t.Fatal("reverse orb stayed alive after collection")
+	}
+	// Animation starts: the snake stays in its old pose until the timer ends.
+	if !s.ReversePending || s.ReverseStopUntil != a.tick+uint64(a.cfg.TickRate) || math.Abs(s.ReverseAngle-math.Pi) > 1e-6 {
+		t.Fatalf("reverse pending=%v stop=%d angle=%v, want pending until %d angle pi", s.ReversePending, s.ReverseStopUntil, s.ReverseAngle, a.tick+uint64(a.cfg.TickRate))
+	}
+	if s.Head != (Vec2{}) {
+		t.Fatalf("head moved before animation completed: %+v", s.Head)
+	}
+	var rev *protocol.Reader
+	for _, msg := range conn.msgs {
+		if len(msg) > 0 && msg[0] == protocol.MsgOrbReverse {
+			rev = &protocol.Reader{B: msg, Off: 1}
+			if got := rev.U32(); got != 1 {
+				t.Fatalf("orbReverse snake id = %d, want 1", got)
+			}
+			x, y, ang, freeze := rev.F32(), rev.F32(), rev.F32(), rev.F32()
+			if math.Abs(float64(x)-(-60)) > 1e-3 || math.Abs(float64(y)) > 1e-3 || math.Abs(angleDelta(float64(ang), math.Pi)) > 1e-3 {
+				t.Fatalf("orbReverse payload = (%v,%v,%v), want target (-60,0,pi)", x, y, ang)
+			}
+			if math.Abs(float64(freeze)-1.0) > 1e-6 {
+				t.Fatalf("orbReverse freeze = %v, want 1.0", freeze)
+			}
+			break
+		}
+	}
+	if rev == nil {
+		t.Fatal("reverse event was not sent to the player")
+	}
+
+	// While animating, the head stays put; when the timer ends the head/tail
+	// swap completes and the next movement tick carries the snake opposite.
+	a.moveSnake(s, 1.0/30.0)
+	if s.Head != (Vec2{}) {
+		t.Fatalf("animating reverse head moved to %+v, want (0,0)", s.Head)
+	}
+	a.tick = s.ReverseStopUntil
+	s.TargetAngle = s.Angle
+	a.moveSnake(s, 1.0/30.0)
+	if s.Head.X >= -60 {
+		t.Fatalf("head after reverse move = %+v, want moving opposite from -60", s.Head)
+	}
+	if s.Segments[0] != s.Head || s.Segments[len(s.Segments)-1] != (Vec2{}) {
+		t.Fatalf("segments after reverse = %+v, want head at old tail and tail at old head", s.Segments)
+	}
+	if math.Abs(angleDelta(s.Angle, math.Pi)) > 1e-6 {
+		t.Fatalf("angle after reverse = %v, want %v (opposite)", s.Angle, math.Pi)
+	}
+	if len(s.Trail) < 5 || s.Trail[0] != (Vec2{}) ||
+		math.Hypot(s.Trail[3].X-(-60), s.Trail[3].Y) > 1e-6 {
+		t.Fatalf("trail after reverse = %+v, want old head -> old tail -> new movement", s.Trail)
+	}
+	if s.TrailLen < 65.5 || s.TrailLen > 66.5 {
+		t.Fatalf("trail length after reverse + one move = %v, want ~66", s.TrailLen)
+	}
+	if s.ReversePending {
+		t.Fatal("reverse should be complete after animation")
+	}
+	if math.Abs(angleDelta(p.InputAngle, s.Angle)) > 1e-6 {
+		t.Fatalf("player input angle = %v, want reversed angle %v", p.InputAngle, s.Angle)
 	}
 }
 

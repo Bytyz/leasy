@@ -215,6 +215,49 @@ export class PredictedSnake {
     }
   }
 
+  /** Reverses the predicted body: old tail becomes the new head. */
+  reverse(x: number, y: number, angle: number): void {
+    const oldTrail = this.trail;
+    const oldX = this.x;
+    const oldY = this.y;
+    const newTrail: Point[] = [{ x: oldX, y: oldY }];
+    let acc = 0;
+    let px = oldX;
+    let py = oldY;
+    for (let i = oldTrail.length - 1; i >= 0 && acc < this.bodyLen; i--) {
+      const q = oldTrail[i];
+      const dx = q.x - px;
+      const dy = q.y - py;
+      const d = Math.hypot(dx, dy);
+      if (d < 1e-6) continue;
+      if (acc + d >= this.bodyLen) {
+        const t = (this.bodyLen - acc) / d;
+        newTrail.push({ x: px + dx * t, y: py + dy * t });
+        acc = this.bodyLen;
+        break;
+      }
+      newTrail.push({ x: q.x, y: q.y });
+      acc += d;
+      px = q.x;
+      py = q.y;
+    }
+    if (newTrail.length === 1) newTrail.push({ x, y });
+    else newTrail[newTrail.length - 1] = { x, y };
+    let trailLen = 0;
+    for (let i = 1; i < newTrail.length; i++) {
+      trailLen += Math.hypot(newTrail[i].x - newTrail[i - 1].x, newTrail[i].y - newTrail[i - 1].y);
+    }
+    this.trail = newTrail;
+    this.trailLen = trailLen;
+    this.x = x;
+    this.y = y;
+    this.angle = angle;
+    this.speed = this.cfg.baseSpeed;
+    this.turnVel = 0;
+    this.offX = 0;
+    this.offY = 0;
+  }
+
   /** Shifts the whole simulated snake (authoritative reconciliation snap). */
   applyCorrection(dx: number, dy: number): void {
     this.x += dx;

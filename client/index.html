@@ -225,6 +225,7 @@
           <ol id="leaderboard" class="leaderboard"></ol>
         </div>
 
+        <div id="real-players" class="real-players" aria-label="Real players online">0</div>
         <div class="hud-bottom-left panel mini-panel">
           <canvas id="minimap" width="180" height="180" aria-label="Minimap"></canvas>
         </div>
@@ -280,6 +281,9 @@
             <span class="bonus-icon bomb" role="img" aria-label="Bomb" title="Bomb — explodes on head touch">💣</span>
             <span class="bonus-icon speed" role="img" aria-label="Speed +20%" title="Speed +20% for 10 seconds">⚡</span>
             <span class="bonus-icon slow" role="img" aria-label="Slow -20%" title="Slow -20% for 10 seconds">🐌</span>
+            <span class="bonus-icon reverse" role="img" aria-label="Reverse" title="Swap head and tail — reverse direction">↺</span>
+            <span class="bonus-icon invis" role="img" aria-label="Invisibility" title="98% transparent for 10 seconds">👀</span>
+            <span class="bonus-icon zoom" role="img" aria-label="Zoom" title="Maximum visibility for 10 seconds">🔍</span>
           </div>
           <div class="sound-toggles">
             <button id="menu-sound" class="sound-toggle" type="button">SFX: ON</button>
@@ -293,7 +297,7 @@
           </div>
 
           <details class="records">
-            <summary>ALL-TIME TOP</summary>
+            <summary>DAILY TOP</summary>
             <ol id="records" class="records-list">
               <li class="empty">No records yet</li>
             </ol>

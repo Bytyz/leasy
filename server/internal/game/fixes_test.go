@@ -38,7 +38,7 @@ func (c *flakyConn) TrySend(msg []byte) bool {
 
 type decodedSnake struct {
 	id       uint32
-	flags    uint8
+	flags    uint16
 	name     string
 	identity bool
 	emote    uint8
@@ -59,7 +59,10 @@ type decodedSnapshot struct {
 	flags          uint8
 	rank           uint16
 	total          uint16
+	realPlayers    uint16
 	bonusRemaining float32
+	invisRemaining float32
+	zoomRemaining  float32
 	snakes         []decodedSnake
 	adds           []uint32
 	addValues      map[uint32]uint16
@@ -81,16 +84,21 @@ func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
 	r.F32()
 	r.F32()
 	bonusRemaining := r.F32()
+	invisRemaining := r.F32()
+	zoomRemaining := r.F32()
 	var out decodedSnapshot
 	out.bonusRemaining = bonusRemaining
+	out.invisRemaining = invisRemaining
+	out.zoomRemaining = zoomRemaining
 	out.rank = r.U16()
 	out.total = r.U16()
+	out.realPlayers = r.U16()
 	out.flags = r.U8()
 	n := int(r.U16())
 	for i := 0; i < n; i++ {
 		var s decodedSnake
 		s.id = r.U32()
-		s.flags = r.U8()
+		s.flags = r.U16()
 		if s.flags&protocol.FlagIdentity != 0 {
 			s.identity = true
 			r.U8()
@@ -257,6 +265,9 @@ func TestSnapshotRankAndTotalIncludeBots(t *testing.T) {
 	snap := lastSnapshot(t, conn)
 	if snap.rank != 3 || snap.total != 3 {
 		t.Fatalf("viewer rank/total = %d/%d, want 3/3", snap.rank, snap.total)
+	}
+	if snap.realPlayers != 2 {
+		t.Fatalf("snapshot real players = %d, want 2 (bot excluded)", snap.realPlayers)
 	}
 }
 

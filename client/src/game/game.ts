@@ -2,7 +2,7 @@
 // generated sync functions with non-eval equivalents so a strict CSP works).
 import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
-import type { FoodState, LeaderboardEntry, OrbState, Point, Snapshot, Welcome } from '../net/protocol';
+import type { FoodState, LeaderboardEntry, OrbReverse, OrbState, Point, Snapshot, Welcome } from '../net/protocol';
 import { FOOD_COLORS, foodDisplayColor, skinAt } from './config';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
 import { RemoteSnake, SnapshotClock } from './remote';
@@ -29,6 +29,9 @@ interface RemoteEntry {
   view: SnakeRibbon;
   name: Text;
   emote: EmoteView;
+  protected: boolean;
+  invisible: boolean;
+  reverseAnim: ReverseAnim | null;
 }
 
 interface PopEffect {
@@ -122,6 +125,39 @@ function foodCoreRadius(value: number): number {
   return Math.min(25, 2.5 + 4.5 * Math.max(0.1, value));
 }
 
+/** Point at fractional arc length t (0..1) along a head -> tail polyline. */
+function pointAlongPath(path: Point[], t: number): Point {
+  if (path.length === 0) return { x: 0, y: 0 };
+  if (path.length === 1 || t <= 0) return path[0];
+  let total = 0;
+  for (let i = 1; i < path.length; i++) {
+    total += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+  }
+  if (total <= 1e-6 || t >= 1) return path[path.length - 1];
+  const target = total * t;
+  let acc = 0;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const seg = Math.hypot(b.x - a.x, b.y - a.y);
+    if (seg <= 1e-9) continue;
+    if (acc + seg >= target) {
+      const u = (target - acc) / seg;
+      return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+    }
+    acc += seg;
+  }
+  return path[path.length - 1];
+}
+
+interface ReverseAnim {
+  startMs: number;
+  endMs: number;
+  x: number;
+  y: number;
+  angle: number;
+}
+
 const FOOD_TEXTURE_SIZE = 128;
 const FOOD_GLINT_TEXTURE_SIZE = 64;
 const ORB_RADIUS = 15; // must match server orbRadius (50% larger than 10)
@@ -137,6 +173,8 @@ const ORB_SCALE = ORB_RADIUS / 64;
 const ORB_EXTRAPOLATION_MAX_MS = 220;
 const ORB_CORRECTION_RATE = 30; // 1/s, decay of snapshot correction offsets
 const BLAST_DURATION_MS = 520;
+// 98% transparency (fully transparent-looking ghost) while invisibility is active.
+const INVIS_ALPHA = 0.02;
 const ORB_STYLES = [
   {
     ball: ['rgba(255,243,205,0.96)', 'rgba(255,166,92,0.72)', 'rgba(126,40,30,0.7)', 'rgba(38,12,18,0.93)'],
@@ -155,6 +193,24 @@ const ORB_STYLES = [
     edge: 'rgba(155,205,255,0.9)',
     glow: 'rgba(170,215,255,0.85)',
     emoji: '🐌',
+  },
+  {
+    ball: ['rgba(255,230,250,0.96)', 'rgba(240,140,230,0.72)', 'rgba(104,32,112,0.7)', 'rgba(31,10,38,0.93)'],
+    edge: 'rgba(255,170,240,0.9)',
+    glow: 'rgba(255,150,230,0.85)',
+    emoji: '↺',
+  },
+  {
+    ball: ['rgba(235,242,255,0.96)', 'rgba(158,178,255,0.72)', 'rgba(58,72,152,0.7)', 'rgba(18,22,54,0.93)'],
+    edge: 'rgba(190,205,255,0.9)',
+    glow: 'rgba(180,198,255,0.85)',
+    emoji: '👀',
+  },
+  {
+    ball: ['rgba(240,255,250,0.96)', 'rgba(150,230,225,0.72)', 'rgba(45,110,125,0.7)', 'rgba(12,30,42,0.93)'],
+    edge: 'rgba(175,235,240,0.9)',
+    glow: 'rgba(160,235,245,0.85)',
+    emoji: '🔍',
   },
 ] as const;
 // Removed/expired pellets fade their opacity to zero before disposal.
@@ -247,6 +303,11 @@ export class Game {
   private bonusKind: 'speed' | 'slow' | null = null;
   private bonusUntil = 0;
   private lastBonusShown = '';
+  private reverseStopUntil = 0;
+  private reverseAnim: ReverseAnim | null = null;
+  private spawnProtected = false;
+  private invisUntil = 0;
+  private zoomBonusUntil = 0;
 
   private predicted: PredictedSnake | null = null;
   private ownView!: SnakeRibbon;
@@ -490,7 +551,7 @@ export class Game {
     }
   }
 
-  private updateEmote(view: EmoteView, head: Point, radius: number, now: number): void {
+  private updateEmote(view: EmoteView, head: Point, radius: number, now: number, opacity = 1): void {
     if (view.id === -1) return;
     let alpha = 1;
     if (view.hideAt > 0) {
@@ -520,7 +581,7 @@ export class Game {
     view.sprite.scale.set(scale);
     const bob = Math.sin(now * 0.005 + view.id * 1.7) * 2 / this.zoom;
     view.sprite.position.set(head.x, head.y - radius - 34 / this.zoom + bob);
-    view.sprite.alpha = alpha;
+    view.sprite.alpha = alpha * opacity;
   }
 
   private hideEmote(view: EmoteView | null): void {
@@ -621,6 +682,13 @@ export class Game {
     this.bonusKind = null;
     this.bonusUntil = 0;
     this.lastBonusShown = '';
+    this.reverseStopUntil = 0;
+    this.reverseAnim = null;
+    this.spawnProtected = false;
+    this.invisUntil = 0;
+    this.zoomBonusUntil = 0;
+    this.ownView.alpha = 1;
+    this.ownName.alpha = 1;
     this.callbacks.onBonusTimer(null, 0);
     this.predicted = null;
     this.fixedAccumulator = 0;
@@ -683,12 +751,23 @@ export class Game {
         const view = new SnakeRibbon(this.eyeTexture!);
         const name = makeName(snake.name);
         const emote = this.createEmoteView();
-        this.remotes.set(snake.id, { entity, view, name, emote });
+        const entry: RemoteEntry = {
+          entity,
+          view,
+          name,
+          emote,
+          protected: snake.protected,
+          invisible: snake.invisible,
+          reverseAnim: null,
+        };
+        this.remotes.set(snake.id, entry);
         this.snakeLayer.addChild(view);
         this.nameLayer.addChild(name);
         this.applyEmote(emote, snake.emote, now);
       } else {
         entry.entity.push(snake, now, serverMs);
+        entry.protected = snake.protected;
+        entry.invisible = snake.invisible;
         if (entry.name.text !== snake.name) entry.name.text = snake.name;
         this.applyEmote(entry.emote, snake.emote, now);
       }
@@ -826,6 +905,12 @@ export class Game {
     this.applyOrbs(snapshot.orbs, now);
 
     if (selfSnap) {
+      this.spawnProtected = selfSnap.protected;
+      this.invisUntil = selfSnap.invisible
+        ? now + Math.max(0, snapshot.invisRemaining) * 1000
+        : 0;
+      this.zoomBonusUntil =
+        snapshot.zoomRemaining > 0 ? now + snapshot.zoomRemaining * 1000 : 0;
       this.speedBonusFactor = selfSnap.speedUp ? 1.2 : selfSnap.speedDown ? 0.8 : 1;
       const bonusKind: 'speed' | 'slow' | null = selfSnap.speedUp ? 'speed' : selfSnap.speedDown ? 'slow' : null;
       if (bonusKind !== this.bonusKind) {
@@ -864,31 +949,35 @@ export class Game {
         this.predicted.name = selfSnap.name;
         this.predicted.skin = selfSnap.skin;
         if (this.ownName.text !== selfSnap.name) this.ownName.text = selfSnap.name;
-        // Reconcile against the predicted head from one RTT ago: the snapshot
-        // was generated before its network transit, so comparing with the
-        // current (latency-ahead) head shifts the whole body every snapshot.
-        const ref = this.sampleHeadAt(now - this.roundTripMs) ?? this.predicted;
-        const dx = selfSnap.head.x - ref.x;
-        const dy = selfSnap.head.y - ref.y;
-        const err = Math.hypot(dx, dy);
-        if (err > 400) {
-          this.predicted.reset(
-            selfSnap.head.x,
-            selfSnap.head.y,
-            selfSnap.angle,
-            selfSnap.mass,
-            selfSnap.skin,
-            selfSnap.name,
-          );
-          this.headHistory = [{ t: now, x: selfSnap.head.x, y: selfSnap.head.y }];
-        } else if (err > 0.05) {
-          // Snap the simulation to the authoritative pose, but hide the jump
-          // behind an opposite render offset that decays smoothly each frame.
-          this.predicted.applyCorrection(dx, dy);
-          this.predicted.addVisualOffset(-dx, -dy);
-          for (const h of this.headHistory) {
-            h.x += dx;
-            h.y += dy;
+        // While the reverse animation runs the server still holds the old
+        // pose; skip positional reconciliation until the flip completes.
+        if (!this.reverseAnim) {
+          // Reconcile against the predicted head from one RTT ago: the snapshot
+          // was generated before its network transit, so comparing with the
+          // current (latency-ahead) head shifts the whole body every snapshot.
+          const ref = this.sampleHeadAt(now - this.roundTripMs) ?? this.predicted;
+          const dx = selfSnap.head.x - ref.x;
+          const dy = selfSnap.head.y - ref.y;
+          const err = Math.hypot(dx, dy);
+          if (err > 400) {
+            this.predicted.reset(
+              selfSnap.head.x,
+              selfSnap.head.y,
+              selfSnap.angle,
+              selfSnap.mass,
+              selfSnap.skin,
+              selfSnap.name,
+            );
+            this.headHistory = [{ t: now, x: selfSnap.head.x, y: selfSnap.head.y }];
+          } else if (err > 0.05) {
+            // Snap the simulation to the authoritative pose, but hide the jump
+            // behind an opposite render offset that decays smoothly each frame.
+            this.predicted.applyCorrection(dx, dy);
+            this.predicted.addVisualOffset(-dx, -dy);
+            for (const h of this.headHistory) {
+              h.x += dx;
+              h.y += dy;
+            }
           }
         }
       }
@@ -908,6 +997,51 @@ export class Game {
     this.updateMinimap(now, false);
   }
 
+  applyOrbReverse(reverse: OrbReverse): void {
+    const now = performance.now();
+    // Account for the one-way delivery delay of the event so the animation
+    // finishes when the server completes the swap.
+    const durationMs = Math.max(0, reverse.freeze - this.roundTripMs / 2000) * 1000;
+    if (reverse.snakeId === this.playerId) {
+      if (this.predicted && !this.dead) {
+        this.reverseAnim = {
+          startMs: now,
+          endMs: now + durationMs,
+          x: reverse.x,
+          y: reverse.y,
+          angle: reverse.angle,
+        };
+        this.controlAngle = reverse.angle;
+        this.fixedAccumulator = 0;
+        this.reverseStopUntil = now + durationMs;
+      }
+      return;
+    }
+    const entry = this.remotes.get(reverse.snakeId);
+    if (entry) {
+      entry.reverseAnim = {
+        startMs: now,
+        endMs: now + durationMs,
+        x: reverse.x,
+        y: reverse.y,
+        angle: reverse.angle,
+      };
+    }
+  }
+
+  private finishSelfReverse(now: number): void {
+    const anim = this.reverseAnim;
+    if (!anim) return;
+    this.reverseAnim = null;
+    this.reverseStopUntil = 0;
+    if (this.predicted && !this.dead) {
+      this.predicted.reverse(anim.x, anim.y, anim.angle);
+      this.controlAngle = anim.angle;
+      this.headHistory = [{ t: now, x: anim.x, y: anim.y }];
+      this.fixedAccumulator = 0;
+    }
+  }
+
   setLeaderboard(entries: LeaderboardEntry[]): void {
     this.leaderboard = entries;
     this.updateMinimap(performance.now(), true);
@@ -919,6 +1053,13 @@ export class Game {
     this.headHistory = [];
     this.bonusKind = null;
     this.bonusUntil = 0;
+    this.reverseStopUntil = 0;
+    this.reverseAnim = null;
+    this.spawnProtected = false;
+    this.invisUntil = 0;
+    this.zoomBonusUntil = 0;
+    this.ownView.alpha = 1;
+    this.ownName.alpha = 1;
     if (this.lastBonusShown !== '') {
       this.lastBonusShown = '';
       this.callbacks.onBonusTimer(null, 0);
@@ -953,6 +1094,13 @@ export class Game {
     this.speedBonusFactor = 1;
     this.bonusKind = null;
     this.bonusUntil = 0;
+    this.reverseStopUntil = 0;
+    this.reverseAnim = null;
+    this.spawnProtected = false;
+    this.invisUntil = 0;
+    this.zoomBonusUntil = 0;
+    this.ownView.alpha = 1;
+    this.ownName.alpha = 1;
     this.lastBonusShown = '';
     this.callbacks.onBonusTimer(null, 0);
     this.pops = [];
@@ -1237,9 +1385,16 @@ export class Game {
     return this.clock.serverTimeAt(now) - INTERP_DELAY_MS;
   }
 
+  private protectedBlinkAlpha(now: number): number {
+    // Semi-transparent -> opaque blink while spawn protection is active.
+    const wave = 0.5 + 0.5 * Math.sin((now / 280) * Math.PI * 2);
+    return 0.35 + 0.65 * wave;
+  }
+
   private frame(dt: number): void {
     if (!this.cfg || !this.welcome) return;
     const now = performance.now();
+    if (this.reverseAnim && now >= this.reverseAnim.endMs) this.finishSelfReverse(now);
     this.arenaSweep.rotation = this.radarSweepAngle(now);
     this.clock.advance(dt * 1000);
     const stopElapsed = Math.max(0, (now - this.stopSnapshotAt) / 1000);
@@ -1263,36 +1418,60 @@ export class Game {
       this.callbacks.onBonusTimer(null, 0);
     }
     const slowed = this.stopRemaining > 0;
+    const reverseFrozen = now < this.reverseStopUntil;
     if (this.predicted && !this.dead) {
-      this.fixedAccumulator += dt;
-      let steps = 0;
-      while (this.fixedAccumulator >= FIXED_STEP && steps < MAX_FIXED_STEPS) {
-        this.predicted.update(FIXED_STEP, this.controlAngle, this.controlBoost, slowed, this.speedBonusFactor);
-        this.fixedAccumulator -= FIXED_STEP;
-        steps++;
+      if (!reverseFrozen) {
+        this.fixedAccumulator += dt;
+        let steps = 0;
+        while (this.fixedAccumulator >= FIXED_STEP && steps < MAX_FIXED_STEPS) {
+          this.predicted.update(FIXED_STEP, this.controlAngle, this.controlBoost, slowed, this.speedBonusFactor);
+          this.fixedAccumulator -= FIXED_STEP;
+          steps++;
+        }
+        if (steps >= MAX_FIXED_STEPS) this.fixedAccumulator = 0;
+      } else {
+        this.fixedAccumulator = 0;
       }
-      if (steps >= MAX_FIXED_STEPS) this.fixedAccumulator = 0;
       this.recordHead(now);
       this.scanFood(now);
     } else {
       this.fixedAccumulator = 0;
     }
 
+    // Own snake body/head. During the reverse animation the head (eyes) slides
+    // along the stationary body from head to tail without rotating.
+    let ownBody: Point[] | null = null;
+    let ownEye: Point | null = null;
+    let ownEyeAngle = 0;
+    if (this.predicted && !this.dead) {
+      ownBody = this.predicted.sampleBody();
+      ownEye = ownBody[0];
+      ownEyeAngle = this.predicted.angle;
+      if (this.reverseAnim) {
+        const anim = this.reverseAnim;
+        const span = Math.max(1, anim.endMs - anim.startMs);
+        const p = Math.min(1, Math.max(0, (now - anim.startMs) / span));
+        ownEye = pointAlongPath(ownBody, p);
+      }
+    }
+
     const screenW = this.app.screen.width;
     const screenH = this.app.screen.height;
     const mass = this.predicted?.mass ?? 20;
-    const targetZoom = this.targetZoomForMass(mass);
+    const targetZoom = this.targetZoomForMass(mass, now < this.zoomBonusUntil);
     this.zoom += (targetZoom - this.zoom) * (1 - Math.exp(-dt * 3));
 
     if (this.predicted && !this.dead) {
       const follow = 1 - Math.exp(-dt * 9);
+      const camX = this.reverseAnim && ownEye ? ownEye.x : this.predicted.renderX;
+      const camY = this.reverseAnim && ownEye ? ownEye.y : this.predicted.renderY;
       if (!this.cameraInitialized) {
-        this.cameraX = this.predicted.renderX;
-        this.cameraY = this.predicted.renderY;
+        this.cameraX = camX;
+        this.cameraY = camY;
         this.cameraInitialized = true;
       } else {
-        this.cameraX += (this.predicted.renderX - this.cameraX) * follow;
-        this.cameraY += (this.predicted.renderY - this.cameraY) * follow;
+        this.cameraX += (camX - this.cameraX) * follow;
+        this.cameraY += (camY - this.cameraY) * follow;
       }
     }
 
@@ -1300,22 +1479,26 @@ export class Game {
     this.world.position.set(screenW / 2 - this.cameraX * this.zoom, screenH / 2 - this.cameraY * this.zoom);
 
     const edgeScale = 1 / Math.max(this.zoom, 0.01);
-    if (this.predicted && !this.dead) {
-      const body = this.predicted.sampleBody();
+    if (this.predicted && !this.dead && ownBody && ownEye) {
       const radius = this.predicted.radius;
+      const invisible = now < this.invisUntil;
+      const invisAlpha = invisible ? INVIS_ALPHA : 1;
       this.ownView.render(
-        body,
+        ownBody,
         radius,
         skinAt(this.predicted.skin),
         this.controlBoost && this.predicted.mass > this.cfg.minBoostMass,
         false,
-        this.predicted.angle,
+        ownEyeAngle,
         edgeScale,
+        ownEye,
       );
+      this.ownView.alpha = (this.spawnProtected ? this.protectedBlinkAlpha(now) : 1) * invisAlpha;
       if (this.ownName.text !== this.predicted.name) this.ownName.text = this.predicted.name;
-      this.positionName(this.ownName, body[0], radius);
+      this.positionName(this.ownName, ownEye, radius);
+      this.ownName.alpha = invisAlpha;
       this.ownName.visible = true;
-      if (this.ownEmote) this.updateEmote(this.ownEmote, body[0], radius, now);
+      if (this.ownEmote) this.updateEmote(this.ownEmote, ownEye, radius, now, invisAlpha);
     } else {
       this.ownView.hide();
       this.ownName.visible = false;
@@ -1324,6 +1507,11 @@ export class Game {
 
     const renderServerMs = this.remoteRenderServerMs(now);
     for (const entry of this.remotes.values()) {
+      if (entry.reverseAnim && now >= entry.reverseAnim.endMs) {
+        const anim = entry.reverseAnim;
+        entry.reverseAnim = null;
+        entry.entity.reverse(anim.x, anim.y, anim.angle);
+      }
       const highlighted = entry.entity.id === this.highlightId && now < this.highlightUntil;
       // During the death beat, snap the killer to its latest authoritative
       // pose so the contact that caused the death is visible.
@@ -1336,19 +1524,33 @@ export class Game {
         entry.emote.sprite.visible = false;
         continue;
       }
+      let eyePoint = sample.head;
+      let eyeAngle = sample.angle;
+      if (entry.reverseAnim) {
+        const anim = entry.reverseAnim;
+        const span = Math.max(1, anim.endMs - anim.startMs);
+        const p = Math.min(1, Math.max(0, (now - anim.startMs) / span));
+        eyePoint = pointAlongPath(sample.path, p);
+      }
       entry.view.render(
         sample.path,
         sample.radius,
         skinAt(sample.skin),
         sample.boost,
         highlighted,
-        sample.angle,
+        eyeAngle,
         edgeScale,
+        eyePoint,
       );
+      // Remote snakes inherit normal alpha, and blink while spawn-protected;
+      // the invisibility bonus makes the whole snake (and label/emote) 98% transparent.
+      const invisAlpha = entry.invisible ? INVIS_ALPHA : 1;
+      entry.view.alpha = (entry.protected ? this.protectedBlinkAlpha(now) : 1) * invisAlpha;
       if (entry.name.text !== sample.name) entry.name.text = sample.name;
+      entry.name.alpha = invisAlpha;
       entry.name.visible = true;
-      this.positionName(entry.name, sample.head, sample.radius);
-      this.updateEmote(entry.emote, sample.head, sample.radius, now);
+      this.positionName(entry.name, eyePoint, sample.radius);
+      this.updateEmote(entry.emote, eyePoint, sample.radius, now, invisAlpha);
     }
 
     this.animateFood(now);
@@ -1704,11 +1906,14 @@ export class Game {
    * Automatic zoom only (no user zoom controls), non-linear by HUD LENGTH
    * (mass * 10):
    *   spawn -> +50%, 5,000 -> 0%, 10,000 -> -10%, 50,000 -> -50% (max far).
+   * The zoom bonus sets the maximum far view (same 0.5 factor as the largest
+   * snake) regardless of the current size.
    */
-  private targetZoomForMass(mass: number): number {
+  private targetZoomForMass(mass: number, zoomBonus = false): number {
     const screenW = this.app.screen.width;
     const targetWorldWidth = Math.min(1600, Math.max(650, screenW * 0.9));
     const baseZoom = screenW / targetWorldWidth;
+    if (zoomBonus) return baseZoom * 0.5;
     const startSize = (this.welcome?.startMass ?? 30) * 10;
     const size = Math.max(0, mass * 10);
     const anchors: readonly [number, number][] = [

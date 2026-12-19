@@ -104,6 +104,8 @@ func (a *Arena) encoderCount() int {
 // The world is read-only during this phase, so viewers are split across
 // workers; each player is touched by exactly one worker.
 func (a *Arena) sendSnapshots() {
+	// Refresh the real-player count once per tick for all viewers' snapshots.
+	a.aliveHumans = a.aliveHumanCount()
 	every := uint64(a.snapshotEvery)
 	due := a.dueScratch[:0]
 	for _, p := range a.players {
@@ -205,7 +207,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 		enc.resyncs++
 	}
 
-	var stopRemaining, stopCooldown, bonusRemaining float64
+	var stopRemaining, stopCooldown, bonusRemaining, invisRemaining, zoomRemaining float64
 	if self != nil {
 		if a.snakeSlowed(self) {
 			stopRemaining = float64(self.StopUntil-a.tick+1) / float64(a.cfg.TickRate)
@@ -216,11 +218,17 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 		if a.tick < self.SpeedBonusUntil {
 			bonusRemaining = float64(self.SpeedBonusUntil-a.tick) / float64(a.cfg.TickRate)
 		}
+		if a.tick < self.InvisUntil {
+			invisRemaining = float64(self.InvisUntil-a.tick) / float64(a.cfg.TickRate)
+		}
+		if a.tick < self.ZoomUntil {
+			zoomRemaining = float64(self.ZoomUntil-a.tick) / float64(a.cfg.TickRate)
+		}
 	}
 
 	viewR := a.cfg.ViewRadius
 	if self != nil {
-		viewR = a.viewRadiusForMass(self.Mass)
+		viewR = a.viewRadiusForSnake(self)
 	}
 	enc.adds = enc.adds[:0]
 	enc.removes = enc.removes[:0]
@@ -241,12 +249,15 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	w.F32(float32(stopRemaining))
 	w.F32(float32(stopCooldown))
 	w.F32(float32(bonusRemaining))
+	w.F32(float32(invisRemaining))
+	w.F32(float32(zoomRemaining))
 	rank := uint16(0)
 	if alive && self != nil {
 		rank = self.Rank
 	}
 	w.U16(rank)
 	w.U16(uint16(a.aliveCount))
+	w.U16(uint16(a.aliveHumans))
 	w.U8(headerFlags)
 	count := len(enc.cand)
 	if alive {
@@ -317,7 +328,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 
 func (a *Arena) writeSnake(w *protocol.Writer, p *Player, s *Snake, pts []uint16) {
 	radius := a.quantRadius()
-	flags := uint8(0)
+	flags := uint16(0)
 	if s.Boosting {
 		flags |= protocol.FlagBoost
 	}
@@ -336,6 +347,12 @@ func (a *Arena) writeSnake(w *protocol.Writer, p *Player, s *Snake, pts []uint16
 			flags |= protocol.FlagSpeedDown
 		}
 	}
+	if a.tick < s.ProtectUntil {
+		flags |= protocol.FlagProtected
+	}
+	if a.tick < s.InvisUntil {
+		flags |= protocol.FlagInvisible
+	}
 	if s.EmoteUntil > a.tick {
 		flags |= protocol.FlagEmote
 	}
@@ -346,7 +363,7 @@ func (a *Arena) writeSnake(w *protocol.Writer, p *Player, s *Snake, pts []uint16
 	p.known[s.ID] = knownSnake{ident: s.ident, seen: p.snapCount}
 
 	w.U32(s.ID)
-	w.U8(flags)
+	w.U16(flags)
 	if flags&protocol.FlagIdentity != 0 {
 		w.U8(s.Skin)
 		w.Str(s.Name)
@@ -576,6 +593,12 @@ func (a *Arena) encodeLeaderboard(snakes []*Snake) []byte {
 	return w.B
 }
 
+func encodeKillNotice(victimName string) []byte {
+	w := protocol.New(protocol.MsgKillNotice)
+	w.Str(victimName)
+	return w.B
+}
+
 func (a *Arena) encodeDeath(victimID, killerID, score, bestScore uint32, newRecord bool, killerName string, rank uint8) []byte {
 	w := protocol.NewCap(protocol.MsgDeath, 512)
 	w.U32(victimID)
@@ -609,7 +632,7 @@ func encodeError(code uint8, message string) []byte {
 // remoteDeathAudience reports whether viewer vs could plausibly see any part
 // of the dying snake d (head, middle or tail inside its view radius).
 func (a *Arena) remoteDeathAudience(vs *Snake, d *Snake) bool {
-	r := a.viewRadiusForMass(vs.Mass) + 200
+	r := a.viewRadiusForSnake(vs) + 200
 	r2 := r * r
 	if dist2(vs.Head, d.Head) <= r2 {
 		return true

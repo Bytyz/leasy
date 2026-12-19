@@ -39,7 +39,7 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 8
+const ProtocolVersion = 11
 
 // Client -> server message types.
 const (
@@ -66,6 +66,10 @@ const (
 	MsgRemoteDeath = 0x87
 	// MsgOrbBoom: [0x88][f32 x][f32 y][f32 blastRadius].
 	MsgOrbBoom = 0x88
+	// MsgOrbReverse: [0x89][u32 snakeId][f32 x][f32 y][f32 angle][f32 freezeSec].
+	MsgOrbReverse = 0x89
+	// MsgKillNotice: [0x8A][str victimName] sent to the human killer.
+	MsgKillNotice = 0x8A
 )
 
 // Error codes.
@@ -78,7 +82,7 @@ const (
 	ErrReplaced   = 6
 )
 
-// Snake flags in a snapshot.
+// Snake flags in a snapshot (u16).
 const (
 	FlagBoost   = 1 << 0
 	FlagSelf    = 1 << 1
@@ -91,6 +95,10 @@ const (
 	// FlagSpeedUp / FlagSpeedDown: active orb speed bonus (+/-20% base speed).
 	FlagSpeedUp   = 1 << 5
 	FlagSpeedDown = 1 << 6
+	// FlagProtected: spawn invulnerability is still active.
+	FlagProtected = 1 << 7
+	// FlagInvisible: the snake is 98% transparent while the bonus is active.
+	FlagInvisible = 1 << 8
 )
 
 // Snapshot header flags.

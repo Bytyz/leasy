@@ -24,7 +24,7 @@ type Config struct {
 	BaseSpeed       float64
 	BoostSpeed      float64
 	TurnRate        float64
-	BoostDrain      float64 // fraction of current mass drained per second while boosting
+	BoostDrain      float64 // base (max) fraction of mass drained per second while boosting; shrinks with length
 	RadiusBase      float64
 	RadiusScale     float64
 	SpacingFactor   float64

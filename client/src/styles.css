@@ -211,6 +211,26 @@ body {
   padding: 4px 0;
 }
 
+.hud-bottom-left {
+  position: absolute;
+}
+
+.real-players {
+  position: absolute;
+  left: 4px;
+  bottom: 2px;
+  z-index: 0;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(6, 10, 19, 0.45);
+  color: rgba(199, 211, 232, 0.78);
+  font-size: 9px;
+  line-height: 1.2;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .mini-panel {
   position: absolute;
   left: 18px;
@@ -795,6 +815,21 @@ h1 span {
   animation-delay: -1.8s;
 }
 
+.bonus-icon.reverse {
+  filter: drop-shadow(0 0 6px rgba(255, 150, 230, 0.85));
+  animation-delay: -0.45s;
+}
+
+.bonus-icon.invis {
+  filter: drop-shadow(0 0 6px rgba(180, 200, 255, 0.9));
+  animation-delay: -1.35s;
+}
+
+.bonus-icon.zoom {
+  filter: drop-shadow(0 0 6px rgba(160, 235, 245, 0.9));
+  animation-delay: -1.75s;
+}
+
 @keyframes bonus-float {
   0%,
   100% {
@@ -1031,6 +1066,14 @@ h1 span {
   background: rgba(8, 24, 20, 0.94);
   border-color: rgba(92, 226, 178, 0.45);
   color: #d8fff2;
+}
+
+.toast.kill {
+  background: rgba(42, 25, 6, 0.94);
+  border-color: rgba(255, 209, 102, 0.6);
+  color: #fff1c9;
+  font-weight: 700;
+  box-shadow: 0 8px 28px rgba(255, 180, 70, 0.18);
 }
 
 .toast {

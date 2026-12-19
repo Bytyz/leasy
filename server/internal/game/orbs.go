@@ -1,6 +1,10 @@
 package game
 
-import "math"
+import (
+	"math"
+
+	"leasy/server/internal/protocol"
+)
 
 const (
 	// OrbTypeBomb is a floating bomb orb: touching it with a head explodes it.
@@ -9,7 +13,14 @@ const (
 	OrbTypeSpeed
 	// OrbTypeSlow applies -20% of base speed for 10 seconds.
 	OrbTypeSlow
-	orbTypeCount = 3
+	// OrbTypeReverse swaps the snake's head and tail.
+	OrbTypeReverse
+	// OrbTypeInvis makes the snake 98% transparent (alpha 0.02) for 10 seconds.
+	OrbTypeInvis
+	// OrbTypeZoom sets maximum camera visibility (same as the largest snake)
+	// for 10 seconds.
+	OrbTypeZoom
+	orbTypeCount = 6
 
 	orbRadius             = 15.0 // 50% larger than the previous radius 10
 	orbSpeedMin           = 150.0
@@ -18,6 +29,9 @@ const (
 	orbTurnResponseRate   = 3.0 // smooth angular-velocity changes
 	orbSpawnPerTick       = 4
 	orbSpeedBonusSeconds  = 10
+	orbInvisSeconds       = 10
+	orbZoomSeconds        = 10
+	orbReverseFreezeSecs  = 1.0
 	orbSpeedBonusKindUp   = 1
 	orbSpeedBonusKindDown = 2
 	bombDeathReason       = "Boom-shakalaka!"
@@ -203,7 +217,100 @@ func (a *Arena) detectOrbHits() {
 			a.applyOrbSpeedBonus(hit, orbSpeedBonusKindUp)
 		case OrbTypeSlow:
 			a.applyOrbSpeedBonus(hit, orbSpeedBonusKindDown)
+		case OrbTypeReverse:
+			a.startReverse(hit)
+		case OrbTypeInvis:
+			a.applyOrbInvis(hit)
+		case OrbTypeZoom:
+			a.applyOrbZoom(hit)
 		}
+	}
+}
+
+// startReverse begins the one-second reverse animation: the server holds the
+// snake in place while clients animate the head moving along the body to the
+// old tail. finishReverse applies the swapped state and reversed heading.
+func (a *Arena) startReverse(s *Snake) {
+	if s == nil || s.ReversePending || len(s.Segments) == 0 {
+		return
+	}
+	oldTail := s.Segments[len(s.Segments)-1]
+	newAngle := normalizeAngle(s.Angle + math.Pi)
+	s.ReverseFromAngle = s.Angle
+	s.ReverseAngle = newAngle
+	s.ReverseStopUntil = a.tick + uint64(math.Round(orbReverseFreezeSecs*float64(a.cfg.TickRate)))
+	s.ReversePending = true
+	s.Speed = 0
+	s.TargetAngle = s.Angle
+	s.TurnVel = 0
+	s.Boosting = false
+	a.broadcastOrbReverse(s, oldTail, newAngle, orbReverseFreezeSecs)
+}
+
+// finishReverse swaps head and tail and turns the snake around after the
+// reverse animation has completed.
+func (a *Arena) finishReverse(s *Snake) {
+	if s == nil || len(s.Segments) == 0 {
+		s.ReversePending = false
+		s.ReverseStopUntil = 0
+		return
+	}
+	oldHead := s.Head
+	oldSegments := s.Segments
+	oldTail := oldSegments[len(oldSegments)-1]
+	newAngle := s.ReverseAngle
+
+	// Reverse the body and rebuild the travelled trail tail -> head so the
+	// old head becomes the new tail.
+	for i, j := 0, len(oldSegments)-1; i < j; i, j = i+1, j-1 {
+		oldSegments[i], oldSegments[j] = oldSegments[j], oldSegments[i]
+	}
+	newTrail := make([]Vec2, 0, len(s.Trail)+1)
+	newTrail = append(newTrail, oldHead)
+	acc := 0.0
+	px, py := oldHead.X, oldHead.Y
+	for i := len(s.Trail) - 1; i >= 0 && acc < s.BodyLen; i-- {
+		q := s.Trail[i]
+		dx, dy := q.X-px, q.Y-py
+		d := math.Hypot(dx, dy)
+		if d <= 1e-9 {
+			continue
+		}
+		if acc+d >= s.BodyLen {
+			t := (s.BodyLen - acc) / d
+			newTrail = append(newTrail, Vec2{X: px + dx*t, Y: py + dy*t})
+			acc = s.BodyLen
+			break
+		}
+		newTrail = append(newTrail, q)
+		acc += d
+		px, py = q.X, q.Y
+	}
+	if len(newTrail) == 1 {
+		newTrail = append(newTrail, oldTail)
+	} else {
+		newTrail[len(newTrail)-1] = oldTail
+	}
+	trailLen := 0.0
+	for i := 1; i < len(newTrail); i++ {
+		trailLen += math.Hypot(newTrail[i].X-newTrail[i-1].X, newTrail[i].Y-newTrail[i-1].Y)
+	}
+	s.Trail = newTrail
+	s.TrailLen = trailLen
+	s.Head = oldTail
+	s.Segments[0] = oldTail
+	s.Angle = newAngle
+	s.TargetAngle = newAngle
+	s.TurnVel = 0
+	s.ReversePending = false
+	s.ReverseStopUntil = 0
+	s.Speed = 0
+	if p := a.players[s.ID]; p != nil {
+		p.InputAngle = newAngle
+	}
+	if b := a.bots[s.ID]; b != nil {
+		b.WantAngle = newAngle
+		b.HasWant = true
 	}
 }
 
@@ -213,6 +320,20 @@ func (a *Arena) applyOrbSpeedBonus(s *Snake, kind uint8) {
 	}
 	s.SpeedBonusKind = kind
 	s.SpeedBonusUntil = a.tick + uint64(a.cfg.TickRate*orbSpeedBonusSeconds)
+}
+
+func (a *Arena) applyOrbInvis(s *Snake) {
+	if s == nil {
+		return
+	}
+	s.InvisUntil = a.tick + uint64(a.cfg.TickRate*orbInvisSeconds)
+}
+
+func (a *Arena) applyOrbZoom(s *Snake) {
+	if s == nil {
+		return
+	}
+	s.ZoomUntil = a.tick + uint64(a.cfg.TickRate*orbZoomSeconds)
 }
 
 func (a *Arena) snakeSpeedFactor(s *Snake) float64 {
@@ -256,6 +377,39 @@ func (a *Arena) explodeBomb(hit *Snake) {
 	a.broadcastOrbBoom(center, blastR)
 }
 
+// encodeOrbReverse tells clients that snakeID will flip head<->tail: the head
+// moves along the body to (x, y) over freezeSeconds and turns to angle.
+func (a *Arena) encodeOrbReverse(id uint32, x, y, angle, freeze float64) []byte {
+	w := protocol.New(protocol.MsgOrbReverse)
+	w.U32(id)
+	w.F32(float32(x))
+	w.F32(float32(y))
+	w.F32(float32(angle))
+	w.F32(float32(freeze))
+	return w.B
+}
+
+func (a *Arena) broadcastOrbReverse(s *Snake, targetHead Vec2, angle, freeze float64) {
+	if s == nil {
+		return
+	}
+	msg := a.encodeOrbReverse(s.ID, targetHead.X, targetHead.Y, angle, freeze)
+	for _, p := range a.players {
+		if p == nil || p.Conn == nil {
+			continue
+		}
+		if p.ID == s.ID {
+			p.Conn.TrySend(msg)
+			continue
+		}
+		vs := a.snakes[p.ID]
+		if vs == nil || !p.Alive || !a.remoteDeathAudience(vs, s) {
+			continue
+		}
+		p.Conn.TrySend(msg)
+	}
+}
+
 func (a *Arena) broadcastOrbBoom(center Vec2, radius float64) {
 	msg := a.encodeOrbBoom(center, radius)
 	for _, p := range a.players {
@@ -266,7 +420,7 @@ func (a *Arena) broadcastOrbBoom(center Vec2, radius float64) {
 		if self == nil {
 			continue
 		}
-		reach := a.viewRadiusForMass(self.Mass) + radius + 200
+		reach := a.viewRadiusForSnake(self) + radius + 200
 		if dist2(self.Head, center) <= reach*reach {
 			p.Conn.TrySend(msg)
 		}

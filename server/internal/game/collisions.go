@@ -342,6 +342,12 @@ func (a *Arena) applyDeaths() {
 				ds.killerNames[killerID] = kp.Name
 			}
 			ds.killerSkins[killerID] = kp.Skin
+		} else if kb := a.bots[killerID]; kb != nil {
+			// Bot IDs are in a separate high-bit range and also act as their
+			// synthetic profile IDs on the daily leaderboard.
+			ds.killerProfiles[killerID] = kb.ID
+			ds.killerNames[killerID] = kb.Name
+			ds.killerSkins[killerID] = kb.Skin
 		}
 	}
 
@@ -371,6 +377,13 @@ func (a *Arena) applyDeaths() {
 		killerName := ds.killerNames[killerID]
 		killerSkin := ds.killerSkins[killerID]
 		a.removeSnake(victimID)
+
+		// Tell a human killer which snack they just eliminated.
+		if killerID != 0 && killerID != victimID {
+			if kp := a.players[killerID]; kp != nil && kp.Conn != nil {
+				kp.Conn.TrySend(encodeKillNotice(s.Name))
+			}
+		}
 
 		// Viewers that could see the snake play the pop animation. The victim
 		// gets the full Death message instead.
@@ -431,9 +444,15 @@ func (a *Arena) applyDeaths() {
 			}
 		}
 		if b := a.bots[victimID]; b != nil {
-			// A human killing a bot still earns a kill on their profile.
-			if killerProfileID != 0 && a.statsSink != nil {
+			// Bots compete on the daily leaderboard too. Their high-bit bot ID
+			// is used as a synthetic profile ID; a human or bot killer gets the
+			// kill credit through the same result.
+			if a.statsSink != nil {
 				a.statsSink.RecordGame(GameResult{
+					ProfileID:       b.ID,
+					Name:            b.Name,
+					Skin:            b.Skin,
+					Score:           score,
 					KillerProfileID: killerProfileID,
 					KillerName:      killerName,
 					KillerSkin:      killerSkin,

@@ -65,6 +65,7 @@ export class UI {
   private scoreEl = byId<HTMLDivElement>('score');
   private rankEl = byId<HTMLDivElement>('rank');
   private orbCountEl = byId<HTMLDivElement>('orb-count');
+  private realPlayersEl = byId<HTMLDivElement>('real-players');
   private massEl = byId<HTMLDivElement>('mass');
   private leaderboardEl = byId<HTMLOListElement>('leaderboard');
   private pingEl = byId<HTMLDivElement>('ping');
@@ -91,6 +92,7 @@ export class UI {
   private pendingScore: { score: number; mass: number } | null = null;
   private pendingRank: { rank: number; total: number } | null = null;
   private pendingOrbCount: number | null = null;
+  private pendingRealPlayers: number | null = null;
   private pendingLeaderboard: { entries: LeaderboardEntry[]; selfId: number } | null = null;
   private pendingPing: number | null = null;
   private valueTimer: number | null = null;
@@ -302,6 +304,11 @@ export class UI {
     this.queueValueUpdate();
   }
 
+  setRealPlayers(count: number): void {
+    this.pendingRealPlayers = Math.max(0, Math.floor(count));
+    this.queueValueUpdate();
+  }
+
   private queueValueUpdate(): void {
     if (!this.inGame || performance.now() < this.initialValueUntil) {
       this.flushValueUpdates();
@@ -324,6 +331,10 @@ export class UI {
       this.orbCountEl.textContent = `BONUSES ${this.pendingOrbCount}`;
       this.pendingOrbCount = null;
     }
+    if (this.pendingRealPlayers !== null) {
+      this.realPlayersEl.textContent = String(this.pendingRealPlayers);
+      this.pendingRealPlayers = null;
+    }
     if (this.pendingLeaderboard) {
       const { entries, selfId } = this.pendingLeaderboard;
       this.pendingLeaderboard = null;
@@ -345,6 +356,7 @@ export class UI {
     this.pendingScore = null;
     this.pendingRank = null;
     this.pendingOrbCount = null;
+    this.pendingRealPlayers = null;
     this.pendingLeaderboard = null;
     this.pendingPing = null;
     this.initialValueUntil = 0;
@@ -366,7 +378,7 @@ export class UI {
     if (records.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'empty';
-      empty.textContent = 'No records yet';
+      empty.textContent = 'No records today';
       fragment.appendChild(empty);
     }
     records.forEach((entry, index) => {
@@ -498,16 +510,21 @@ export class UI {
   }
 
   toast(message: string): void {
-    this.showToast(message, false, 3200);
+    this.showToast(message, '', 3200);
   }
 
   tip(message: string): void {
-    this.showToast(message, true, 4500);
+    this.showToast(message, 'info', 4500);
   }
 
-  private showToast(message: string, info: boolean, duration: number): void {
+  killNotice(victimName: string): void {
+    this.showToast(`Killed ${victimName}`, 'kill', 2800);
+  }
+
+  private showToast(message: string, kind: '' | 'info' | 'kill', duration: number): void {
     this.toastEl.textContent = message;
-    this.toastEl.classList.toggle('info', info);
+    this.toastEl.classList.toggle('info', kind === 'info');
+    this.toastEl.classList.toggle('kill', kind === 'kill');
     this.toastEl.classList.remove('hidden');
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => {

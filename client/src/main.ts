@@ -33,6 +33,63 @@ let reconnectAttempt = 0;
 let reconnectTimer: number | null = null;
 const RECONNECT_DELAYS_MS = [300, 1000, 2500];
 
+interface FullscreenCapableElement extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+  msRequestFullscreen?: () => Promise<void> | void;
+}
+
+interface FullscreenCapableDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  msFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+  msExitFullscreen?: () => Promise<void> | void;
+}
+
+function isMobileDevice(): boolean {
+  const ua = navigator.userAgent || '';
+  return window.matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+}
+
+function swallowFullscreenPromise(result: Promise<void> | void): void {
+  if (result && typeof (result as Promise<void>).then === 'function') {
+    void Promise.resolve(result).catch(() => {
+      // Fullscreen can be rejected by browser policy or when already active.
+    });
+  }
+}
+
+function enterGameFullscreen(): void {
+  if (!isMobileDevice()) return;
+  const doc = document as FullscreenCapableDocument;
+  if (doc.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement) return;
+  const root = document.documentElement as FullscreenCapableElement;
+  try {
+    if (root.requestFullscreen) swallowFullscreenPromise(root.requestFullscreen());
+    else if (root.webkitRequestFullscreen) swallowFullscreenPromise(root.webkitRequestFullscreen());
+    else if (root.msRequestFullscreen) swallowFullscreenPromise(root.msRequestFullscreen());
+  } catch {
+    // Fullscreen API unavailable; keep the normal browser view.
+  }
+}
+
+function exitGameFullscreen(): void {
+  if (!isMobileDevice()) return;
+  const doc = document as FullscreenCapableDocument;
+  if (!(doc.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement)) return;
+  try {
+    if (doc.exitFullscreen) swallowFullscreenPromise(doc.exitFullscreen());
+    else if (doc.webkitExitFullscreen) swallowFullscreenPromise(doc.webkitExitFullscreen());
+    else if (doc.msExitFullscreen) swallowFullscreenPromise(doc.msExitFullscreen());
+  } catch {
+    // Ignore browsers that refuse to exit programmatically.
+  }
+}
+
+function showMenuScreen(message = '', isError = false): void {
+  exitGameFullscreen();
+  ui.showMenu(message, isError);
+}
+
 function readStored(key: string): string | null {
   try {
     return localStorage.getItem(key);
@@ -241,6 +298,7 @@ function makeClient(): GameClient {
     },
     onSnapshot(snapshot) {
       ui?.setOrbCount(snapshot.orbTotal);
+      ui?.setRealPlayers(snapshot.realPlayers);
       game.applySnapshot(snapshot);
     },
     onLeaderboard(leaderboard) {
@@ -249,6 +307,7 @@ function makeClient(): GameClient {
     },
     onDeath(death) {
       if (death.victimId !== self.playerId) return;
+      exitGameFullscreen();
       clearDeathUiTimer();
       // Show where the head hit first, then the summary slightly later.
       game.playDeathImpact(death.killerId);
@@ -279,6 +338,16 @@ function makeClient(): GameClient {
       game.playOrbBlast(boom.x, boom.y, boom.radius);
       audio.explosion();
     },
+    onOrbReverse(reverse) {
+      game.applyOrbReverse(reverse);
+      if (reverse.snakeId === self.playerId) {
+        pointerAngle = reverse.angle;
+        applyControl();
+      }
+    },
+    onKillNotice(victimName) {
+      ui?.killNotice(victimName);
+    },
     onPong(rtt) {
       ui.setPing(rtt);
       game.setRoundTripMs(rtt);
@@ -291,7 +360,7 @@ function makeClient(): GameClient {
       audio.setBoosting(false);
       audio.stopMusic();
       game.markDead();
-      ui.showMenu(message, true);
+      showMenuScreen(message, true);
       void loadRecords();
       void refreshProfile();
     },
@@ -309,7 +378,7 @@ function makeClient(): GameClient {
       clearDeathUiTimer();
       game.markDead();
       audio.stopMusic();
-      ui.showMenu(reason || 'Connection lost', true);
+      showMenuScreen(reason || 'Connection lost', true);
       void loadRecords();
       void refreshProfile();
     },
@@ -350,7 +419,7 @@ async function reconnect(name: string, skin: number): Promise<void> {
     clearDeathUiTimer();
     game.markDead();
     audio.stopMusic();
-    ui.showMenu(message, true);
+    showMenuScreen(message, true);
     void loadRecords();
     void refreshProfile();
   }
@@ -358,6 +427,7 @@ async function reconnect(name: string, skin: number): Promise<void> {
 
 async function play(name: string, skin: number): Promise<void> {
   if (connecting) return;
+  enterGameFullscreen();
   lastPlay = { name, skin };
   reconnectAttempt = 0;
   clearDeathUiTimer();
@@ -380,11 +450,12 @@ async function play(name: string, skin: number): Promise<void> {
     next.close();
     audio.stopMusic();
     ui.setConnecting(false);
-    ui.showMenu(error instanceof Error ? error.message : 'Could not connect', true);
+    showMenuScreen(error instanceof Error ? error.message : 'Could not connect', true);
   }
 }
 
 function respawn(): void {
+  enterGameFullscreen();
   clearDeathUiTimer();
   audio.ensure();
   audio.startMusic(true);
@@ -413,7 +484,7 @@ function exitToMenu(): void {
   client = null;
   connecting = false;
   game.markDead();
-  ui.showMenu();
+  showMenuScreen();
   void loadRecords();
   void refreshProfile();
 }
@@ -613,7 +684,7 @@ async function boot(): Promise<void> {
   try {
     await game.init();
     ui.setReady(true);
-    ui.showMenu();
+    showMenuScreen();
     if (import.meta.env.DEV) {
       (window as unknown as { __leasy?: unknown }).__leasy = {
         game,
@@ -628,7 +699,7 @@ async function boot(): Promise<void> {
     }
   } catch (error) {
     console.error(error);
-    ui.showMenu('Your browser does not support WebGL2', true);
+    showMenuScreen('Your browser does not support WebGL2', true);
   } finally {
     hidePreloader();
   }
