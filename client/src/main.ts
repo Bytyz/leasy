@@ -1,5 +1,6 @@
 import './styles.css';
 import { AudioManager } from './game/audio';
+import { startMenuBonusArena } from './menu-bonuses';
 import { Game } from './game/game';
 import { GameClient, OUTDATED_MESSAGE } from './net/client';
 import type { Welcome } from './net/protocol';
@@ -636,6 +637,19 @@ window.addEventListener(
   { passive: false },
 );
 
+// Chrome keeps HTMLAudioElement playing when the window is minimized or the
+// screen is off; pause it on visibility loss and resume when the tab returns.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) audio.pauseForBackground();
+  else audio.resumeFromBackground();
+});
+window.addEventListener('pagehide', () => {
+  audio.pauseForBackground();
+});
+window.addEventListener('pageshow', () => {
+  if (!document.hidden) audio.resumeFromBackground();
+});
+
 function hidePreloader(): void {
   const root = document.documentElement;
   const preloader = document.getElementById('preloader');
@@ -708,3 +722,4 @@ async function boot(): Promise<void> {
 }
 
 void boot();
+startMenuBonusArena();

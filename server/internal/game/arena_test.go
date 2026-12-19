@@ -996,8 +996,8 @@ func TestBotRoster(t *testing.T) {
 	for _, b := range a.bots {
 		counts[b.Difficulty]++
 		s := a.snakes[b.ID]
-		if s == nil || s.Mass < c.StartMass || s.Mass > 100 {
-			t.Fatalf("bot %s spawn mass = %v, want %v..100", b.Name, s.Mass, c.StartMass)
+		if s == nil || s.Mass != c.StartMass {
+			t.Fatalf("bot %s spawn mass = %v, want %v", b.Name, s.Mass, c.StartMass)
 		}
 		if b.Name == "" || strings.HasPrefix(b.Name, "Bot ") {
 			t.Fatalf("bot name %q does not look like a player", b.Name)

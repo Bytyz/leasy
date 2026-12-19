@@ -166,6 +166,12 @@ const ORB_RADIUS = 15; // must match server orbRadius (50% larger than 10)
 const ORB_TEXTURE_SIZE = 192;
 const ORB_EMOJI_FONT_PX = 96;
 const ORB_SCALE = ORB_RADIUS / 64;
+// Orbs rock +-15 degrees around their heading.
+const ORB_WOBBLE_RADIANS = (15 * Math.PI) / 180;
+// Reverse and magnet orbs also spin continuously around their own center.
+const ORB_SPIN_SPEED = 1.8; // rad/s
+const ORB_TYPE_REVERSE = 3;
+const ORB_TYPE_MAGNET = 6;
 // Orbs move up to 300 units/s while snapshots arrive at 10 Hz. Render them at
 // the extrapolated current server position (using the velocity sent in the
 // snapshot) so visual contact with the head matches the server's edge-to-edge
@@ -1723,10 +1729,16 @@ export class Game {
       const flash = wave * wave;
       // Every emoji gently pulses and rocks side to side.
       const pulse = 1 + 0.06 * Math.sin(t * 4.1 + visual.phase) + (isBomb ? 0.12 * flash : 0);
-      const wobble = Math.sin(t * 3.2 + visual.phase * 1.3) * 0.16;
+      const wobble = Math.sin(t * 3.2 + visual.phase * 1.3) * ORB_WOBBLE_RADIANS;
+      const spins = visual.type === ORB_TYPE_REVERSE || visual.type === ORB_TYPE_MAGNET;
+      let rotation = wobble;
+      if (spins) {
+        const dir = visual.type === ORB_TYPE_REVERSE ? -1 : 1;
+        rotation += dir * t * ORB_SPIN_SPEED + visual.phase;
+      }
       visual.sprite.position.set(x, y);
       visual.sprite.scale.set(ORB_SCALE * pulse);
-      visual.sprite.rotation = wobble;
+      visual.sprite.rotation = rotation;
       if (isBomb) {
         const gb = Math.round(255 - 170 * flash);
         visual.sprite.tint = (255 << 16) | (gb << 8) | gb;

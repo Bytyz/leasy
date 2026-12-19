@@ -695,11 +695,8 @@ func (a *Arena) safeSpawn(mass float64) (Vec2, float64, bool) {
 }
 
 func (a *Arena) spawnBotSnake(b *Bot) {
-	// All bots (regular and super) start in the same 30..100 mass range.
+	// All bots (regular and super) start with the same mass as players.
 	mass := a.cfg.StartMass
-	if mass < 100 {
-		mass += a.rng.Float64() * (100 - mass)
-	}
 	pos, angle, ok := a.safeSpawn(mass)
 	if !ok {
 		pos = a.randomFoodPos()

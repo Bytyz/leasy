@@ -249,8 +249,8 @@
       <div id="menu" class="overlay">
         <div class="menu-card">
           <h1>LEASY <span>SNAKE</span></h1>
-          <p class="subtitle">An arena of up to 1000 snakes. Eat, grow, don't crash.</p>
-          <p class="seo-lead">LEasy Snake is a free multiplayer .io snake game playable online in your browser. Enter a live arena for up to 1,000 players, eat glowing food, outmaneuver rivals and climb the leaderboard.</p>
+          <p class="subtitle">Up to 1000 players online on one map</p>
+          <p class="seo-lead">Eat, grow, don't die</p>
 
           <div class="profile-strip">
             <div><span>BEST</span><b id="best-score">0</b></div>
@@ -278,7 +278,14 @@
 
           <button id="play" class="play-btn" type="button" disabled>PLAY</button>
           <div id="menu-status" class="menu-status">Loading…</div>
-          <div class="bonus-preview" aria-label="Bonuses">
+
+          <div id="bonus-arena" class="bonus-arena" aria-label="Controls and bonuses">
+            <div class="controls">
+              <span>Move — mouse / Left-Right</span>
+              <span>Boost — LMB / Space / Up</span>
+              <span>Slow — RMB / Down</span>
+              <span>Emotes — 0-9</span>
+            </div>
             <span class="bonus-icon bomb" role="img" aria-label="Bomb" title="Bomb — explodes on head touch">💣</span>
             <span class="bonus-icon speed" role="img" aria-label="Speed +20%" title="Speed +20% for 10 seconds">⚡</span>
             <span class="bonus-icon slow" role="img" aria-label="Slow -20%" title="Slow -20% for 10 seconds">🐌</span>
@@ -287,15 +294,10 @@
             <span class="bonus-icon zoom" role="img" aria-label="Zoom" title="+50% zoom (capped at +50%) for 10 seconds">🔍</span>
             <span class="bonus-icon magnet" role="img" aria-label="Magnet" title="Pulls nearby food within 200 for 10 seconds">🧲</span>
           </div>
+
           <div class="sound-toggles">
             <button id="menu-sound" class="sound-toggle" type="button">SFX: ON</button>
             <button id="menu-music" class="sound-toggle" type="button">MUSIC: ON</button>
-          </div>
-          <div class="controls">
-            <span>Move — mouse / Left-Right</span>
-            <span>Boost — LMB / Space / Up</span>
-            <span>Slow — RMB / Down</span>
-            <span>Emotes — 0-9</span>
           </div>
 
           <details class="records">
@@ -305,7 +307,9 @@
             </ol>
           </details>
 
-          <section class="seo-section" aria-label="About LEasy Snake">
+          <details class="seo-more">
+            <summary>ABOUT &amp; FAQ</summary>
+            <section class="seo-section" aria-label="About LEasy Snake">
             <h2>Free multiplayer .io snake game</h2>
             <p>LEasy Snake is a browser-based .io snake game for up to 1,000 players. Eat glowing pellets, collect food left by defeated snakes, boost with LMB or Space, and use the slow ability to make tighter turns. The arena expands as more players join, and the radar minimap helps you track the action.</p>
             <h2>How to play LEasy Snake</h2>
@@ -337,7 +341,8 @@
               <summary>Can I play LEasy Snake on mobile?</summary>
               <p>Yes. LEasy Snake works on modern desktop and mobile browsers with touch steering, a boost button and a responsive HUD.</p>
             </details>
-          </section>
+            </section>
+          </details>
         </div>
       </div>
 

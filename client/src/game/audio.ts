@@ -20,6 +20,8 @@ export class AudioManager {
   private lastTrackIndex = -1;
   private boosting = false;
   private lastEat = 0;
+  private backgroundPaused = false;
+  private stoppingMusic: HTMLAudioElement | null = null;
 
   sfxEnabled = true;
   musicEnabled = true;
@@ -94,7 +96,7 @@ export class AudioManager {
    * forces a fresh random selection, avoiding the same track twice in a row.
    */
   startMusic(restart = false): void {
-    if (MUSIC_TRACKS.length === 0) return;
+    if (MUSIC_TRACKS.length === 0 || this.backgroundPaused) return;
     if (this.music && !this.music.paused && !restart) return;
     if (this.musicFadeTimer !== null) {
       window.clearInterval(this.musicFadeTimer);
@@ -139,6 +141,14 @@ export class AudioManager {
     const el = this.music;
     this.music = null;
     if (!el) return;
+    if (this.backgroundPaused || document.hidden) {
+      el.pause();
+      return;
+    }
+    if (this.stoppingMusic && this.stoppingMusic !== el) {
+      this.stoppingMusic.pause();
+    }
+    this.stoppingMusic = el;
     const from = el.volume;
     const start = performance.now();
     const timer = window.setInterval(() => {
@@ -147,8 +157,44 @@ export class AudioManager {
       if (t >= 1) {
         window.clearInterval(timer);
         el.pause();
+        if (this.stoppingMusic === el) this.stoppingMusic = null;
       }
     }, 30);
+  }
+
+  /** Immediately silences music/SFX when the tab is hidden or screen turns off. */
+  pauseForBackground(): void {
+    if (this.backgroundPaused) return;
+    this.backgroundPaused = true;
+    if (this.musicFadeTimer !== null) {
+      window.clearInterval(this.musicFadeTimer);
+      this.musicFadeTimer = null;
+    }
+    if (this.music) this.music.pause();
+    if (this.stoppingMusic) {
+      this.stoppingMusic.pause();
+      this.stoppingMusic = null;
+    }
+    if (this.ctx && this.ctx.state === 'running') void this.ctx.suspend();
+  }
+
+  /** Resumes the paused background track when returning to the tab. */
+  resumeFromBackground(): void {
+    if (!this.backgroundPaused) return;
+    this.backgroundPaused = false;
+    if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume();
+    const el = this.music;
+    if (!el || !el.paused) return;
+    el.volume = 0;
+    const playing = el.play();
+    if (!playing) return;
+    void playing
+      .then(() => {
+        if (this.music === el && !this.backgroundPaused) this.fadeMusicIn(el);
+      })
+      .catch(() => {
+        if (this.music === el) this.music = null;
+      });
   }
 
   private fadeMusicIn(el: HTMLAudioElement): void {
