@@ -12,7 +12,7 @@
    (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64`). Красные тесты не доходят до
    production.
 2. `deploy` (environment `production`) — сначала проверяет настройки Cloudflare
-   (наличие и активность токена, zone ID, хосты purge), затем по SSH загружает
+   (наличие токена, zone ID, хосты purge), затем по SSH загружает
    релиз в `/opt/leasy/releases/<commit-sha>` (клиент, бинарник и `Caddyfile`),
    переключает симлинк `/opt/leasy/current`, перезапускает `leasy-game` и
    проверяет локальный `/api/health`. После успешной проверки устанавливает
@@ -69,7 +69,7 @@ Actions`). Их можно перенести в секреты environment `pro
 | `VPS_USER` | `deploy` |
 | `VPS_SSH_KEY` | приватный ed25519-ключ деплоя (без пароля) |
 | `VPS_KNOWN_HOSTS` | строка `<VPS_HOST> ssh-ed25519 ...` (host-ключ VPS) |
-| `CLOUDFLARE_PURGE_TOKEN` | API token Cloudflare с правом **Zone → Cache Purge → Purge** для зоны (проверяется через `/user/tokens/verify` до деплоя) |
+| `CLOUDFLARE_PURGE_TOKEN` | API token Cloudflare с правом **Zone → Cache Purge → Purge** для зоны |
 
 | Variable | Значение |
 |---|---|
@@ -80,8 +80,8 @@ Actions`). Их можно перенести в секреты environment `pro
 Токен создаётся в Cloudflare (`My Profile → API Tokens → Create Token → Custom
 token`): разрешение `Zone → Cache Purge → Purge`, зона `leasy.fun`; других
 прав не нужно. Он хранится только в секретах GitHub и передаётся в workflow
-через `env`. Если токен отсутствует или отозван, деплой падает **до**
-переключения релиза.
+через `env`. Если секрет отсутствует, деплой падает **до** переключения
+релиза; сам токен проверяется вызовом purge после активации.
 
 Отдельный ключ можно перевыпустить и заменить в `/home/deploy/.ssh/authorized_keys`
 и в секрете `VPS_SSH_KEY`.
