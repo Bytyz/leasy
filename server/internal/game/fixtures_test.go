@@ -55,30 +55,31 @@ type fixtureOrb struct {
 }
 
 type fixtureMsg struct {
-	Kind           string              `json:"kind"`
-	Data           string              `json:"data"` // base64
-	PlayerID       uint32              `json:"playerId,omitempty"`
-	Version        uint8               `json:"protocolVersion,omitempty"`
-	Rank           uint16              `json:"rank,omitempty"`
-	Total          uint16              `json:"total,omitempty"`
-	RealPlayers    uint16              `json:"realPlayers,omitempty"`
-	FoodReset      bool                `json:"foodReset,omitempty"`
-	Snakes         []fixtureSnake      `json:"snakes,omitempty"`
-	Adds           []uint32            `json:"adds,omitempty"`
-	Removes        []uint32            `json:"removes,omitempty"`
-	Updates        []fixtureFoodUpdate `json:"updates,omitempty"`
-	Orbs           []fixtureOrb        `json:"orbs,omitempty"`
-	OrbTotal       uint16              `json:"orbTotal,omitempty"`
-	BonusRemaining float32             `json:"bonusRemaining,omitempty"`
-	InvisRemaining float32             `json:"invisRemaining,omitempty"`
-	ZoomRemaining  float32             `json:"zoomRemaining,omitempty"`
-	X              float32             `json:"x,omitempty"`
-	Y              float32             `json:"y,omitempty"`
-	Angle          float32             `json:"angle,omitempty"`
-	Radius         float32             `json:"radius,omitempty"`
-	SnakeID        uint32              `json:"snakeId,omitempty"`
-	Freeze         float32             `json:"freeze,omitempty"`
-	Name           string              `json:"name,omitempty"`
+	Kind            string              `json:"kind"`
+	Data            string              `json:"data"` // base64
+	PlayerID        uint32              `json:"playerId,omitempty"`
+	Version         uint8               `json:"protocolVersion,omitempty"`
+	Rank            uint16              `json:"rank,omitempty"`
+	Total           uint16              `json:"total,omitempty"`
+	RealPlayers     uint16              `json:"realPlayers,omitempty"`
+	FoodReset       bool                `json:"foodReset,omitempty"`
+	Snakes          []fixtureSnake      `json:"snakes,omitempty"`
+	Adds            []uint32            `json:"adds,omitempty"`
+	Removes         []uint32            `json:"removes,omitempty"`
+	Updates         []fixtureFoodUpdate `json:"updates,omitempty"`
+	Orbs            []fixtureOrb        `json:"orbs,omitempty"`
+	OrbTotal        uint16              `json:"orbTotal,omitempty"`
+	BonusRemaining  float32             `json:"bonusRemaining,omitempty"`
+	InvisRemaining  float32             `json:"invisRemaining,omitempty"`
+	ZoomRemaining   float32             `json:"zoomRemaining,omitempty"`
+	MagnetRemaining float32             `json:"magnetRemaining,omitempty"`
+	X               float32             `json:"x,omitempty"`
+	Y               float32             `json:"y,omitempty"`
+	Angle           float32             `json:"angle,omitempty"`
+	Radius          float32             `json:"radius,omitempty"`
+	SnakeID         uint32              `json:"snakeId,omitempty"`
+	Freeze          float32             `json:"freeze,omitempty"`
+	Name            string              `json:"name,omitempty"`
 }
 
 func fixturePath() string {
@@ -123,6 +124,8 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 	a.sendSnapshot(p) // active invisibility bit + remaining time
 	a.applyOrbZoom(self)
 	a.sendSnapshot(p) // active zoom bonus + remaining time
+	a.applyOrbMagnet(self)
+	a.sendSnapshot(p) // active magnet bonus + remaining time
 
 	identities := map[uint32]string{}
 	var out []fixtureMsg
@@ -157,6 +160,7 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 			fm.BonusRemaining = d.bonusRemaining
 			fm.InvisRemaining = d.invisRemaining
 			fm.ZoomRemaining = d.zoomRemaining
+			fm.MagnetRemaining = d.magnetRemaining
 		default:
 			continue
 		}
@@ -253,7 +257,7 @@ func TestProtocolFixtures(t *testing.T) {
 		}
 		if !reflect.DeepEqual(snakes, fm.Snakes) || !reflect.DeepEqual(orbs, fm.Orbs) || d.orbTotal != fm.OrbTotal ||
 			d.bonusRemaining != fm.BonusRemaining || d.invisRemaining != fm.InvisRemaining ||
-			d.zoomRemaining != fm.ZoomRemaining || d.realPlayers != fm.RealPlayers ||
+			d.zoomRemaining != fm.ZoomRemaining || d.magnetRemaining != fm.MagnetRemaining || d.realPlayers != fm.RealPlayers ||
 			(d.flags&protocol.SnapFoodReset != 0) != fm.FoodReset ||
 			d.rank != fm.Rank || d.total != fm.Total || len(d.updates) != len(fm.Updates) {
 			t.Fatalf("fixture %d decodes differently: %+v vs %+v (rank %d/%d vs %d/%d)", i, snakes, fm.Snakes, d.rank, d.total, fm.Rank, fm.Total)
@@ -267,7 +271,8 @@ func TestProtocolFixtures(t *testing.T) {
 		if fresh[i].Kind != committed[i].Kind || len(fresh[i].Snakes) != len(committed[i].Snakes) ||
 			len(fresh[i].Orbs) != len(committed[i].Orbs) || fresh[i].OrbTotal != committed[i].OrbTotal ||
 			fresh[i].BonusRemaining != committed[i].BonusRemaining || fresh[i].InvisRemaining != committed[i].InvisRemaining ||
-			fresh[i].ZoomRemaining != committed[i].ZoomRemaining || fresh[i].RealPlayers != committed[i].RealPlayers {
+			fresh[i].ZoomRemaining != committed[i].ZoomRemaining || fresh[i].MagnetRemaining != committed[i].MagnetRemaining ||
+			fresh[i].RealPlayers != committed[i].RealPlayers {
 			t.Fatalf("message %d layout changed: regenerate fixtures and update the client", i)
 		}
 	}

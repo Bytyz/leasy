@@ -215,21 +215,27 @@ func TestSimplifyBodyPreservesBends(t *testing.T) {
 	}
 }
 
-func TestBoostDrainScalesDownWithSnakeLength(t *testing.T) {
+func TestBoostDrainScalesUpWithSnakeLength(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	cases := []struct {
 		mass float64
 		want float64
 	}{
-		{30, 0.10},    // length 300
-		{99.9, 0.10},  // length 999
-		{100, 0.09},   // length 1000
-		{199.9, 0.09}, // length 1999
-		{200, 0.08},   // length 2000
-		{500, 0.05},   // length 5000
-		{900, 0.01},   // length 9000
-		{1200, 0.01},  // clamped at 1%
-		{50000, 0.01}, // clamped at 1%
+		{30, 0.01},    // length 300
+		{99.9, 0.01},  // length 999
+		{100, 0.01},   // length 1000
+		{199.9, 0.01}, // length 1999
+		{200, 0.015},  // length 2000
+		{300, 0.02},   // length 3000
+		{400, 0.025},  // length 4000
+		{500, 0.03},   // length 5000
+		{600, 0.035},  // length 6000
+		{700, 0.04},   // length 7000
+		{800, 0.045},  // length 8000
+		{900, 0.05},   // length 9000
+		{1000, 0.05},  // length 10000, capped at 5%
+		{1200, 0.05},  // capped at 5%
+		{50000, 0.05}, // capped at 5%
 	}
 	for i, tc := range cases {
 		s := a.newSnake(uint32(i+1), "snake", 0, false, Vec2{}, 0, tc.mass)
@@ -250,8 +256,8 @@ func TestBoostDrainScalesDownWithSnakeLength(t *testing.T) {
 
 	smallLoss := smallBefore - small.Mass
 	largeLoss := largeBefore - large.Mass
-	wantSmall := smallBefore * 0.10 * dt
-	wantLarge := largeBefore * 0.07 * dt // length 3000 -> 7%/s
+	wantSmall := smallBefore * 0.01 * dt // length 300 -> 1%/s
+	wantLarge := largeBefore * 0.02 * dt // length 3000 -> 2%/s
 	if math.Abs(smallLoss-wantSmall) > 1e-9 {
 		t.Fatalf("start-mass boost loss = %v, want %v", smallLoss, wantSmall)
 	}
@@ -261,9 +267,63 @@ func TestBoostDrainScalesDownWithSnakeLength(t *testing.T) {
 	if largeLoss <= smallLoss {
 		t.Fatalf("large snake loss %v is not greater than small loss %v", largeLoss, smallLoss)
 	}
-	// The default config keeps 10% as the base rate before length tiers.
-	if math.Abs(a.cfg.BoostDrain-0.10) > 1e-12 {
-		t.Fatalf("BoostDrain = %v, want 0.10 (10%%/s base)", a.cfg.BoostDrain)
+
+	// Absolute cap: even a huge snake at 5%/s cannot lose more than 100 mass/s.
+	huge := a.newSnake(102, "huge", 0, false, Vec2{}, 0, 5000)
+	huge.Boost = true
+	hugeBefore := huge.Mass
+	a.moveSnake(huge, dt)
+	if got := hugeBefore - huge.Mass; math.Abs(got-100*dt) > 1e-9 {
+		t.Fatalf("huge snake boost loss = %v, want cap %v", got, 100*dt)
+	}
+	if got := a.boostDrainPerSecond(huge); math.Abs(got-100) > 1e-12 {
+		t.Fatalf("huge snake drain/sec = %v, want 100", got)
+	}
+
+	// The default config cap is 5% after length tiers.
+	if math.Abs(a.cfg.BoostDrain-0.05) > 1e-12 {
+		t.Fatalf("BoostDrain = %v, want 0.05 (5%%/s cap)", a.cfg.BoostDrain)
+	}
+}
+
+func TestLength900GrowsFromOwnBoostCrumbs(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	s := a.newSnake(1, "worm", 0, true, Vec2{}, 0, 90)
+	s.ProtectUntil = 0
+	a.addSnake(s)
+	startMass := s.Mass
+	dt := 1.0 / float64(a.cfg.TickRate)
+	dropped, remainingValue := 0.0, 0.0
+	for i := 0; i < a.cfg.TickRate*60; i++ {
+		a.tick++
+		s.Boost = true
+		// Circle tightly so the head loops back over the tail's crumbs.
+		s.TargetAngle = normalizeAngle(s.Angle + 1.0)
+		a.moveSnake(s, dt)
+		nBefore := len(a.foods)
+		a.spawnBoostCrumbs(s, dt)
+		for _, f := range a.foods[nBefore:] {
+			if f != nil && f.Kind == FoodBoost {
+				dropped += f.Value
+			}
+		}
+		a.eatFood()
+	}
+	for _, f := range a.foods {
+		if f.Alive && f.Kind == FoodBoost {
+			remainingValue += f.Value
+		}
+	}
+	eaten := dropped - remainingValue
+	if dropped <= 0 || eaten <= dropped*0.5 {
+		t.Fatalf("own boost crumbs collected = %v of %v, want > 50%%", eaten, dropped)
+	}
+	if gain := s.Mass - startMass; gain <= 10 {
+		t.Fatalf("mass gain over 60s = %v, want clear growth from %v", gain, startMass)
 	}
 }
 
@@ -681,6 +741,27 @@ func TestSuperBotSteersClearOfBombAhead(t *testing.T) {
 	}
 }
 
+func TestSuperBotBoostStopsAbove500Mass(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	low := a.newSnake(1, "low", 0, true, Vec2{}, 0, 500)
+	high := a.newSnake(2, "high", 0, true, Vec2{}, 0, 501)
+	if !a.superBoostAllowed(low) {
+		t.Fatalf("super bot at mass 500 should be allowed to boost")
+	}
+	if a.superBoostAllowed(high) {
+		t.Fatalf("super bot above mass 500 must not be allowed to boost")
+	}
+
+	// A live boost is dropped immediately once the super bot crosses 500 mass.
+	b := &Bot{ID: 2, Difficulty: BotSuper, WantBoost: true, HasWant: true, WantAngle: 0}
+	high.Boost = true
+	a.bots[2] = b
+	a.applyBotControl(b, high, 1.0/30.0)
+	if high.Boost {
+		t.Fatal("super bot kept boosting above 500 mass")
+	}
+}
+
 func TestSuperBotActionsAtTenPerSecond(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	s := a.newSnake(1, "bot", 0, true, Vec2{}, 0, 100)
@@ -733,6 +814,41 @@ func TestBotDeathRecordedForDailyTop(t *testing.T) {
 	}
 	if got.KillerProfileID != 77 || got.KillerName != "Killer" || got.KillerSkin != 4 {
 		t.Fatalf("bot victim killer = %+v, want human profile 77", got)
+	}
+}
+
+func TestLiveBotScoresReportedForDailyTop(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	sink := &recordingSink{}
+	a.SetStatsSink(sink)
+	super := &Bot{ID: 0x80000000, Name: "SuperLive", Skin: 2, Difficulty: BotSuper}
+	regular := &Bot{ID: 0x80000001, Name: "RegularLive", Skin: 1, Difficulty: BotMedium}
+	disabled := &Bot{ID: 0x80000002, Name: "Disabled", Difficulty: BotMedium, Disabled: true}
+	a.bots[super.ID] = super
+	a.bots[regular.ID] = regular
+	a.bots[disabled.ID] = disabled
+	a.botList = []*Bot{super, regular, disabled}
+	a.addSnake(a.newSnake(super.ID, super.Name, super.Skin, true, Vec2{X: 10}, 0, 120))
+	a.addSnake(a.newSnake(regular.ID, regular.Name, regular.Skin, true, Vec2{X: 20}, 0, 45))
+
+	a.reportLiveBotScores()
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.results) != 2 {
+		t.Fatalf("live bot results = %+v, want 2", sink.results)
+	}
+	seen := map[uint32]GameResult{}
+	for _, r := range sink.results {
+		if !r.Live || r.Score == 0 || r.Skin == 0 && r.Name == "" {
+			t.Fatalf("bad live bot result %+v", r)
+		}
+		seen[r.ProfileID] = r
+	}
+	if r, ok := seen[super.ID]; !ok || r.Name != "SuperLive" || r.Score != 1200 {
+		t.Fatalf("super live result = %+v ok=%v", r, ok)
+	}
+	if _, ok := seen[disabled.ID]; ok {
+		t.Fatal("disabled bot was reported to daily top")
 	}
 }
 
@@ -879,6 +995,10 @@ func TestBotRoster(t *testing.T) {
 	}
 	for _, b := range a.bots {
 		counts[b.Difficulty]++
+		s := a.snakes[b.ID]
+		if s == nil || s.Mass < c.StartMass || s.Mass > 100 {
+			t.Fatalf("bot %s spawn mass = %v, want %v..100", b.Name, s.Mass, c.StartMass)
+		}
 		if b.Name == "" || strings.HasPrefix(b.Name, "Bot ") {
 			t.Fatalf("bot name %q does not look like a player", b.Name)
 		}

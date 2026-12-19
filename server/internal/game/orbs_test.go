@@ -367,7 +367,7 @@ func TestInvisibilityOrbGivesTenSecondsAndRefreshes(t *testing.T) {
 	}
 }
 
-func TestZoomOrbGivesMaxVisibilityForTenSecondsAndRefreshes(t *testing.T) {
+func TestZoomOrbGivesZoomBonusForTenSecondsAndRefreshes(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	conn := &fakeConn{}
 	p := joinPlayer(a, 1, 0, conn)
@@ -393,8 +393,8 @@ func TestZoomOrbGivesMaxVisibilityForTenSecondsAndRefreshes(t *testing.T) {
 	if s.ZoomUntil != wantUntil {
 		t.Fatalf("zoom until = %d, want %d", s.ZoomUntil, wantUntil)
 	}
-	if got := a.viewRadiusForSnake(s); got != a.cfg.ViewRadius {
-		t.Fatalf("zoomed view radius = %v, want max %v", got, a.cfg.ViewRadius)
+	if got := a.viewRadiusForSnake(s); got != normalView {
+		t.Fatalf("zoomed view radius = %v, want unchanged %v", got, normalView)
 	}
 	a.sendSnapshot(p)
 	snap := lastSnapshot(t, conn)
@@ -429,22 +429,135 @@ func TestZoomOrbGivesMaxVisibilityForTenSecondsAndRefreshes(t *testing.T) {
 	}
 }
 
-func TestOrbSpawnTypesAreRandomAcrossAllSix(t *testing.T) {
+func TestMagnetOrbPullsFoodWithinRadiusForTenSecondsAndRefreshes(t *testing.T) {
 	a := NewArena(testConfig(), nil)
-	seen := map[uint8]bool{}
-	for i := 0; i < 80; i++ {
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	a.tick = 100
+	s.ProtectUntil = 0
+	s.Head = Vec2{X: 0, Y: 0}
+	s.Angle = 0
+	s.Segments = []Vec2{s.Head}
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	a.orbs = []*Orb{{ID: 80, Pos: s.Head, Type: OrbTypeMagnet, Alive: true}}
+	a.detectOrbHits()
+	if a.orbs[0].Alive {
+		t.Fatal("magnet orb stayed alive after collection")
+	}
+	wantUntil := a.tick + uint64(a.cfg.TickRate*orbMagnetSeconds)
+	if s.MagnetUntil != wantUntil {
+		t.Fatalf("magnet until = %d, want %d", s.MagnetUntil, wantUntil)
+	}
+	a.sendSnapshot(p)
+	snap := lastSnapshot(t, conn)
+	if math.Abs(float64(snap.magnetRemaining)-float64(orbMagnetSeconds)) > 1e-3 {
+		t.Fatalf("snapshot magnetRemaining = %v, want %d", snap.magnetRemaining, orbMagnetSeconds)
+	}
+
+	near := a.spawnFood(Vec2{X: orbMagnetRadius - 10, Y: 0}, 1.0, 0, FoodAmbient)
+	outside := a.spawnFood(Vec2{X: orbMagnetRadius + 20, Y: 0}, 1.0, 0, FoodAmbient)
+	massBefore := s.Mass
+	a.eatFood()
+	if near.Alive {
+		t.Fatal("food inside magnet radius was not consumed")
+	}
+	if !outside.Alive {
+		t.Fatal("food outside magnet radius was consumed")
+	}
+	if s.Mass < massBefore+0.99 {
+		t.Fatalf("magnet food mass gain = %v, want ~1", s.Mass-massBefore)
+	}
+
+	// Picking up another magnet resets the timer to the full 10s.
+	a.tick += uint64(a.cfg.TickRate * 4)
+	a.orbs = []*Orb{{ID: 81, Pos: s.Head, Type: OrbTypeMagnet, Alive: true}}
+	a.detectOrbHits()
+	wantUntil = a.tick + uint64(a.cfg.TickRate*orbMagnetSeconds)
+	if s.MagnetUntil != wantUntil {
+		t.Fatalf("refreshed magnet until = %d, want %d", s.MagnetUntil, wantUntil)
+	}
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	if math.Abs(float64(snap.magnetRemaining)-float64(orbMagnetSeconds)) > 1e-3 {
+		t.Fatalf("snapshot magnetRemaining after refresh = %v, want %d", snap.magnetRemaining, orbMagnetSeconds)
+	}
+
+	// After expiry food just outside normal reach is no longer consumed and
+	// the snapshot timer clears.
+	a.tick = s.MagnetUntil
+	farAfter := a.spawnFood(Vec2{X: 250, Y: 0}, 1.0, 0, FoodAmbient)
+	a.eatFood()
+	if !farAfter.Alive {
+		t.Fatal("expired magnet still consumed distant food")
+	}
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	if snap.magnetRemaining != 0 {
+		t.Fatalf("expired magnetRemaining = %v, want 0", snap.magnetRemaining)
+	}
+}
+
+func TestOrbSpawnTypesAreBalancedAcrossAllSeven(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	const total = 70
+	for i := 0; i < total; i++ {
 		a.spawnOrb()
 	}
+	counts := map[uint8]int{}
 	for _, o := range a.orbs {
 		if o.Type >= orbTypeCount {
 			t.Fatalf("orb type = %d, want < %d", o.Type, orbTypeCount)
 		}
-		seen[o.Type] = true
-	}
-	for _, typ := range []uint8{OrbTypeBomb, OrbTypeSpeed, OrbTypeSlow, OrbTypeReverse, OrbTypeInvis, OrbTypeZoom} {
-		if !seen[typ] {
-			t.Fatalf("random spawn never produced orb type %d: %v", typ, seen)
+		counts[o.Type]++
+		if r := math.Hypot(o.Pos.X, o.Pos.Y); r > a.arenaRadius+1e-6 {
+			t.Fatalf("orb spawned outside arena: r=%v limit=%v", r, a.arenaRadius)
 		}
+	}
+	for typ := uint8(0); typ < orbTypeCount; typ++ {
+		if counts[typ] != total/orbTypeCount {
+			t.Fatalf("orb type %d count = %d, want %d (all counts %v)", typ, counts[typ], total/orbTypeCount, counts)
+		}
+	}
+}
+
+func TestCollectedOrbRespawnsAndKeepsTypesBalanced(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	for i := uint32(1); i <= orbTypeCount; i++ {
+		joinPlayer(a, i, 0, &fakeConn{})
+	}
+	target := a.targetOrbCount()
+	for i := 0; i < 4 && len(a.orbs) < target; i++ {
+		a.updateOrbs(0)
+	}
+	if len(a.orbs) != target {
+		t.Fatalf("orbs = %d, want %d", len(a.orbs), target)
+	}
+	counts := func() map[uint8]int {
+		m := map[uint8]int{}
+		for _, o := range a.orbs {
+			if o != nil && o.Alive {
+				m[o.Type]++
+			}
+		}
+		for typ := uint8(0); typ < orbTypeCount; typ++ {
+			if m[typ] != 1 {
+				t.Fatalf("type %d count = %d, want 1 (all %v)", typ, m[typ], m)
+			}
+		}
+		return m
+	}
+	counts()
+	collectedType := a.orbs[0].Type
+	a.orbs[0].Alive = false
+	a.updateOrbs(1.0 / float64(a.cfg.TickRate))
+	if len(a.orbs) != target {
+		t.Fatalf("orbs after collection = %d, want %d", len(a.orbs), target)
+	}
+	if got := counts(); got[collectedType] != 1 {
+		t.Fatalf("collected type %d was not respawned in balance: %v", collectedType, got)
 	}
 }
 

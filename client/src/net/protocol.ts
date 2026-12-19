@@ -2,7 +2,7 @@
 // protocol/PROTOCOL.md.
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 
 /** Must match orbSpeedMax in server/internal/game/orbs.go. */
 export const ORB_SPEED_MAX = 300;
@@ -142,6 +142,8 @@ export interface Snapshot {
   invisRemaining: number;
   /** Remaining zoom/max-visibility bonus time in seconds for the viewing player (0 = none). */
   zoomRemaining: number;
+  /** Remaining magnet bonus time in seconds for the viewing player (0 = none). */
+  magnetRemaining: number;
   /** 1-based current place among all alive snakes (humans + bots). */
   rank: number;
   /** Total alive snakes in the arena, including bots. */
@@ -363,6 +365,7 @@ export function decodeServerMessage(
       const bonusRemaining = r.f32();
       const invisRemaining = r.f32();
       const zoomRemaining = r.f32();
+      const magnetRemaining = r.f32();
       const rank = r.u16();
       const total = r.u16();
       const realPlayers = r.u16();
@@ -457,6 +460,7 @@ export function decodeServerMessage(
         bonusRemaining,
         invisRemaining,
         zoomRemaining,
+        magnetRemaining,
         rank,
         total,
         realPlayers,

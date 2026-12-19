@@ -260,6 +260,7 @@
 
           <label class="field-label" for="name">NAME</label>
           <input id="name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="leasy.fun" />
+          <div id="name-limit" class="name-limit" role="status" aria-live="polite"></div>
 
           <div class="field-label skin-label-row">
             <span>SKIN</span>
@@ -283,7 +284,8 @@
             <span class="bonus-icon slow" role="img" aria-label="Slow -20%" title="Slow -20% for 10 seconds">🐌</span>
             <span class="bonus-icon reverse" role="img" aria-label="Reverse" title="Swap head and tail — reverse direction">↺</span>
             <span class="bonus-icon invis" role="img" aria-label="Invisibility" title="98% transparent for 10 seconds">👀</span>
-            <span class="bonus-icon zoom" role="img" aria-label="Zoom" title="Maximum visibility for 10 seconds">🔍</span>
+            <span class="bonus-icon zoom" role="img" aria-label="Zoom" title="+50% zoom (capped at +50%) for 10 seconds">🔍</span>
+            <span class="bonus-icon magnet" role="img" aria-label="Magnet" title="Pulls nearby food within 200 for 10 seconds">🧲</span>
           </div>
           <div class="sound-toggles">
             <button id="menu-sound" class="sound-toggle" type="button">SFX: ON</button>

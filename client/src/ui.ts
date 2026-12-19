@@ -5,6 +5,10 @@ import type { LeaderboardEntry } from './net/protocol';
 const UI_VALUE_REFRESH_MS = 1000;
 // The very first values after entering a game can appear promptly.
 const UI_INITIAL_VALUE_WINDOW_MS = 600;
+// Must match the overlay-out/card-out CSS animations.
+const OVERLAY_FADE_OUT_MS = 420;
+const CARD_FADE_OUT_MS = 360;
+const NAME_MAX_LENGTH = 16;
 
 export interface UIHandlers {
   onPlay(name: string, skin: number): void;
@@ -55,6 +59,7 @@ export class UI {
   private hud = byId<HTMLDivElement>('hud');
   private death = byId<HTMLDivElement>('death');
   private nameInput = byId<HTMLInputElement>('name');
+  private nameLimitEl = byId<HTMLDivElement>('name-limit');
   private skinNameEl = byId<HTMLSpanElement>('skin-name');
   private skinsRoot = byId<HTMLDivElement>('skins');
   private deathSkinsRoot = byId<HTMLDivElement>('death-skins');
@@ -100,6 +105,10 @@ export class UI {
 
   private ready = false;
   private toastTimer: number | null = null;
+  private menuFadeTimer: number | null = null;
+  private deathFadeTimer: number | null = null;
+  private nameLimitTimer: number | null = null;
+  sliderObserver: ResizeObserver | null = null;
   private sliderUpdates: (() => void)[] = [];
   private skin = 0;
   private inGame = false;
@@ -109,7 +118,9 @@ export class UI {
     const storedName = storageGet('leasy.name');
     // Old auto-filled defaults are not user input: fall back to the new
     // default nickname (leasy.fun) when the field is left empty.
-    if (storedName && storedName !== 'Змея' && storedName !== 'Snake') this.nameInput.value = storedName;
+    if (storedName && storedName !== 'Змея' && storedName !== 'Snake') {
+      this.nameInput.value = storedName.slice(0, NAME_MAX_LENGTH);
+    }
     const storedSkin = Number(storageGet('leasy.skin') ?? '0');
     this.skin = Number.isFinite(storedSkin) ? skinIndexAt(storedSkin) : 0;
 
@@ -119,7 +130,41 @@ export class UI {
 
     this.playButton.addEventListener('click', () => this.startGame());
     this.nameInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') this.startGame();
+      if (event.key === 'Enter') {
+        this.startGame();
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return;
+      if (this.wouldExceedNameLimit(event.key.length)) {
+        event.preventDefault();
+        this.showNameLimit();
+      }
+    });
+    this.nameInput.addEventListener('beforeinput', (event) => {
+      const data = event.data ?? '';
+      if (!data) return;
+      if (this.wouldExceedNameLimit(data.length)) {
+        event.preventDefault();
+        this.showNameLimit();
+      }
+    });
+    this.nameInput.addEventListener('paste', (event) => {
+      const text = event.clipboardData?.getData('text') ?? '';
+      if (!text) return;
+      const start = this.nameInput.selectionStart ?? this.nameInput.value.length;
+      const end = this.nameInput.selectionEnd ?? start;
+      const room = Math.max(0, NAME_MAX_LENGTH - (this.nameInput.value.length - (end - start)));
+      if (text.length > room) {
+        event.preventDefault();
+        this.nameInput.setRangeText(text.slice(0, room), start, end, 'end');
+        this.showNameLimit();
+      }
+    });
+    this.nameInput.addEventListener('input', () => {
+      if (this.nameInput.value.length > NAME_MAX_LENGTH) {
+        this.nameInput.value = this.nameInput.value.slice(0, NAME_MAX_LENGTH);
+        this.showNameLimit();
+      }
     });
     this.respawnButton.addEventListener('click', () => {
       this.handlers.onRespawn();
@@ -145,6 +190,22 @@ export class UI {
     this.updateSkinSelection();
     this.revealSelectedSkin(this.skinsRoot);
     this.refreshSliders();
+  }
+
+  private wouldExceedNameLimit(addedLength: number): boolean {
+    const start = this.nameInput.selectionStart ?? this.nameInput.value.length;
+    const end = this.nameInput.selectionEnd ?? start;
+    return this.nameInput.value.length - (end - start) + addedLength > NAME_MAX_LENGTH;
+  }
+
+  private showNameLimit(): void {
+    this.nameLimitEl.textContent = `Max ${NAME_MAX_LENGTH} characters`;
+    this.nameLimitEl.classList.add('show');
+    if (this.nameLimitTimer !== null) window.clearTimeout(this.nameLimitTimer);
+    this.nameLimitTimer = window.setTimeout(() => {
+      this.nameLimitTimer = null;
+      this.nameLimitEl.classList.remove('show');
+    }, 2400);
   }
 
   get name(): string {
@@ -223,11 +284,27 @@ export class UI {
       );
       this.sliderUpdates.push(updateArrows);
     }
+    // The menu can be display:none while the preloader is active (initial
+    // visit), so observe real layout changes and refresh arrows/centering as
+    // soon as the slider gets measurable dimensions.
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => this.refreshSliders());
+      this.sliderObserver = observer;
+      for (const slider of document.querySelectorAll<HTMLElement>('.skin-slider')) {
+        observer.observe(slider);
+      }
+      for (const track of document.querySelectorAll<HTMLElement>('.skins')) {
+        observer.observe(track);
+      }
+    }
     window.addEventListener('resize', () => this.refreshSliders());
     this.refreshSliders();
+    requestAnimationFrame(() => this.refreshSliders());
   }
 
-  private refreshSliders(): void {
+  refreshSliders(): void {
+    if (this.skinsRoot.clientWidth > 0) this.revealSelectedSkin(this.skinsRoot);
+    if (this.deathSkinsRoot.clientWidth > 0) this.revealSelectedSkin(this.deathSkinsRoot);
     for (const update of this.sliderUpdates) update();
   }
 
@@ -254,6 +331,7 @@ export class UI {
       this.menuStatus.textContent = '';
       this.menuStatus.classList.remove('error');
     }
+    requestAnimationFrame(() => this.refreshSliders());
   }
 
   setConnecting(connecting: boolean): void {
@@ -265,9 +343,27 @@ export class UI {
     }
   }
 
+  private cancelMenuFade(): void {
+    if (this.menuFadeTimer !== null) {
+      window.clearTimeout(this.menuFadeTimer);
+      this.menuFadeTimer = null;
+    }
+    this.menu.classList.remove('closing');
+  }
+
+  private cancelDeathFade(): void {
+    if (this.deathFadeTimer !== null) {
+      window.clearTimeout(this.deathFadeTimer);
+      this.deathFadeTimer = null;
+    }
+    this.death.classList.remove('closing');
+  }
+
   showMenu(message = '', isError = false): void {
     this.inGame = false;
     this.stopValueUpdates();
+    this.cancelMenuFade();
+    this.cancelDeathFade();
     this.menu.classList.remove('hidden');
     this.hud.classList.add('hidden');
     this.death.classList.add('hidden');
@@ -281,12 +377,25 @@ export class UI {
 
   hideMenu(): void {
     this.inGame = true;
-    this.menu.classList.add('hidden');
-    this.hud.classList.remove('hidden');
+    this.cancelDeathFade();
     this.death.classList.add('hidden');
+    this.hud.classList.remove('hidden');
     this.stopValueUpdates();
     this.initialValueUntil = performance.now() + UI_INITIAL_VALUE_WINDOW_MS;
     this.valueTimer = window.setInterval(() => this.flushValueUpdates(), UI_VALUE_REFRESH_MS);
+    this.cancelMenuFade();
+    if (this.menu.classList.contains('hidden')) {
+      this.menu.classList.add('hidden');
+      return;
+    }
+    // Fade the overlay away while the game scene fades in underneath.
+    void this.menu.offsetWidth;
+    this.menu.classList.add('closing');
+    this.menuFadeTimer = window.setTimeout(() => {
+      this.menuFadeTimer = null;
+      this.menu.classList.add('hidden');
+      this.menu.classList.remove('closing');
+    }, OVERLAY_FADE_OUT_MS);
   }
 
   setScore(score: number, mass: number): void {
@@ -500,13 +609,22 @@ export class UI {
     } else {
       this.deathRank.classList.add('hidden');
     }
+    this.cancelDeathFade();
     this.death.classList.remove('hidden');
     this.revealSelectedSkin(this.deathSkinsRoot);
     this.refreshSliders();
   }
 
   hideDeath(): void {
-    this.death.classList.add('hidden');
+    this.cancelDeathFade();
+    if (this.death.classList.contains('hidden')) return;
+    void this.death.offsetWidth;
+    this.death.classList.add('closing');
+    this.deathFadeTimer = window.setTimeout(() => {
+      this.deathFadeTimer = null;
+      this.death.classList.add('hidden');
+      this.death.classList.remove('closing');
+    }, CARD_FADE_OUT_MS);
   }
 
   toast(message: string): void {

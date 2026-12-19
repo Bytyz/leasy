@@ -25,10 +25,12 @@ type Snake struct {
 	SpeedBonusUntil uint64
 	// InvisUntil is the tick until which the snake renders 98% transparent.
 	InvisUntil uint64
-	// ZoomUntil is the tick until which the snake sees maximum visibility
-	// (same view radius/camera as the largest snake).
+	// ZoomUntil is the tick until which the snake has the +50% zoom bonus.
 	ZoomUntil uint64
-	Segments  []Vec2
+	// MagnetUntil is the tick until which the snake eats food within
+	// orbMagnetRadius around its head.
+	MagnetUntil uint64
+	Segments    []Vec2
 	// BodyLen is the smoothed total spine length along Trail. It eases toward
 	// bodyLengthForMass(Mass) so sudden mass gains grow the tail gradually.
 	BodyLen float64
@@ -84,13 +86,16 @@ func (a *Arena) snakeSlowed(s *Snake) bool {
 	return s != nil && s.StopUntil > 0 && a.tick <= s.StopUntil
 }
 
-// Boost drain falls by 1 percentage point for every 1000 length units
-// (mass * 10): under 1000 -> 10% current mass/s, 1000 -> 9%, 2000 -> 8%, ...,
-// 9000+ -> 1%.
+// Boost drain grows by 0.5 percentage points for every 1000 length units
+// (mass * 10) from length 1000 to 9000: up to 1000 -> 1%, 2000 -> 1.5%,
+// 3000 -> 2%, 4000 -> 2.5%, ..., 9000+ -> 5% (the BoostDrain cap).
+// The absolute loss is also capped at boostDrainMaxMassPerSec regardless of
+// mass.
 const (
-	boostDrainLengthStep = 1000
-	boostDrainRateStep   = 0.01
-	boostDrainMinRate    = 0.01
+	boostDrainLengthStep    = 1000
+	boostDrainRateStep      = 0.005
+	boostDrainMinRate       = 0.01
+	boostDrainMaxMassPerSec = 100.0
 )
 
 func (a *Arena) boostDrainRate(s *Snake) float64 {
@@ -98,14 +103,25 @@ func (a *Arena) boostDrainRate(s *Snake) float64 {
 		return 0
 	}
 	tier := uint64(s.Score()) / boostDrainLengthStep
-	rate := a.cfg.BoostDrain - float64(tier)*boostDrainRateStep
-	if rate < boostDrainMinRate {
-		rate = boostDrainMinRate
+	rate := boostDrainMinRate
+	if tier > 1 {
+		rate += float64(tier-1) * boostDrainRateStep
 	}
 	if rate > a.cfg.BoostDrain {
 		rate = a.cfg.BoostDrain
 	}
 	return rate
+}
+
+func (a *Arena) boostDrainPerSecond(s *Snake) float64 {
+	if s == nil {
+		return 0
+	}
+	drain := s.Mass * a.boostDrainRate(s)
+	if drain > boostDrainMaxMassPerSec {
+		drain = boostDrainMaxMassPerSec
+	}
+	return drain
 }
 
 func (s *Snake) Radius(cfg Config) float64 {
@@ -143,9 +159,10 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	targetSpeed := a.cfg.BaseSpeed
 	if s.Boosting {
 		targetSpeed = a.cfg.BoostSpeed
-		// Boost drain shrinks as the snake grows: 10% at length <1000,
-		// 9% at 1000, 8% at 2000, ... down to 1% at 9000+.
-		drain := s.Mass * a.boostDrainRate(s) * dt
+		// Boost drain grows as the snake grows: 1% up to length 1000,
+		// +0.5% for every 1000 length up to 5% at 9000+, with an absolute
+		// cap of 100 mass per second.
+		drain := a.boostDrainPerSecond(s) * dt
 		if s.Mass-drain < a.cfg.MinBoostMass {
 			drain = s.Mass - a.cfg.MinBoostMass
 		}

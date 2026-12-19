@@ -53,6 +53,7 @@ interface FixtureMsg {
   bonusRemaining?: number;
   invisRemaining?: number;
   zoomRemaining?: number;
+  magnetRemaining?: number;
   x?: number;
   y?: number;
   angle?: number;
@@ -165,6 +166,10 @@ test('client decoder matches server fixtures', () => {
     assert.ok(
       Math.abs(msg.zoomRemaining - (fx.zoomRemaining ?? 0)) < 1e-4,
       `fixture ${i} zoomRemaining`,
+    );
+    assert.ok(
+      Math.abs(msg.magnetRemaining - (fx.magnetRemaining ?? 0)) < 1e-4,
+      `fixture ${i} magnetRemaining`,
     );
   }
 });

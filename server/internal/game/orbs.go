@@ -17,10 +17,12 @@ const (
 	OrbTypeReverse
 	// OrbTypeInvis makes the snake 98% transparent (alpha 0.02) for 10 seconds.
 	OrbTypeInvis
-	// OrbTypeZoom sets maximum camera visibility (same as the largest snake)
-	// for 10 seconds.
+	// OrbTypeZoom adds +50 percentage points to the client camera zoom factor
+	// (capped at +50%) for 10 seconds.
 	OrbTypeZoom
-	orbTypeCount = 6
+	// OrbTypeMagnet pulls/eats nearby food within orbMagnetRadius for 10s.
+	OrbTypeMagnet
+	orbTypeCount = 7
 
 	orbRadius             = 15.0 // 50% larger than the previous radius 10
 	orbSpeedMin           = 150.0
@@ -31,6 +33,8 @@ const (
 	orbSpeedBonusSeconds  = 10
 	orbInvisSeconds       = 10
 	orbZoomSeconds        = 10
+	orbMagnetSeconds      = 10
+	orbMagnetRadius       = 200.0
 	orbReverseFreezeSecs  = 1.0
 	orbSpeedBonusKindUp   = 1
 	orbSpeedBonusKindDown = 2
@@ -81,16 +85,66 @@ func (a *Arena) aliveOrbCount() int {
 	return count
 }
 
+// nextOrbType returns the currently least represented bonus type, so alive
+// orbs always keep an equal (within one when the total is not divisible by
+// orbTypeCount) number of each bonus.
+func (a *Arena) nextOrbType() uint8 {
+	var counts [orbTypeCount]int
+	for _, o := range a.orbs {
+		if o != nil && o.Alive && int(o.Type) < orbTypeCount {
+			counts[o.Type]++
+		}
+	}
+	start := a.rng.Intn(orbTypeCount)
+	best := start
+	bestCount := counts[start]
+	for i := 1; i < orbTypeCount; i++ {
+		t := (start + i) % orbTypeCount
+		if counts[t] < bestCount {
+			best = t
+			bestCount = counts[t]
+		}
+	}
+	return uint8(best)
+}
+
+// pickOrbSpawnPos chooses the most isolated of several uniformly random
+// candidate points. This keeps the bonus orbs evenly spread over the arena
+// instead of occasionally clustering by pure chance.
+func (a *Arena) pickOrbSpawnPos() Vec2 {
+	const candidates = 16
+	var best Vec2
+	bestMinD2 := -1.0
+	for i := 0; i < candidates; i++ {
+		pos := a.randomFoodPos()
+		minD2 := math.MaxFloat64
+		for _, o := range a.orbs {
+			if o == nil || !o.Alive {
+				continue
+			}
+			if d2 := dist2(pos, o.Pos); d2 < minD2 {
+				minD2 = d2
+			}
+		}
+		if minD2 > bestMinD2 {
+			bestMinD2 = minD2
+			best = pos
+		}
+	}
+	return best
+}
+
 func (a *Arena) spawnOrb() {
-	// Orbs spawn at uniformly random points across the whole playable arena.
-	pos := a.randomFoodPos()
+	// Orbs spawn at uniformly random points across the whole playable arena,
+	// with best-candidate spacing to avoid clumps.
+	pos := a.pickOrbSpawnPos()
 	ang := a.rng.Float64() * 2 * math.Pi
 	speed := orbSpeedMin + a.rng.Float64()*(orbSpeedMax-orbSpeedMin)
 	o := &Orb{
 		ID:    a.nextOrbID,
 		Pos:   pos,
 		Vel:   Vec2{X: math.Cos(ang) * speed, Y: math.Sin(ang) * speed},
-		Type:  uint8(a.rng.Intn(orbTypeCount)),
+		Type:  a.nextOrbType(),
 		Alive: true,
 	}
 	a.nextOrbID++
@@ -172,8 +226,8 @@ func (a *Arena) updateOrbs(dt float64) {
 }
 
 // detectOrbHits checks whether an orb touches a snake head. Bomb orbs explode
-// and apply their blast; speed/slow bonuses are collected. Removed orbs are
-// replaced by a freshly spawned random-type orb on the following tick.
+// and apply their blast; bonuses are collected. Removed orbs are replaced by a
+// freshly spawned orb (keeping all bonus types balanced) on the following tick.
 func (a *Arena) detectOrbHits() {
 	if len(a.orbs) == 0 {
 		return
@@ -223,6 +277,8 @@ func (a *Arena) detectOrbHits() {
 			a.applyOrbInvis(hit)
 		case OrbTypeZoom:
 			a.applyOrbZoom(hit)
+		case OrbTypeMagnet:
+			a.applyOrbMagnet(hit)
 		}
 	}
 }
@@ -334,6 +390,13 @@ func (a *Arena) applyOrbZoom(s *Snake) {
 		return
 	}
 	s.ZoomUntil = a.tick + uint64(a.cfg.TickRate*orbZoomSeconds)
+}
+
+func (a *Arena) applyOrbMagnet(s *Snake) {
+	if s == nil {
+		return
+	}
+	s.MagnetUntil = a.tick + uint64(a.cfg.TickRate*orbMagnetSeconds)
 }
 
 func (a *Arena) snakeSpeedFactor(s *Snake) float64 {

@@ -283,6 +283,40 @@ func TestDailyTopIncludesBotsAndKeepsThemEphemeral(t *testing.T) {
 	}
 }
 
+func TestLiveBotScoreUpdatesDailyTopWithoutCountingGame(t *testing.T) {
+	store, err := New("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	store.clock = func() time.Time { return day }
+	botID := uint32(0x80000002)
+	store.RecordGame(game.GameResult{
+		ProfileID: botID, Name: "LiveSuper", Skin: 4, Score: 1200, Live: true,
+	})
+	p, ok := store.Get(botID)
+	if !ok || p.Games != 0 || p.DailyBestScore != 1200 || p.Name != "LiveSuper" {
+		t.Fatalf("live bot profile = %+v ok=%v", p, ok)
+	}
+	if top := store.TopScores(10); len(top) != 1 || top[0].Name != "LiveSuper" || top[0].DailyBestScore != 1200 {
+		t.Fatalf("live bot top = %+v", top)
+	}
+	store.RecordGame(game.GameResult{
+		ProfileID: botID, Name: "LiveSuper", Skin: 4, Score: 900, Live: true,
+	})
+	p, _ = store.Get(botID)
+	if p.DailyBestScore != 1200 || p.Games != 0 {
+		t.Fatalf("live bot after lower update = %+v, want daily 1200 games 0", p)
+	}
+	store.RecordGame(game.GameResult{
+		ProfileID: botID, Name: "LiveSuper", Skin: 4, Score: 1800, Live: true,
+	})
+	p, _ = store.Get(botID)
+	if p.DailyBestScore != 1800 || p.Games != 0 {
+		t.Fatalf("live bot after raise = %+v, want daily 1800 games 0", p)
+	}
+}
+
 func TestTopScoresCached(t *testing.T) {
 	store, _ := New("", nil)
 	a := store.Create("A", 0)

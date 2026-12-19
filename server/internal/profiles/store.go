@@ -200,6 +200,21 @@ func (s *Store) applyResult(r game.GameResult) {
 	day := s.currentDay()
 	if r.ProfileID != 0 {
 		p := s.profileLocked(r.ProfileID, r.Name, r.Skin)
+		if r.Live {
+			// Still-alive bots publish their current score so long-lived
+			// super bots are visible in the daily top before they die.
+			if r.Score > 0 {
+				if p.DailyDay != day {
+					p.DailyDay = day
+					p.DailyBestScore = 0
+				}
+				if r.Score > p.DailyBestScore {
+					p.DailyBestScore = r.Score
+					s.markDirtyLocked()
+				}
+			}
+			return
+		}
 		p.Games++
 		s.applyScoreLocked(p, r.Score, day)
 		s.markDirtyLocked()

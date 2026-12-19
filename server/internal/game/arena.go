@@ -50,6 +50,9 @@ type GameResult struct {
 	KillerProfileID uint32
 	KillerName      string
 	KillerSkin      uint8
+	// Live marks a periodic score update for a still-alive bot: it updates
+	// the daily leaderboard without finishing a game or crediting a kill.
+	Live bool
 }
 
 // PlayerStats receives finished games. RecordGame is called from the arena
@@ -105,9 +108,11 @@ type Bot struct {
 	BoostLockUntil uint64
 	// Super-bot hunt/orbit state: current prey, last orbit direction and
 	// whether the orbit side was chosen for this prey.
-	TargetID     uint32
-	LastTargetID uint32
-	OrbitDir     float64
+	TargetID          uint32
+	LastTargetID      uint32
+	OrbitDir          float64
+	HuntUntil         uint64
+	HuntCooldownUntil uint64
 	// Disabled bots stay in the roster (and keep their identity) while the
 	// human count temporarily reduces the desired active bot count.
 	Disabled bool
@@ -342,6 +347,8 @@ const (
 	// The HUD place/total and leaderboard values refresh every second instead
 	// of every tick.
 	rankUpdateSeconds = 1
+	// Alive bots publish their current score to the daily top this often.
+	liveBotScoreEverySeconds = 5
 	// Arena radius scaling: 50% of the configured radius up to 150 online,
 	// then linear growth to 120% at MaxPlayers (1000).
 	arenaMinRadiusRatio   = 0.5
@@ -688,7 +695,11 @@ func (a *Arena) safeSpawn(mass float64) (Vec2, float64, bool) {
 }
 
 func (a *Arena) spawnBotSnake(b *Bot) {
-	mass := a.cfg.StartMass + a.rng.Float64()*120
+	// All bots (regular and super) start in the same 30..100 mass range.
+	mass := a.cfg.StartMass
+	if mass < 100 {
+		mass += a.rng.Float64() * (100 - mass)
+	}
 	pos, angle, ok := a.safeSpawn(mass)
 	if !ok {
 		pos = a.randomFoodPos()
@@ -703,6 +714,8 @@ func (a *Arena) spawnBotSnake(b *Bot) {
 	b.TargetID = 0
 	b.LastTargetID = 0
 	b.OrbitDir = 0
+	b.HuntUntil = 0
+	b.HuntCooldownUntil = 0
 	// Index immediately so safeSpawn sees this body while the roster spawns.
 	a.addSnake(s)
 }
@@ -944,6 +957,9 @@ func (a *Arena) step() {
 	if a.tick%uint64(a.cfg.TickRate*rankUpdateSeconds) == 0 {
 		a.updateRanks()
 	}
+	if a.tick%uint64(a.cfg.TickRate*liveBotScoreEverySeconds) == 0 {
+		a.reportLiveBotScores()
+	}
 	if a.tick%uint64(a.leaderboardEvery) == 0 {
 		a.sendLeaderboard()
 	}
@@ -989,18 +1005,62 @@ func (a *Arena) eatFood() {
 		// Query radius must cover the largest possible pellet (25) so large
 		// corpse chunks inside eat reach are never skipped by the grid query.
 		queryR := headR + 25 + headR*0.08 + 2
+		magnet := a.tick < s.MagnetUntil
+		if magnet && orbMagnetRadius > queryR {
+			queryR = orbMagnetRadius
+		}
+		superBot := false
+		if b := a.bots[s.ID]; s.IsBot && b != nil && b.Difficulty == BotSuper {
+			superBot = true
+			if superBotFoodRadius > queryR {
+				queryR = superBotFoodRadius
+			}
+		}
 		items := a.foodGrid.query(s.Head.X, s.Head.Y, queryR, a.foodScratch)
+		magnetR2 := orbMagnetRadius * orbMagnetRadius
+		superR2 := superBotFoodRadius * superBotFoodRadius
 		for _, f := range items {
 			if !f.Alive {
 				continue
 			}
+			d2 := dist2(s.Head, f.Pos)
 			eatR := a.eatRadius(s, f)
-			if dist2(s.Head, f.Pos) <= eatR*eatR {
+			if d2 <= eatR*eatR || (magnet && d2 <= magnetR2) || (superBot && d2 <= superR2) {
 				a.consumeFood(s, f)
 			}
 		}
 		clear(items)
 		a.foodScratch = items[:0]
+	}
+}
+
+// reportLiveBotScores publishes current alive-bot scores to the daily top.
+// Regular bots usually get there on death, but super bots survive for a very
+// long time, so without live updates they would stay invisible in the daily
+// leaderboard.
+func (a *Arena) reportLiveBotScores() {
+	if a.statsSink == nil {
+		return
+	}
+	for _, b := range a.botList {
+		if b == nil || b.Disabled {
+			continue
+		}
+		s := a.snakes[b.ID]
+		if s == nil || s.removed {
+			continue
+		}
+		score := s.Score()
+		if score == 0 {
+			continue
+		}
+		a.statsSink.RecordGame(GameResult{
+			ProfileID: b.ID,
+			Name:      b.Name,
+			Skin:      b.Skin,
+			Score:     score,
+			Live:      true,
+		})
 	}
 }
 

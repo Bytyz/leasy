@@ -56,20 +56,21 @@ type decodedOrb struct {
 }
 
 type decodedSnapshot struct {
-	flags          uint8
-	rank           uint16
-	total          uint16
-	realPlayers    uint16
-	bonusRemaining float32
-	invisRemaining float32
-	zoomRemaining  float32
-	snakes         []decodedSnake
-	adds           []uint32
-	addValues      map[uint32]uint16
-	removes        []uint32
-	updates        []foodRef
-	orbs           []decodedOrb
-	orbTotal       uint16
+	flags           uint8
+	rank            uint16
+	total           uint16
+	realPlayers     uint16
+	bonusRemaining  float32
+	invisRemaining  float32
+	zoomRemaining   float32
+	magnetRemaining float32
+	snakes          []decodedSnake
+	adds            []uint32
+	addValues       map[uint32]uint16
+	removes         []uint32
+	updates         []foodRef
+	orbs            []decodedOrb
+	orbTotal        uint16
 }
 
 func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
@@ -86,10 +87,12 @@ func decodeSnapshot(t *testing.T, msg []byte) decodedSnapshot {
 	bonusRemaining := r.F32()
 	invisRemaining := r.F32()
 	zoomRemaining := r.F32()
+	magnetRemaining := r.F32()
 	var out decodedSnapshot
 	out.bonusRemaining = bonusRemaining
 	out.invisRemaining = invisRemaining
 	out.zoomRemaining = zoomRemaining
+	out.magnetRemaining = magnetRemaining
 	out.rank = r.U16()
 	out.total = r.U16()
 	out.realPlayers = r.U16()

@@ -217,14 +217,11 @@ func (a *Arena) viewRadiusForMass(mass float64) float64 {
 	return r
 }
 
-// viewRadiusForSnake applies the zoom bonus on top of the mass-based view:
-// while active the snake gets the maximum interest radius (the same view as
-// the largest snake), which also widens snapshot food/snake subscriptions.
+// viewRadiusForSnake returns the mass-based interest radius. The zoom bonus is
+// a camera zoom-in (+50% capped at +50%), so it never needs a wider snapshot
+// subscription radius.
 func (a *Arena) viewRadiusForSnake(s *Snake) float64 {
 	if s == nil {
-		return a.cfg.ViewRadius
-	}
-	if a.tick < s.ZoomUntil {
 		return a.cfg.ViewRadius
 	}
 	return a.viewRadiusForMass(s.Mass)

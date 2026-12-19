@@ -173,6 +173,9 @@ const ORB_SCALE = ORB_RADIUS / 64;
 const ORB_EXTRAPOLATION_MAX_MS = 220;
 const ORB_CORRECTION_RATE = 30; // 1/s, decay of snapshot correction offsets
 const BLAST_DURATION_MS = 520;
+// Fade the whole arena/food/snakes layer in after Welcome/respawn so the
+// first snapshots and textures have time to arrive smoothly.
+const SCENE_FADE_IN_MS = 850;
 // 98% transparency (fully transparent-looking ghost) while invisibility is active.
 const INVIS_ALPHA = 0.02;
 const ORB_STYLES = [
@@ -212,7 +215,16 @@ const ORB_STYLES = [
     glow: 'rgba(160,235,245,0.85)',
     emoji: '🔍',
   },
+  {
+    ball: ['rgba(255,235,240,0.96)', 'rgba(255,140,170,0.72)', 'rgba(140,35,70,0.7)', 'rgba(42,12,26,0.93)'],
+    edge: 'rgba(255,160,190,0.9)',
+    glow: 'rgba(255,130,170,0.85)',
+    emoji: '🧲',
+  },
 ] as const;
+// Magnet bonus radius: matches orbMagnetRadius in server/internal/game/orbs.go.
+const MAGNET_RADIUS = 200;
+const MAGNET_RADIUS_SQ = MAGNET_RADIUS * MAGNET_RADIUS;
 // Removed/expired pellets fade their opacity to zero before disposal.
 const FOOD_FADE_MS = 420;
 // Visual suction starts this far (world units) beyond normal eat reach so the
@@ -308,6 +320,7 @@ export class Game {
   private spawnProtected = false;
   private invisUntil = 0;
   private zoomBonusUntil = 0;
+  private magnetUntil = 0;
 
   private predicted: PredictedSnake | null = null;
   private ownView!: SnakeRibbon;
@@ -338,6 +351,7 @@ export class Game {
   private controlAngle = 0;
   private controlBoost = false;
   private zoom = 1;
+  private sceneFadeStart = 0;
   private cameraX = 0;
   private cameraY = 0;
   private cameraInitialized = false;
@@ -687,6 +701,7 @@ export class Game {
     this.spawnProtected = false;
     this.invisUntil = 0;
     this.zoomBonusUntil = 0;
+    this.magnetUntil = 0;
     this.ownView.alpha = 1;
     this.ownName.alpha = 1;
     this.callbacks.onBonusTimer(null, 0);
@@ -719,6 +734,8 @@ export class Game {
     this.borderLayer.clear();
     this.drawArena(welcome.playRadius);
     this.world.visible = true;
+    this.world.alpha = 0;
+    this.sceneFadeStart = performance.now();
     this.zoom = this.targetZoomForMass(welcome.startMass);
     this.cameraX = 0;
     this.cameraY = 0;
@@ -862,11 +879,27 @@ export class Game {
       this.foodGlintLayer.addChild(glint);
       this.animateFoodVisual(visual, now);
     }
+    const magnetActive = now < this.magnetUntil;
     for (const id of snapshot.foodRemoves) {
       const sprite = this.foodSprites.get(id);
       const visual = this.foodVisuals.get(id);
+      const food = this.foodInfo.get(id);
       this.foodInfo.delete(id);
       this.eatRequestedAt.delete(id);
+      if (
+        sprite &&
+        visual &&
+        !visual.collecting &&
+        magnetActive &&
+        food &&
+        this.predicted &&
+        Math.hypot(food.x - this.predicted.renderX, food.y - this.predicted.renderY) <=
+          MAGNET_RADIUS + 60
+      ) {
+        // Server magnet consumed this pellet within our radius: animate it
+        // flying into the mouth instead of fading out in place.
+        this.startFoodPull(visual, now);
+      }
       if (sprite && visual && visual.collecting) {
         // Keep the magnet animation running; it cleans up when it finishes.
         visual.removed = true;
@@ -911,6 +944,8 @@ export class Game {
         : 0;
       this.zoomBonusUntil =
         snapshot.zoomRemaining > 0 ? now + snapshot.zoomRemaining * 1000 : 0;
+      this.magnetUntil =
+        snapshot.magnetRemaining > 0 ? now + snapshot.magnetRemaining * 1000 : 0;
       this.speedBonusFactor = selfSnap.speedUp ? 1.2 : selfSnap.speedDown ? 0.8 : 1;
       const bonusKind: 'speed' | 'slow' | null = selfSnap.speedUp ? 'speed' : selfSnap.speedDown ? 'slow' : null;
       if (bonusKind !== this.bonusKind) {
@@ -1058,6 +1093,7 @@ export class Game {
     this.spawnProtected = false;
     this.invisUntil = 0;
     this.zoomBonusUntil = 0;
+    this.magnetUntil = 0;
     this.ownView.alpha = 1;
     this.ownName.alpha = 1;
     if (this.lastBonusShown !== '') {
@@ -1099,6 +1135,7 @@ export class Game {
     this.spawnProtected = false;
     this.invisUntil = 0;
     this.zoomBonusUntil = 0;
+    this.magnetUntil = 0;
     this.ownView.alpha = 1;
     this.ownName.alpha = 1;
     this.lastBonusShown = '';
@@ -1394,6 +1431,15 @@ export class Game {
   private frame(dt: number): void {
     if (!this.cfg || !this.welcome) return;
     const now = performance.now();
+    if (this.sceneFadeStart > 0) {
+      const u = Math.min(1, Math.max(0, (now - this.sceneFadeStart) / SCENE_FADE_IN_MS));
+      if (u >= 1) {
+        this.world.alpha = 1;
+        this.sceneFadeStart = 0;
+      } else {
+        this.world.alpha = u * u * (3 - 2 * u);
+      }
+    }
     if (this.reverseAnim && now >= this.reverseAnim.endMs) this.finishSelfReverse(now);
     this.arenaSweep.rotation = this.radarSweepAngle(now);
     this.clock.advance(dt * 1000);
@@ -1858,6 +1904,7 @@ export class Game {
     const sizeBonus = r * 0.08;
     const headingX = Math.cos(this.predicted.angle);
     const headingY = Math.sin(this.predicted.angle);
+    const magnetActive = now < this.magnetUntil;
     let sent = 0;
     let started = 0;
     for (const food of this.foodInfo.values()) {
@@ -1876,12 +1923,17 @@ export class Game {
       const visual = this.foodVisuals.get(food.id);
       if (visual && visual.collecting && !visual.removed && !this.eatRequestedAt.has(food.id)) {
         // Cancel a speculative suction if the snake turned away or the pellet
-        // fell out of the corridor before being eaten.
-        if (!keepPath || d2 > (magnetR * 1.35) * (magnetR * 1.35)) {
+        // fell out of the corridor before being eaten. Magnet pulls are valid
+        // in every direction while the bonus is active.
+        if (!magnetActive && (!keepPath || d2 > (magnetR * 1.35) * (magnetR * 1.35))) {
           visual.collecting = false;
         }
       }
-      if (visual && !visual.collecting && !visual.removed && onPath && d2 <= magnetR * magnetR) {
+      if (magnetActive) {
+        if (visual && !visual.collecting && !visual.removed && d2 <= MAGNET_RADIUS_SQ) {
+          this.startFoodPull(visual, now);
+        }
+      } else if (visual && !visual.collecting && !visual.removed && onPath && d2 <= magnetR * magnetR) {
         if (started < 4) {
           this.startFoodPull(visual, now);
           started++;
@@ -1906,14 +1958,13 @@ export class Game {
    * Automatic zoom only (no user zoom controls), non-linear by HUD LENGTH
    * (mass * 10):
    *   spawn -> +50%, 5,000 -> 0%, 10,000 -> -10%, 50,000 -> -50% (max far).
-   * The zoom bonus sets the maximum far view (same 0.5 factor as the largest
-   * snake) regardless of the current size.
+   * The zoom bonus adds +50 percentage points to the current zoom factor,
+   * capped at +50% (1.5): e.g. -50% (0.5) becomes 0% (1.0, default 100%).
    */
   private targetZoomForMass(mass: number, zoomBonus = false): number {
     const screenW = this.app.screen.width;
     const targetWorldWidth = Math.min(1600, Math.max(650, screenW * 0.9));
     const baseZoom = screenW / targetWorldWidth;
-    if (zoomBonus) return baseZoom * 0.5;
     const startSize = (this.welcome?.startMass ?? 30) * 10;
     const size = Math.max(0, mass * 10);
     const anchors: readonly [number, number][] = [
@@ -1936,6 +1987,7 @@ export class Game {
         }
       }
     }
+    if (zoomBonus) zoomFactor = Math.min(1.5, zoomFactor + 0.5);
     return baseZoom * zoomFactor;
   }
 

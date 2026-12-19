@@ -521,6 +521,22 @@ h1 span {
   box-shadow: 0 0 0 3px rgba(255, 95, 124, 0.1);
 }
 
+.name-limit {
+  min-height: 15px;
+  margin: 5px 0 -3px;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ff9b9b;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  pointer-events: none;
+}
+
+.name-limit.show {
+  opacity: 1;
+}
+
 .skin-slider {
   display: flex;
   align-items: center;
@@ -830,6 +846,11 @@ h1 span {
   animation-delay: -1.75s;
 }
 
+.bonus-icon.magnet {
+  filter: drop-shadow(0 0 6px rgba(255, 130, 170, 0.85));
+  animation-delay: -2.1s;
+}
+
 @keyframes bonus-float {
   0%,
   100% {
@@ -1019,6 +1040,37 @@ h1 span {
 
 #death:not(.hidden) .death-card {
   animation: death-card-in 0.65s cubic-bezier(0.22, 0.8, 0.25, 1) both;
+}
+
+#menu.closing,
+#death.closing {
+  pointer-events: none;
+  animation: overlay-out 0.42s ease-out forwards;
+}
+
+#menu.closing .menu-card,
+#death.closing .death-card {
+  animation: card-out 0.36s ease-in forwards;
+}
+
+@keyframes overlay-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes card-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
 }
 
 @keyframes death-overlay-in {

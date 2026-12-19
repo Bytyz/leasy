@@ -230,7 +230,7 @@ func (a *Arena) applyBotControl(b *Bot, s *Snake, dt float64) {
 	// think tick; super bots get much shorter, tactical boost bursts and can
 	// drop boost immediately when their safety planner decides it is unsafe.
 	wantBoost := b.WantBoost
-	if s.Mass <= a.cfg.MinBoostMass {
+	if s.Mass <= a.cfg.MinBoostMass || (b.Difficulty == BotSuper && s.Mass > superBoostMaxMass) {
 		wantBoost = false
 	}
 	if b.Difficulty == BotSuper && !wantBoost {
@@ -534,8 +534,19 @@ const (
 	superRiskWeight      = 0.035
 	superHeadExtraMargin = 22.0
 	superBombMargin      = 28.0
-	superBoostMinClear   = 80.0
-	superBoostMinWall    = 160.0
+	superBoostMinClear   = 65.0
+	superBoostMinWall    = 130.0
+	// Super bots boost throughout the early/mid game, but stop once mass
+	// exceeds 500 (length 5000, where the percentage drain reaches 3%/s and
+	// keeps growing) to preserve their total mass.
+	superBoostMaxMass = 500.0
+	// Pro-level pickup precision for super bots: lets their cautious safe
+	// routes still graze food slightly off the exact head contour.
+	superBotFoodRadius = 150.0
+	// Super bots hunt in short aggressive bursts and then graze to grow;
+	// endless cautious circling around prey used to starve them of food.
+	superHuntSeconds     = 1.0
+	superHuntRestSeconds = 9.0
 )
 
 // Candidate steering targets are offsets from the desired heading. They cover
@@ -699,7 +710,6 @@ func (a *Arena) superSteer(b *Bot, s *Snake, desired float64, wantBoost bool) {
 
 	bestAngle := desired
 	bestScore := -math.MaxFloat64
-	bestEval := superPathEval{collision: true, minClear: -math.MaxFloat64, minWall: -math.MaxFloat64}
 	for _, off := range superCandidateOffsets {
 		cand := normalizeAngle(desired + off)
 		ev := a.evalSuperPath(s, cand, a.cfg.BaseSpeed)
@@ -713,12 +723,11 @@ func (a *Arena) superSteer(b *Bot, s *Snake, desired float64, wantBoost bool) {
 		if score > bestScore {
 			bestScore = score
 			bestAngle = cand
-			bestEval = ev
 		}
 	}
 
 	boost := false
-	if wantBoost && !emergency && s.Mass > a.superBoostFloor() {
+	if wantBoost && !emergency && s.Mass > a.superBoostFloor() && s.Mass <= superBoostMaxMass {
 		evBoost := a.evalSuperPath(s, bestAngle, a.cfg.BoostSpeed)
 		if !evBoost.collision && evBoost.minClear >= superBoostMinClear && evBoost.minWall >= superBoostMinWall {
 			boost = true
@@ -727,14 +736,17 @@ func (a *Arena) superSteer(b *Bot, s *Snake, desired float64, wantBoost bool) {
 	b.WantAngle = bestAngle
 	b.WantBoost = boost
 	b.HasWant = true
-	if (emergency || bestEval.minClear < superEmergencyClear) &&
-		math.Abs(angleDelta(s.Angle, bestAngle)) > 0.35 {
+	if cur.collision && math.Abs(angleDelta(s.Angle, bestAngle)) > 0.5 {
 		a.botTrySlow(s)
 	}
 }
 
 func (a *Arena) superBoostFloor() float64 {
 	return math.Max(a.cfg.MinBoostMass*1.25, a.cfg.MinBoostMass+5)
+}
+
+func (a *Arena) superBoostAllowed(s *Snake) bool {
+	return s != nil && s.Mass > a.superBoostFloor() && s.Mass <= superBoostMaxMass
 }
 
 // botTrySlow activates the same 1s half-speed ability a human gets from RMB.
@@ -751,7 +763,7 @@ func (a *Arena) botTrySlow(s *Snake) {
 // avoid target flicker, and penalizes prey near the arena wall where a chase
 // would be riskier.
 func (a *Arena) superPrey(b *Bot, s *Snake) *Snake {
-	const huntRange = 1900.0
+	const huntRange = 650.0
 	var best *Snake
 	bestScore := math.MaxFloat64
 	var cached *Snake
@@ -829,12 +841,42 @@ func (a *Arena) thinkSuper(b *Bot, s *Snake) {
 	// the safety planner still picks the ultimately safest steered heading.
 	if danger, ok := a.nearestDanger(s, 340, radius+200, 400); ok {
 		escape := a.bestEscapeAngle(s, danger, 320, 300, 0.72, proEscapeOffsets[:])
-		a.superSteer(b, s, escape, false)
+		wantBoost := false
+		if d := math.Hypot(danger.X-s.Head.X, danger.Y-s.Head.Y); d < radius+90 {
+			wantBoost = a.superBoostAllowed(s)
+		}
+		a.superSteer(b, s, escape, wantBoost)
 		b.NextThink = a.tick
 		return
 	}
 
-	prey := a.superPrey(b, s)
+	var prey *Snake
+	if a.tick >= b.HuntCooldownUntil {
+		if b.HuntUntil == 0 {
+			prey = a.superPrey(b, s)
+			if prey != nil {
+				b.HuntUntil = a.tick + uint64(math.Round(float64(a.cfg.TickRate)*superHuntSeconds))
+				b.TargetID = prey.ID
+			}
+		} else if a.tick < b.HuntUntil {
+			prey = a.superPrey(b, s)
+			if prey != nil {
+				b.TargetID = prey.ID
+			} else {
+				b.HuntUntil = 0
+				b.TargetID = 0
+				b.LastTargetID = 0
+				b.OrbitDir = 0
+				b.HuntCooldownUntil = a.tick + uint64(a.cfg.TickRate*superHuntRestSeconds)
+			}
+		} else {
+			b.HuntUntil = 0
+			b.TargetID = 0
+			b.LastTargetID = 0
+			b.OrbitDir = 0
+			b.HuntCooldownUntil = a.tick + uint64(a.cfg.TickRate*superHuntRestSeconds)
+		}
+	}
 	if prey != nil {
 		b.TargetID = prey.ID
 		preyR := prey.Radius(a.cfg)
@@ -856,7 +898,9 @@ func (a *Arena) thinkSuper(b *Bot, s *Snake) {
 			ix := prey.Head.X + velX*lead*0.85
 			iy := prey.Head.Y + velY*lead*0.85
 			desired := normalizeAngle(math.Atan2(iy-s.Head.Y, ix-s.Head.X))
-			wantBoost := s.Mass > boostFloor && d > orbitR*1.65 && d < 1650
+			// With boost drain scaling up with size, super bots spend boost
+			// only while the percentage cost is still low and save mass when big.
+			wantBoost := a.superBoostAllowed(s) && d > orbitR*1.65 && d < 1650
 			a.superSteer(b, s, desired, wantBoost)
 			if math.Abs(angleDelta(s.Angle, b.WantAngle)) > 0.65 && d < 760 {
 				a.botTrySlow(s)
@@ -881,11 +925,11 @@ func (a *Arena) thinkSuper(b *Bot, s *Snake) {
 			radial := math.Atan2(rdy, rdx)
 			bias := clamp((rd-orbitR)/orbitR, -0.9, 0.9)
 			desired := normalizeAngle(radial + b.OrbitDir*(math.Pi/2-bias))
-			wantBoost := s.Mass > boostFloor && rd > orbitR*1.35
+			wantBoost := a.superBoostAllowed(s) && rd > orbitR*1.35
 			a.superSteer(b, s, desired, wantBoost)
 			if !a.snakeSlowed(s) && a.tick >= s.StopReadyAt {
 				turn := math.Abs(angleDelta(s.Angle, b.WantAngle))
-				if rd < orbitR*1.15 || (rd < orbitR*2.2 && turn > 0.35) {
+				if rd < orbitR*1.1 || (rd < orbitR*1.6 && turn > 0.65) {
 					a.botTrySlow(s)
 				}
 			}
@@ -897,10 +941,10 @@ func (a *Arena) thinkSuper(b *Bot, s *Snake) {
 	b.LastTargetID = 0
 	b.OrbitDir = 0
 
-	if food := a.bestFood(s, 1900, true, a.arenaRadius*0.80); food != nil {
+	if food := a.bestFood(s, 2600, true, a.arenaRadius*0.85); food != nil {
 		d := math.Sqrt(dist2(s.Head, food.Pos))
 		desired := normalizeAngle(math.Atan2(food.Pos.Y-s.Head.Y, food.Pos.X-s.Head.X))
-		wantBoost := s.Mass > boostFloor && d > 650
+		wantBoost := a.superBoostAllowed(s) && d > 650 && food.Value >= botLargeFoodValue
 		a.superSteer(b, s, desired, wantBoost)
 		b.NextThink = a.tick
 		return

@@ -641,6 +641,8 @@ function hidePreloader(): void {
   const preloader = document.getElementById('preloader');
   requestAnimationFrame(() => {
     root.classList.remove('loading');
+    ui?.refreshSliders();
+    requestAnimationFrame(() => ui?.refreshSliders());
     if (!preloader) return;
     preloader.classList.add('done');
     const remove = () => preloader.remove();

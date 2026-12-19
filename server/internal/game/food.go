@@ -500,6 +500,12 @@ func (a *Arena) withinEatReach(s *Snake, f *Food) bool {
 	if dist2(s.Head, f.Pos) <= reach*reach {
 		return true
 	}
+	if a.tick < s.MagnetUntil {
+		magnetReach := orbMagnetRadius + a.cfg.EatSlack
+		if dist2(s.Head, f.Pos) <= magnetReach*magnetReach {
+			return true
+		}
+	}
 	dt := 1.0 / float64(a.cfg.TickRate)
 	speed := a.cfg.BaseSpeed
 	if s.Boosting {
