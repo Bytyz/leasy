@@ -53,6 +53,8 @@ interface FixtureMsg {
   bonusRemaining?: number;
   invisRemaining?: number;
   zoomRemaining?: number;
+  antiZoomRemaining?: number;
+  invertRemaining?: number;
   magnetRemaining?: number;
   x?: number;
   y?: number;
@@ -60,6 +62,7 @@ interface FixtureMsg {
   freeze?: number;
   radius?: number;
   snakeId?: number;
+  orbType?: number;
   name?: string;
 }
 
@@ -109,6 +112,12 @@ test('client decoder matches server fixtures', () => {
       assert.equal(msg.type, 'killNotice');
       if (msg.type !== 'killNotice') continue;
       assert.equal(msg.victimName, fx.name ?? '');
+      continue;
+    }
+    if (fx.kind === 'orbPickup') {
+      assert.equal(msg.type, 'orbPickup');
+      if (msg.type !== 'orbPickup') continue;
+      assert.equal(msg.orbType, fx.orbType ?? 0);
       continue;
     }
     assert.equal(msg.type, 'snapshot');
@@ -166,6 +175,14 @@ test('client decoder matches server fixtures', () => {
     assert.ok(
       Math.abs(msg.zoomRemaining - (fx.zoomRemaining ?? 0)) < 1e-4,
       `fixture ${i} zoomRemaining`,
+    );
+    assert.ok(
+      Math.abs(msg.antiZoomRemaining - (fx.antiZoomRemaining ?? 0)) < 1e-4,
+      `fixture ${i} antiZoomRemaining`,
+    );
+    assert.ok(
+      Math.abs(msg.invertRemaining - (fx.invertRemaining ?? 0)) < 1e-4,
+      `fixture ${i} invertRemaining`,
     );
     assert.ok(
       Math.abs(msg.magnetRemaining - (fx.magnetRemaining ?? 0)) < 1e-4,

@@ -214,9 +214,26 @@ export class RemoteSnake {
     const last = this.frames[this.frames.length - 1];
     if (!last) return;
     const path = [last.head, ...last.points].map(copyPoint);
+    const len = pathLength(path);
+    const headToTarget = Math.hypot(last.head.x - x, last.head.y - y);
+    let angleDiff = ((angle - last.angle + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+    // If a post-swap snapshot arrived before the client animation ended, the
+    // newest frame is already head->tail in the new orientation. Reversing it
+    // again would fold the body; keep it and drop stale old-orientation frames.
+    if (len > 1e-6 && headToTarget < len * 0.45 && Math.abs(angleDiff) < 0.35) {
+      last.angle = angle;
+      this.frames = [last];
+      this.smoothReady = false;
+      return;
+    }
     path.reverse();
-    if (path.length === 0) path.push({ x, y });
-    else path[0] = { x, y };
+    if (path.length === 0) {
+      path.push({ x, y });
+    }
+    // Keep the reversed frame's own tail point as the new head: replacing it
+    // with the server's older tail coordinates cuts a chord across curved
+    // bodies and produces a visible kink.
     this.frames = [
       {
         serverMs: last.serverMs,

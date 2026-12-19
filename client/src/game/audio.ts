@@ -283,6 +283,68 @@ export class AudioManager {
     this.blip(540 + Math.random() * 280, 0.07, 0.09, 'sine');
   }
 
+  /** Bright rising chime when a positive bonus orb is collected. */
+  positiveBonus(): void {
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const notes = [783.99, 1046.5, 1318.51];
+    notes.forEach((freq, index) => {
+      const start = t + index * 0.055;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.085, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.2);
+      osc.connect(gain);
+      gain.connect(this.master!);
+      osc.start(start);
+      osc.stop(start + 0.22);
+    });
+  }
+
+  /** Low descending grumble when a negative bonus orb is collected. */
+  negativeBonus(): void {
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(330, t);
+    osc.frequency.exponentialRampToValueAtTime(110, t + 0.28);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(850, t);
+    filter.frequency.exponentialRampToValueAtTime(260, t + 0.28);
+    filter.Q.value = 1.2;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.1, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.35);
+
+    const thunk = ctx.createOscillator();
+    thunk.type = 'sine';
+    thunk.frequency.setValueAtTime(150, t);
+    thunk.frequency.exponentialRampToValueAtTime(70, t + 0.16);
+    const thunkGain = ctx.createGain();
+    thunkGain.gain.setValueAtTime(0.0001, t);
+    thunkGain.gain.exponentialRampToValueAtTime(0.08, t + 0.02);
+    thunkGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    thunk.connect(thunkGain);
+    thunkGain.connect(this.master);
+    thunk.start(t);
+    thunk.stop(t + 0.24);
+  }
+
   /** Rising chirp + airy whoosh when boost is engaged (~0.55s). */
   boostPress(): void {
     this.ensure();

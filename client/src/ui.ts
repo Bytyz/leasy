@@ -25,6 +25,8 @@ export interface ProfileStats {
   kills: number;
 }
 
+type BonusTimerKind = 'speed' | 'slow' | 'invis' | 'zoom' | 'antizoom' | 'invert' | 'magnet';
+
 export interface RecordEntry {
   name: string;
   score: number;
@@ -75,16 +77,15 @@ export class UI {
   private leaderboardEl = byId<HTMLOListElement>('leaderboard');
   private pingEl = byId<HTMLDivElement>('ping');
   private deathScore = byId<HTMLSpanElement>('death-score');
-  private deathReason = byId<HTMLParagraphElement>('death-reason');
+  private deathKicker = byId<HTMLDivElement>('death-kicker');
   private deathRank = byId<HTMLDivElement>('death-rank');
   private deathRecord = byId<HTMLDivElement>('death-record');
   private toastEl = byId<HTMLDivElement>('toast');
   private damageEl = byId<HTMLDivElement>('damage');
   private boostButton = byId<HTMLButtonElement>('boost-btn');
   private stopIndicator = byId<HTMLDivElement>('stop-indicator');
-  private bonusTimerEl = byId<HTMLDivElement>('bonus-timer');
-  private bonusTimerLabel = byId<HTMLSpanElement>('bonus-timer-label');
-  private bonusTimerValue = byId<HTMLElement>('bonus-timer-value');
+  private bonusTimersEl = byId<HTMLDivElement>('bonus-timers');
+  private bonusTimerRows = new Map<BonusTimerKind, { row: HTMLElement; value: HTMLElement }>();
   private soundButton = byId<HTMLButtonElement>('sound-btn');
   private musicButton = byId<HTMLButtonElement>('music-btn');
   private menuSoundButton = byId<HTMLButtonElement>('menu-sound');
@@ -186,6 +187,15 @@ export class UI {
     this.boostButton.addEventListener('pointerup', release);
     this.boostButton.addEventListener('pointercancel', release);
     this.boostButton.addEventListener('pointerleave', release);
+
+    for (const row of this.bonusTimersEl.querySelectorAll<HTMLElement>('.bonus-timer[data-bonus]')) {
+      const kind = row.dataset.bonus;
+      const value = row.querySelector<HTMLElement>('b');
+      if (!value) continue;
+      if (kind === 'speed' || kind === 'slow' || kind === 'invis' || kind === 'zoom' || kind === 'antizoom' || kind === 'invert' || kind === 'magnet') {
+        this.bonusTimerRows.set(kind, { row, value });
+      }
+    }
 
     this.updateSkinSelection();
     this.revealSelectedSkin(this.skinsRoot);
@@ -555,16 +565,24 @@ export class UI {
     this.boostButton.classList.toggle('active', active);
   }
 
-  setBonusTimer(kind: 'speed' | 'slow' | null, remainingSeconds: number): void {
-    if (!kind || remainingSeconds <= 0) {
-      this.bonusTimerEl.classList.add('hidden');
-      this.bonusTimerEl.classList.remove('speed', 'slow');
-      return;
+  /** Timed bonuses update immediately, never via the 1s HUD batch. */
+  setBonusTimer(kind: BonusTimerKind, remainingSeconds: number): void {
+    const entry = this.bonusTimerRows.get(kind);
+    if (!entry) return;
+    const visible = remainingSeconds > 0.05;
+    entry.row.classList.toggle('hidden', !visible);
+    if (visible) {
+      const text = `${Math.max(0, remainingSeconds).toFixed(1)}s`;
+      if (entry.value.textContent !== text) entry.value.textContent = text;
     }
-    this.bonusTimerEl.classList.remove('hidden', 'speed', 'slow');
-    this.bonusTimerEl.classList.add(kind);
-    this.bonusTimerLabel.textContent = kind === 'speed' ? 'SPEED +20%' : 'SLOW -20%';
-    this.bonusTimerValue.textContent = `${Math.max(0, remainingSeconds).toFixed(1)}s`;
+    let anyVisible = false;
+    for (const item of this.bonusTimerRows.values()) {
+      if (!item.row.classList.contains('hidden')) {
+        anyVisible = true;
+        break;
+      }
+    }
+    this.bonusTimersEl.classList.toggle('hidden', !anyVisible);
   }
 
   setStopState(stopRemaining: number, cooldownRemaining: number): void {
@@ -593,12 +611,12 @@ export class UI {
 
   showDeath(score: number, bestScore: number, newRecord: boolean, killerName: string, rank: number): void {
     this.deathScore.textContent = score.toLocaleString('en-US');
-    this.deathReason.textContent =
+    this.deathKicker.textContent =
       killerName === 'Boom-shakalaka!'
-        ? 'Boom-shakalaka!'
+        ? 'You crashed into a bomb'
         : killerName
           ? `You crashed into ${killerName}`
-          : 'You hit the arena border';
+          : 'You crashed into the zone';
     this.deathRecord.textContent = newRecord
       ? 'NEW RECORD!'
       : `Best: ${bestScore.toLocaleString('en-US')}`;

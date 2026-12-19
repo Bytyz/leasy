@@ -8,13 +8,16 @@ import { PredictedSnake, predictionConfig, type PredictionConfig } from './predi
 import { RemoteSnake, SnapshotClock } from './remote';
 import { createEyeTexture, EYE_FORWARD_FACTOR, SnakeRibbon } from './ribbon';
 
+export type BonusTimerKind = 'speed' | 'slow' | 'invis' | 'zoom' | 'antizoom' | 'invert' | 'magnet';
+const BONUS_TIMER_KINDS: readonly BonusTimerKind[] = ['speed', 'slow', 'invis', 'zoom', 'antizoom', 'invert', 'magnet'];
+
 export interface GameCallbacks {
   onScore(score: number, mass: number): void;
   onRank(rank: number, total: number): void;
   onEat(): void;
   onEatRequest(foodId: number): void;
   onStopState(stopRemaining: number, cooldownRemaining: number): void;
-  onBonusTimer(kind: 'speed' | 'slow' | null, remainingSeconds: number): void;
+  onBonusTimer(kind: BonusTimerKind, remainingSeconds: number): void;
 }
 
 interface EmoteView {
@@ -150,6 +153,13 @@ function pointAlongPath(path: Point[], t: number): Point {
   return path[path.length - 1];
 }
 
+/** Interpolates two angles along the shortest arc. */
+function lerpAngleShortest(from: number, to: number, t: number): number {
+  let d = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return from + d * t;
+}
+
 interface ReverseAnim {
   startMs: number;
   endMs: number;
@@ -226,6 +236,30 @@ const ORB_STYLES = [
     edge: 'rgba(255,160,190,0.9)',
     glow: 'rgba(255,130,170,0.85)',
     emoji: '🧲',
+  },
+  {
+    ball: ['rgba(255,240,245,0.96)', 'rgba(255,160,190,0.72)', 'rgba(150,45,85,0.7)', 'rgba(45,12,28,0.93)'],
+    edge: 'rgba(255,180,205,0.9)',
+    glow: 'rgba(255,150,190,0.85)',
+    emoji: '🎂',
+  },
+  {
+    ball: ['rgba(245,232,214,0.96)', 'rgba(190,140,90,0.72)', 'rgba(95,60,30,0.7)', 'rgba(30,18,8,0.93)'],
+    edge: 'rgba(220,175,120,0.9)',
+    glow: 'rgba(205,150,90,0.85)',
+    emoji: '💩',
+  },
+  {
+    ball: ['rgba(232,226,255,0.96)', 'rgba(150,125,245,0.72)', 'rgba(62,45,140,0.7)', 'rgba(18,12,42,0.93)'],
+    edge: 'rgba(185,165,255,0.9)',
+    glow: 'rgba(155,120,255,0.85)',
+    emoji: '👁️‍🗨️',
+  },
+  {
+    ball: ['rgba(255,245,220,0.96)', 'rgba(255,195,110,0.72)', 'rgba(150,95,35,0.7)', 'rgba(42,26,10,0.93)'],
+    edge: 'rgba(255,215,140,0.9)',
+    glow: 'rgba(255,200,110,0.85)',
+    emoji: '💫',
   },
 ] as const;
 // Magnet bonus radius: matches orbMagnetRadius in server/internal/game/orbs.go.
@@ -326,6 +360,8 @@ export class Game {
   private spawnProtected = false;
   private invisUntil = 0;
   private zoomBonusUntil = 0;
+  private antiZoomUntil = 0;
+  private invertUntil = 0;
   private magnetUntil = 0;
 
   private predicted: PredictedSnake | null = null;
@@ -707,10 +743,12 @@ export class Game {
     this.spawnProtected = false;
     this.invisUntil = 0;
     this.zoomBonusUntil = 0;
+    this.antiZoomUntil = 0;
+    this.invertUntil = 0;
     this.magnetUntil = 0;
     this.ownView.alpha = 1;
     this.ownName.alpha = 1;
-    this.callbacks.onBonusTimer(null, 0);
+    this.clearBonusTimers();
     this.predicted = null;
     this.fixedAccumulator = 0;
     this.headHistory = [];
@@ -950,6 +988,10 @@ export class Game {
         : 0;
       this.zoomBonusUntil =
         snapshot.zoomRemaining > 0 ? now + snapshot.zoomRemaining * 1000 : 0;
+      this.antiZoomUntil =
+        snapshot.antiZoomRemaining > 0 ? now + snapshot.antiZoomRemaining * 1000 : 0;
+      this.invertUntil =
+        snapshot.invertRemaining > 0 ? now + snapshot.invertRemaining * 1000 : 0;
       this.magnetUntil =
         snapshot.magnetRemaining > 0 ? now + snapshot.magnetRemaining * 1000 : 0;
       this.speedBonusFactor = selfSnap.speedUp ? 1.2 : selfSnap.speedDown ? 0.8 : 1;
@@ -1070,15 +1112,63 @@ export class Game {
     }
   }
 
+  private clearBonusTimers(): void {
+    this.lastBonusShown = '';
+    for (const kind of BONUS_TIMER_KINDS) this.callbacks.onBonusTimer(kind, 0);
+  }
+
+  private reportBonusTimers(now: number): void {
+    const speed = this.bonusKind === 'speed' ? Math.max(0, (this.bonusUntil - now) / 1000) : 0;
+    const slow = this.bonusKind === 'slow' ? Math.max(0, (this.bonusUntil - now) / 1000) : 0;
+    const invis = Math.max(0, (this.invisUntil - now) / 1000);
+    const zoom = Math.max(0, (this.zoomBonusUntil - now) / 1000);
+    const antiZoom = Math.max(0, (this.antiZoomUntil - now) / 1000);
+    const invert = Math.max(0, (this.invertUntil - now) / 1000);
+    const magnet = Math.max(0, (this.magnetUntil - now) / 1000);
+    const values: readonly [BonusTimerKind, number][] = [
+      ['speed', speed],
+      ['slow', slow],
+      ['invis', invis],
+      ['zoom', zoom],
+      ['antizoom', antiZoom],
+      ['invert', invert],
+      ['magnet', magnet],
+    ];
+    const key = values
+      .map(([kind, remaining]) => `${kind}:${remaining > 0.05 ? remaining.toFixed(1) : '0'}`)
+      .join('|');
+    if (key === this.lastBonusShown) return;
+    this.lastBonusShown = key;
+    for (const [kind, remaining] of values) {
+      this.callbacks.onBonusTimer(kind, remaining > 0.05 ? remaining : 0);
+    }
+  }
+
   private finishSelfReverse(now: number): void {
     const anim = this.reverseAnim;
     if (!anim) return;
     this.reverseAnim = null;
     this.reverseStopUntil = 0;
     if (this.predicted && !this.dead) {
-      this.predicted.reverse(anim.x, anim.y, anim.angle);
+      // Reverse the locally predicted pose at its own tail. Using the server's
+      // older tail coordinates here (one latency behind the prediction) puts
+      // the new head off the local trail and folds the body into a kink.
+      const body = this.predicted.sampleBody();
+      let tail = body.length > 0 ? body[body.length - 1] : { x: anim.x, y: anim.y };
+      let tailAngle = anim.angle;
+      for (let i = body.length - 2; i >= 0; i -= 1) {
+        const dx = tail.x - body[i].x;
+        const dy = tail.y - body[i].y;
+        if (dx * dx + dy * dy > 1e-6) {
+          tailAngle = Math.atan2(dy, dx);
+          break;
+        }
+      }
+      this.predicted.reverse(tail.x, tail.y, tailAngle);
+      // Follow the authoritative heading as the steering target; the tiny
+      // local/server tangent difference is smoothed by normal prediction.
       this.controlAngle = anim.angle;
-      this.headHistory = [{ t: now, x: anim.x, y: anim.y }];
+      this.headHistory = [{ t: now, x: tail.x, y: tail.y }];
       this.fixedAccumulator = 0;
     }
   }
@@ -1099,12 +1189,13 @@ export class Game {
     this.spawnProtected = false;
     this.invisUntil = 0;
     this.zoomBonusUntil = 0;
+    this.antiZoomUntil = 0;
+    this.invertUntil = 0;
     this.magnetUntil = 0;
     this.ownView.alpha = 1;
     this.ownName.alpha = 1;
     if (this.lastBonusShown !== '') {
-      this.lastBonusShown = '';
-      this.callbacks.onBonusTimer(null, 0);
+      this.clearBonusTimers();
     }
     for (const id of this.eatRequestedAt.keys()) {
       const sprite = this.foodSprites.get(id);
@@ -1141,11 +1232,12 @@ export class Game {
     this.spawnProtected = false;
     this.invisUntil = 0;
     this.zoomBonusUntil = 0;
+    this.antiZoomUntil = 0;
+    this.invertUntil = 0;
     this.magnetUntil = 0;
     this.ownView.alpha = 1;
     this.ownName.alpha = 1;
-    this.lastBonusShown = '';
-    this.callbacks.onBonusTimer(null, 0);
+    this.clearBonusTimers();
     this.pops = [];
     this.blasts = [];
     this.fxGfx.clear();
@@ -1365,6 +1457,11 @@ export class Game {
     return this.predicted?.angle ?? null;
   }
 
+  /** True while the control-inversion bonus swaps left and right controls. */
+  get controlInverted(): boolean {
+    return performance.now() < this.invertUntil;
+  }
+
   setRoundTripMs(rttMs: number): void {
     if (!Number.isFinite(rttMs) || rttMs <= 0) return;
     const clamped = Math.min(800, rttMs);
@@ -1453,22 +1550,7 @@ export class Game {
     this.stopRemaining = Math.max(0, this.stopSnapshotRemaining - stopElapsed);
     this.stopCooldownRemaining = Math.max(0, this.stopSnapshotCooldown - stopElapsed);
     this.emitStopState();
-    if (this.bonusKind) {
-      const remaining = Math.max(0, (this.bonusUntil - now) / 1000);
-      if (remaining > 0) {
-        const key = `${this.bonusKind}:${remaining.toFixed(1)}`;
-        if (key !== this.lastBonusShown) {
-          this.lastBonusShown = key;
-          this.callbacks.onBonusTimer(this.bonusKind, remaining);
-        }
-      } else if (this.lastBonusShown !== '') {
-        this.lastBonusShown = '';
-        this.callbacks.onBonusTimer(null, 0);
-      }
-    } else if (this.lastBonusShown !== '') {
-      this.lastBonusShown = '';
-      this.callbacks.onBonusTimer(null, 0);
-    }
+    this.reportBonusTimers(now);
     const slowed = this.stopRemaining > 0;
     const reverseFrozen = now < this.reverseStopUntil;
     if (this.predicted && !this.dead) {
@@ -1504,13 +1586,18 @@ export class Game {
         const span = Math.max(1, anim.endMs - anim.startMs);
         const p = Math.min(1, Math.max(0, (now - anim.startMs) / span));
         ownEye = pointAlongPath(ownBody, p);
+        ownEyeAngle = lerpAngleShortest(this.predicted.angle, anim.angle, p);
       }
     }
 
     const screenW = this.app.screen.width;
     const screenH = this.app.screen.height;
     const mass = this.predicted?.mass ?? 20;
-    const targetZoom = this.targetZoomForMass(mass, now < this.zoomBonusUntil);
+    const targetZoom = this.targetZoomForMass(
+      mass,
+      now < this.zoomBonusUntil,
+      now < this.antiZoomUntil,
+    );
     this.zoom += (targetZoom - this.zoom) * (1 - Math.exp(-dt * 3));
 
     if (this.predicted && !this.dead) {
@@ -1583,6 +1670,7 @@ export class Game {
         const span = Math.max(1, anim.endMs - anim.startMs);
         const p = Math.min(1, Math.max(0, (now - anim.startMs) / span));
         eyePoint = pointAlongPath(sample.path, p);
+        eyeAngle = lerpAngleShortest(sample.angle, anim.angle, p);
       }
       entry.view.render(
         sample.path,
@@ -1968,12 +2056,17 @@ export class Game {
 
   /**
    * Automatic zoom only (no user zoom controls), non-linear by HUD LENGTH
-   * (mass * 10):
-   *   spawn -> +50%, 5,000 -> 0%, 10,000 -> -10%, 50,000 -> -50% (max far).
-   * The zoom bonus adds +50 percentage points to the current zoom factor,
-   * capped at +50% (1.5): e.g. -50% (0.5) becomes 0% (1.0, default 100%).
+   * (mass * 10). Zoom-out percentage = (1 - zoomFactor) * 100:
+   *   spawn -> -50% (close-up), 5,000 -> 0%, 10,000 -> +10%,
+   *   50,000 -> +50% (max far, factor 0.5).
+   * The zoom bonus always pulls the camera away (zoom out): it adds +50
+   * percentage points of zoom-out distance, capped at +50% (factor floor
+   * 0.5): e.g. -40% -> +10%, -10% -> +40%, +40% -> +50%.
+   * Anti-zoom is the exact opposite: it narrows visibility by -50pp of
+   * zoom-out distance, capped at -50% (factor ceiling 1.5): e.g. +40% ->
+   * -10%, +10% -> -40%, -40% -> -50%. Active zoom and anti-zoom cancel out.
    */
-  private targetZoomForMass(mass: number, zoomBonus = false): number {
+  private targetZoomForMass(mass: number, zoomBonus = false, antiZoom = false): number {
     const screenW = this.app.screen.width;
     const targetWorldWidth = Math.min(1600, Math.max(650, screenW * 0.9));
     const baseZoom = screenW / targetWorldWidth;
@@ -1999,7 +2092,10 @@ export class Game {
         }
       }
     }
-    if (zoomBonus) zoomFactor = Math.min(1.5, zoomFactor + 0.5);
+    const factorDelta = (antiZoom ? 0.5 : 0) - (zoomBonus ? 0.5 : 0);
+    if (factorDelta !== 0) {
+      zoomFactor = Math.min(1.5, Math.max(0.5, zoomFactor + factorDelta));
+    }
     return baseZoom * zoomFactor;
   }
 

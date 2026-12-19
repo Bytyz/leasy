@@ -246,7 +246,8 @@ function stepKeyboardSteer(now: number): void {
   }
   const dt = Math.min(0.05, Math.max(0, (now - steerLast) / 1000));
   steerLast = now;
-  const dir = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
+  let dir = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
+  if (game.controlInverted) dir = -dir;
   if (dir !== 0) {
     pointerAngle = normalizeAngle(pointerAngle + dir * KEYBOARD_TURN_RATE * dt);
     applyControl();
@@ -272,7 +273,8 @@ function requestStop(): void {
 function updateAngle(event: PointerEvent): void {
   // Arrow steering takes priority while held; release arrows to aim with mouse.
   if (steerLeft || steerRight) return;
-  const dx = event.clientX - window.innerWidth / 2;
+  const inverted = game.controlInverted;
+  const dx = (event.clientX - window.innerWidth / 2) * (inverted ? -1 : 1);
   const dy = event.clientY - window.innerHeight / 2;
   if (Math.abs(dx) + Math.abs(dy) > 2) {
     pointerAngle = Math.atan2(dy, dx);
@@ -344,6 +346,17 @@ function makeClient(): GameClient {
       if (reverse.snakeId === self.playerId) {
         pointerAngle = reverse.angle;
         applyControl();
+      }
+    },
+    onOrbPickup(pickup) {
+      // Positive: speed, reverse, invisibility, zoom, magnet, cake.
+      // Negative: slow, poop, anti-zoom, control inversion.
+      // Bombs already play the explosion sound.
+      if (pickup.orbType === 1 || pickup.orbType === 3 || pickup.orbType === 4 ||
+          pickup.orbType === 5 || pickup.orbType === 6 || pickup.orbType === 7) {
+        audio.positiveBonus();
+      } else if (pickup.orbType === 2 || pickup.orbType === 8 || pickup.orbType === 9 || pickup.orbType === 10) {
+        audio.negativeBonus();
       }
     },
     onKillNotice(victimName) {

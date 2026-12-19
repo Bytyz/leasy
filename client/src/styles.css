@@ -357,11 +357,19 @@ body {
     filter 120ms ease;
 }
 
-.bonus-timer {
+.bonus-timers {
   position: absolute;
   left: 50%;
   bottom: 24px;
   transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.bonus-timer {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -385,6 +393,31 @@ body {
 .bonus-timer.slow {
   border-color: rgba(140, 170, 255, 0.65);
   color: #e1ebff;
+}
+
+.bonus-timer.invis {
+  border-color: rgba(180, 200, 255, 0.65);
+  color: #e8eeff;
+}
+
+.bonus-timer.zoom {
+  border-color: rgba(160, 235, 245, 0.65);
+  color: #dffaff;
+}
+
+.bonus-timer.antizoom {
+  border-color: rgba(185, 165, 255, 0.65);
+  color: #ede6ff;
+}
+
+.bonus-timer.invert {
+  border-color: rgba(255, 205, 120, 0.65);
+  color: #fff2d8;
+}
+
+.bonus-timer.magnet {
+  border-color: rgba(255, 130, 170, 0.65);
+  color: #ffe0ea;
 }
 
 .bonus-timer b {
@@ -831,12 +864,43 @@ h1 span {
   justify-content: center;
   width: 34px;
   height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
   font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
   font-size: 26px;
   line-height: 1;
-  pointer-events: none;
+  cursor: pointer;
+  touch-action: manipulation;
   will-change: transform;
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.bonus-icon:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.8);
+  outline-offset: 2px;
+}
+
+.bonus-tooltip {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  z-index: 5;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  transform: translateX(-50%);
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(134, 165, 215, 0.34);
+  background: rgba(5, 10, 20, 0.95);
+  color: #e8f1ff;
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
 }
 
 .bonus-icon.bomb {
@@ -866,6 +930,23 @@ h1 span {
 
 .bonus-icon.magnet {
   filter: drop-shadow(0 0 6px rgba(255, 130, 170, 0.85));
+}
+
+.bonus-icon.cake {
+  filter: drop-shadow(0 0 6px rgba(255, 150, 190, 0.85));
+}
+
+.bonus-icon.poop {
+  font-size: 23px;
+  filter: drop-shadow(0 0 6px rgba(205, 150, 90, 0.85));
+}
+
+.bonus-icon.antizoom {
+  filter: drop-shadow(0 0 6px rgba(155, 120, 255, 0.85));
+}
+
+.bonus-icon.invert {
+  filter: drop-shadow(0 0 6px rgba(255, 200, 110, 0.85));
 }
 
 @keyframes bonus-bomb-blink {
@@ -1133,7 +1214,9 @@ h1 span {
 .death-kicker {
   font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.24em;
+  letter-spacing: 0.2em;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
   color: #ff8a9b;
 }
 
@@ -1145,10 +1228,6 @@ h1 span {
   letter-spacing: -0.05em;
   color: #fff;
   text-shadow: 0 0 40px rgba(255, 95, 124, 0.25);
-}
-
-.death-card .subtitle {
-  margin: 10px 0 4px;
 }
 
 .toast.info {
@@ -1224,8 +1303,12 @@ h1 span {
     height: 72px;
   }
 
-  .bonus-timer {
+  .bonus-timers {
     bottom: 126px;
+    gap: 5px;
+  }
+
+  .bonus-timer {
     padding: 6px 11px;
     font-size: 10px;
   }

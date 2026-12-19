@@ -13,6 +13,7 @@ import {
   type IdentityCache,
   type Leaderboard,
   type OrbBoom,
+  type OrbPickup,
   type OrbReverse,
   type Snapshot,
   type Welcome,
@@ -26,6 +27,7 @@ export interface NetCallbacks {
   onRemoteDeath(id: number): void;
   onOrbBoom(boom: OrbBoom): void;
   onOrbReverse(reverse: OrbReverse): void;
+  onOrbPickup(pickup: OrbPickup): void;
   onKillNotice(victimName: string): void;
   onPong(rtt: number): void;
   onError(message: string): void;
@@ -213,6 +215,9 @@ export class GameClient {
         break;
       case 'orbReverse':
         this.callbacks.onOrbReverse(message);
+        break;
+      case 'orbPickup':
+        this.callbacks.onOrbPickup(message);
         break;
       case 'killNotice':
         this.callbacks.onKillNotice(message.victimName);

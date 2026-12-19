@@ -17,12 +17,22 @@ const (
 	OrbTypeReverse
 	// OrbTypeInvis makes the snake 98% transparent (alpha 0.02) for 10 seconds.
 	OrbTypeInvis
-	// OrbTypeZoom adds +50 percentage points to the client camera zoom factor
-	// (capped at +50%) for 10 seconds.
+	// OrbTypeZoom zooms the camera out by +50 percentage points for 10 seconds
+	// (capped at +50% zoom-out distance).
 	OrbTypeZoom
 	// OrbTypeMagnet pulls/eats nearby food within orbMagnetRadius for 10s.
 	OrbTypeMagnet
-	orbTypeCount = 7
+	// OrbTypeCake doubles the snake mass, adding at most 1000 length.
+	OrbTypeCake
+	// OrbTypePoop halves the snake mass, removing at most 1000 length and
+	// never dropping below 20 mass.
+	OrbTypePoop
+	// OrbTypeAntiZoom narrows visibility for 10 seconds: zooms the camera in
+	// by 50 percentage points, capped at -50% zoom-out (factor max 1.5).
+	OrbTypeAntiZoom
+	// OrbTypeInvert swaps left/right human controls for 10 seconds.
+	OrbTypeInvert
+	orbTypeCount = 11
 
 	orbRadius             = 15.0 // 50% larger than the previous radius 10
 	orbSpeedMin           = 150.0
@@ -33,9 +43,14 @@ const (
 	orbSpeedBonusSeconds  = 10
 	orbInvisSeconds       = 10
 	orbZoomSeconds        = 10
+	orbAntiZoomSeconds    = 10
+	orbInvertSeconds      = 10
 	orbMagnetSeconds      = 10
 	orbMagnetRadius       = 200.0
 	orbReverseFreezeSecs  = 1.0
+	orbCakeMaxGainLength  = 1000.0 // HUD length (mass * 10)
+	orbPoopMaxLossLength  = 1000.0 // HUD length (mass * 10)
+	orbPoopMinMass        = 20.0
 	orbSpeedBonusKindUp   = 1
 	orbSpeedBonusKindDown = 2
 	bombDeathReason       = "Boom-shakalaka!"
@@ -160,7 +175,10 @@ func (a *Arena) spawnOrb() {
 }
 
 func (a *Arena) updateOrbs(dt float64) {
-	// Drop dead orbs and clamp to the current target count.
+	// Drop dead orbs, then top up to one orb per alive snake. Never delete a
+	// live orb just because the target dropped (a bot died or a player left):
+	// that made orbs vanish in front of players. Excess orbs are consumed
+	// naturally and no replacements spawn until the count is back in line.
 	live := a.orbs[:0]
 	for _, o := range a.orbs {
 		if o != nil && o.Alive {
@@ -169,9 +187,6 @@ func (a *Arena) updateOrbs(dt float64) {
 	}
 	a.orbs = live
 	target := a.targetOrbCount()
-	if len(a.orbs) > target {
-		a.orbs = a.orbs[:target]
-	}
 
 	limit := a.arenaRadius - orbRadius
 	if limit < 0 {
@@ -264,6 +279,13 @@ func (a *Arena) detectOrbHits() {
 			continue
 		}
 		o.Alive = false
+		// Let the human collector play positive/negative pickup feedback.
+		// Bombs already have their own explosion sound.
+		if o.Type != OrbTypeBomb {
+			if p := a.players[hit.ID]; p != nil && p.Conn != nil {
+				p.Conn.TrySend(encodeOrbPickup(o.Type))
+			}
+		}
 		switch o.Type {
 		case OrbTypeBomb:
 			a.explodeBomb(hit)
@@ -279,8 +301,38 @@ func (a *Arena) detectOrbHits() {
 			a.applyOrbZoom(hit)
 		case OrbTypeMagnet:
 			a.applyOrbMagnet(hit)
+		case OrbTypeCake:
+			a.applyOrbCake(hit)
+		case OrbTypePoop:
+			a.applyOrbPoop(hit)
+		case OrbTypeAntiZoom:
+			a.applyOrbAntiZoom(hit)
+		case OrbTypeInvert:
+			a.applyOrbInvert(hit)
 		}
 	}
+}
+
+// tailOutwardAngle returns the direction pointing straight out of the tail
+// along the last body segment. Reversing into this direction continues the
+// old body smoothly instead of bending into a kink on curved snakes.
+func tailOutwardAngle(s *Snake) (float64, bool) {
+	if s == nil {
+		return 0, false
+	}
+	segs := s.Segments
+	if len(segs) < 2 {
+		return 0, false
+	}
+	tail := segs[len(segs)-1]
+	for i := len(segs) - 2; i >= 0; i-- {
+		dx := tail.X - segs[i].X
+		dy := tail.Y - segs[i].Y
+		if dx*dx+dy*dy > 1e-9 {
+			return math.Atan2(dy, dx), true
+		}
+	}
+	return 0, false
 }
 
 // startReverse begins the one-second reverse animation: the server holds the
@@ -292,6 +344,9 @@ func (a *Arena) startReverse(s *Snake) {
 	}
 	oldTail := s.Segments[len(s.Segments)-1]
 	newAngle := normalizeAngle(s.Angle + math.Pi)
+	if out, ok := tailOutwardAngle(s); ok {
+		newAngle = normalizeAngle(out)
+	}
 	s.ReverseFromAngle = s.Angle
 	s.ReverseAngle = newAngle
 	s.ReverseStopUntil = a.tick + uint64(math.Round(orbReverseFreezeSecs*float64(a.cfg.TickRate)))
@@ -392,11 +447,59 @@ func (a *Arena) applyOrbZoom(s *Snake) {
 	s.ZoomUntil = a.tick + uint64(a.cfg.TickRate*orbZoomSeconds)
 }
 
+func (a *Arena) applyOrbAntiZoom(s *Snake) {
+	if s == nil {
+		return
+	}
+	s.AntiZoomUntil = a.tick + uint64(a.cfg.TickRate*orbAntiZoomSeconds)
+}
+
+func (a *Arena) applyOrbInvert(s *Snake) {
+	if s == nil {
+		return
+	}
+	s.InvertUntil = a.tick + uint64(a.cfg.TickRate*orbInvertSeconds)
+}
+
 func (a *Arena) applyOrbMagnet(s *Snake) {
 	if s == nil {
 		return
 	}
 	s.MagnetUntil = a.tick + uint64(a.cfg.TickRate*orbMagnetSeconds)
+}
+
+// applyOrbCake doubles the snake's HUD length but adds at most 1000 length
+// (100 mass): new mass = mass + min(mass, 100).
+func (a *Arena) applyOrbCake(s *Snake) {
+	if s == nil {
+		return
+	}
+	gain := s.Mass
+	if maxGain := orbCakeMaxGainLength / 10.0; gain > maxGain {
+		gain = maxGain
+	}
+	if gain > 0 {
+		s.Mass += gain
+	}
+}
+
+// applyOrbPoop halves the snake's HUD length but removes at most 1000 length
+// (100 mass) and never drops the snake below 20 mass:
+// new mass = max(20, mass - min(mass/2, 100)).
+func (a *Arena) applyOrbPoop(s *Snake) {
+	if s == nil {
+		return
+	}
+	loss := s.Mass / 2
+	if maxLoss := orbPoopMaxLossLength / 10.0; loss > maxLoss {
+		loss = maxLoss
+	}
+	if loss > 0 {
+		s.Mass -= loss
+	}
+	if s.Mass < orbPoopMinMass {
+		s.Mass = orbPoopMinMass
+	}
 }
 
 func (a *Arena) snakeSpeedFactor(s *Snake) float64 {
@@ -438,6 +541,14 @@ func (a *Arena) explodeBomb(hit *Snake) {
 		a.bombVictims[s.ID] = true
 	}
 	a.broadcastOrbBoom(center, blastR)
+}
+
+// encodeOrbPickup tells the collecting player which orb type was picked up.
+func encodeOrbPickup(typ uint8) []byte {
+	b := make([]byte, 2)
+	b[0] = protocol.MsgOrbPickup
+	b[1] = typ
+	return b
 }
 
 // encodeOrbReverse tells clients that snakeID will flip head<->tail: the head

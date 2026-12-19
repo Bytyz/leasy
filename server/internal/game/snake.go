@@ -27,6 +27,11 @@ type Snake struct {
 	InvisUntil uint64
 	// ZoomUntil is the tick until which the snake has the +50% zoom bonus.
 	ZoomUntil uint64
+	// AntiZoomUntil is the tick until which the snake has the anti-zoom
+	// (narrow visibility, camera zoom in) bonus.
+	AntiZoomUntil uint64
+	// InvertUntil is the tick until which human left/right controls are swapped.
+	InvertUntil uint64
 	// MagnetUntil is the tick until which the snake eats food within
 	// orbMagnetRadius around its head.
 	MagnetUntil uint64

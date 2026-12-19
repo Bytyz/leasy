@@ -31,12 +31,41 @@ export function startMenuBonusArena(): void {
   if (orbs.length === 0) return;
 
   const menu = arena.closest<HTMLElement>('#menu');
+  const tooltip = document.getElementById('bonus-tooltip');
+  let tooltipTimer = 0;
   let width = 0;
   let height = 0;
   let seeded = false;
   let running = false;
   let raf = 0;
   let lastFrame = 0;
+
+  const hideTooltip = () => {
+    if (!tooltip) return;
+    tooltip.classList.add('hidden');
+    tooltip.textContent = '';
+  };
+  const showTooltip = (orb: HTMLElement) => {
+    const text = orb.dataset.tip;
+    if (!tooltip || !text) return;
+    tooltip.textContent = text;
+    tooltip.classList.remove('hidden');
+    if (tooltipTimer !== 0) window.clearTimeout(tooltipTimer);
+    tooltipTimer = window.setTimeout(() => {
+      tooltipTimer = 0;
+      hideTooltip();
+    }, 5000);
+  };
+
+  arena.addEventListener('click', (event) => {
+    const target = (event.target as Element | null)?.closest<HTMLElement>('.bonus-icon');
+    if (target && arena.contains(target)) showTooltip(target);
+  });
+  document.addEventListener('pointerdown', (event) => {
+    const target = event.target as Element | null;
+    if (target?.closest('.bonus-icon')) return;
+    hideTooltip();
+  });
 
   const clampOrbs = () => {
     for (const orb of orbs) {

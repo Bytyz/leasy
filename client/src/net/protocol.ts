@@ -2,7 +2,7 @@
 // protocol/PROTOCOL.md.
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 12;
+export const PROTOCOL_VERSION = 13;
 
 /** Must match orbSpeedMax in server/internal/game/orbs.go. */
 export const ORB_SPEED_MAX = 300;
@@ -25,6 +25,7 @@ export const Msg = {
   OrbBoom: 0x88,
   OrbReverse: 0x89,
   KillNotice: 0x8A,
+  OrbPickup: 0x8B,
 } as const;
 
 export const FlagBoost = 1 << 0;
@@ -140,8 +141,12 @@ export interface Snapshot {
   bonusRemaining: number;
   /** Remaining invisibility bonus time in seconds for the viewing player (0 = none). */
   invisRemaining: number;
-  /** Remaining zoom/max-visibility bonus time in seconds for the viewing player (0 = none). */
+  /** Remaining zoom-out bonus time in seconds for the viewing player (0 = none). */
   zoomRemaining: number;
+  /** Remaining anti-zoom (narrow view) bonus time in seconds (0 = none). */
+  antiZoomRemaining: number;
+  /** Remaining left/right control inversion bonus time in seconds (0 = none). */
+  invertRemaining: number;
   /** Remaining magnet bonus time in seconds for the viewing player (0 = none). */
   magnetRemaining: number;
   /** 1-based current place among all alive snakes (humans + bots). */
@@ -212,6 +217,11 @@ export interface KillNotice {
   victimName: string;
 }
 
+export interface OrbPickup {
+  type: 'orbPickup';
+  orbType: number;
+}
+
 export interface Pong {
   type: 'pong';
   clientTime: number;
@@ -233,6 +243,7 @@ export type ServerMessage =
   | OrbBoom
   | OrbReverse
   | KillNotice
+  | OrbPickup
   | ErrorMessage;
 
 class Reader {
@@ -365,6 +376,8 @@ export function decodeServerMessage(
       const bonusRemaining = r.f32();
       const invisRemaining = r.f32();
       const zoomRemaining = r.f32();
+      const antiZoomRemaining = r.f32();
+      const invertRemaining = r.f32();
       const magnetRemaining = r.f32();
       const rank = r.u16();
       const total = r.u16();
@@ -460,6 +473,8 @@ export function decodeServerMessage(
         bonusRemaining,
         invisRemaining,
         zoomRemaining,
+        antiZoomRemaining,
+        invertRemaining,
         magnetRemaining,
         rank,
         total,
@@ -520,6 +535,8 @@ export function decodeServerMessage(
       };
     case Msg.KillNotice:
       return { type: 'killNotice', victimName: r.str() };
+    case Msg.OrbPickup:
+      return { type: 'orbPickup', orbType: r.u8() };
     case Msg.Pong:
       return { type: 'pong', clientTime: r.f64() };
     case Msg.Error:

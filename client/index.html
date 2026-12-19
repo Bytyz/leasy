@@ -240,9 +240,35 @@
           <button id="boost-btn" class="boost-btn" type="button">BOOST</button>
         </div>
 
-        <div id="bonus-timer" class="bonus-timer hidden" aria-live="polite">
-          <span id="bonus-timer-label">SPEED +20%</span>
-          <b id="bonus-timer-value">10.0s</b>
+        <div id="bonus-timers" class="bonus-timers hidden" aria-live="polite">
+          <div class="bonus-timer speed hidden" data-bonus="speed">
+            <span>SPEED +20%</span>
+            <b>10.0s</b>
+          </div>
+          <div class="bonus-timer slow hidden" data-bonus="slow">
+            <span>SLOW -20%</span>
+            <b>10.0s</b>
+          </div>
+          <div class="bonus-timer invis hidden" data-bonus="invis">
+            <span>INVISIBLE</span>
+            <b>10.0s</b>
+          </div>
+          <div class="bonus-timer zoom hidden" data-bonus="zoom">
+            <span>ZOOM +50%</span>
+            <b>10.0s</b>
+          </div>
+          <div class="bonus-timer magnet hidden" data-bonus="magnet">
+            <span>MAGNET</span>
+            <b>10.0s</b>
+          </div>
+          <div class="bonus-timer antizoom hidden" data-bonus="antizoom">
+            <span>ANTI-ZOOM</span>
+            <b>10.0s</b>
+          </div>
+          <div class="bonus-timer invert hidden" data-bonus="invert">
+            <span>INVERTED</span>
+            <b>10.0s</b>
+          </div>
         </div>
       </div>
 
@@ -286,13 +312,18 @@
               <span>Slow — RMB / Down</span>
               <span>Emotes — 0-9</span>
             </div>
-            <span class="bonus-icon bomb" role="img" aria-label="Bomb" title="Bomb — explodes on head touch">💣</span>
-            <span class="bonus-icon speed" role="img" aria-label="Speed +20%" title="Speed +20% for 10 seconds">⚡</span>
-            <span class="bonus-icon slow" role="img" aria-label="Slow -20%" title="Slow -20% for 10 seconds">🐌</span>
-            <span class="bonus-icon reverse" role="img" aria-label="Reverse" title="Swap head and tail — reverse direction">↺</span>
-            <span class="bonus-icon invis" role="img" aria-label="Invisibility" title="98% transparent for 10 seconds">👀</span>
-            <span class="bonus-icon zoom" role="img" aria-label="Zoom" title="+50% zoom (capped at +50%) for 10 seconds">🔍</span>
-            <span class="bonus-icon magnet" role="img" aria-label="Magnet" title="Pulls nearby food within 200 for 10 seconds">🧲</span>
+            <button type="button" class="bonus-icon bomb" aria-label="Bomb" data-tip="Bomb: explodes when touched with your head.">💣</button>
+            <button type="button" class="bonus-icon speed" aria-label="Speed" data-tip="Speed: +20% move speed for 10 seconds.">⚡</button>
+            <button type="button" class="bonus-icon slow" aria-label="Slow" data-tip="Slow: -20% move speed for 10 seconds.">🐌</button>
+            <button type="button" class="bonus-icon reverse" aria-label="Reverse" data-tip="Reverse: swaps your head and tail, turning you around.">↺</button>
+            <button type="button" class="bonus-icon invis" aria-label="Invisibility" data-tip="Invisibility: 98% transparent for 10 seconds.">👀</button>
+            <button type="button" class="bonus-icon zoom" aria-label="Zoom" data-tip="Zoom: zooms the camera out by +50% for 10 seconds (max +50%).">🔍</button>
+            <button type="button" class="bonus-icon magnet" aria-label="Magnet" data-tip="Magnet: automatically eats food within 200 units for 10 seconds.">🧲</button>
+            <button type="button" class="bonus-icon cake" aria-label="Cake" data-tip="Cake: doubles your length, adding up to 1000 length.">🎂</button>
+            <button type="button" class="bonus-icon poop" aria-label="Poop" data-tip="Poop: halves your length, removing up to 1000 length (minimum mass 20).">💩</button>
+            <button type="button" class="bonus-icon antizoom" aria-label="Anti-zoom" data-tip="Anti-zoom: narrows your view by zooming the camera in, up to -50%, for 10 seconds.">👁️‍🗨️</button>
+            <button type="button" class="bonus-icon invert" aria-label="Control inversion" data-tip="Control inversion: swaps left and right controls for 10 seconds.">💫</button>
+            <div id="bonus-tooltip" class="bonus-tooltip hidden" role="status" aria-live="polite"></div>
           </div>
 
           <div class="sound-toggles">
@@ -348,10 +379,9 @@
 
       <div id="death" class="overlay hidden">
         <div class="menu-card death-card">
-          <div class="death-kicker">YOU DIED</div>
+          <div id="death-kicker" class="death-kicker">You crashed</div>
           <div class="death-score"><span id="death-score">0</span></div>
           <div id="death-record" class="death-record"></div>
-          <p id="death-reason" class="subtitle">You crashed</p>
           <div id="death-rank" class="death-rank hidden"></div>
           <div class="skin-slider death-slider">
             <button class="skin-arrow" type="button" data-skin-dir="-1" aria-label="Previous skins">

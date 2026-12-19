@@ -429,6 +429,104 @@ func TestZoomOrbGivesZoomBonusForTenSecondsAndRefreshes(t *testing.T) {
 	}
 }
 
+func TestAntiZoomOrbGivesNarrowTimedBonusAndRefreshes(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	a.tick = 100
+	s.ProtectUntil = 0
+	s.Head = Vec2{X: 0, Y: 0}
+	s.Angle = 0
+	s.Segments = []Vec2{s.Head}
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	a.orbs = []*Orb{{ID: 72, Pos: s.Head, Type: OrbTypeAntiZoom, Alive: true}}
+	a.detectOrbHits()
+	if a.orbs[0].Alive {
+		t.Fatal("anti-zoom orb stayed alive after collection")
+	}
+	wantUntil := a.tick + uint64(a.cfg.TickRate*orbAntiZoomSeconds)
+	if s.AntiZoomUntil != wantUntil {
+		t.Fatalf("anti-zoom until = %d, want %d", s.AntiZoomUntil, wantUntil)
+	}
+	a.sendSnapshot(p)
+	snap := lastSnapshot(t, conn)
+	if math.Abs(float64(snap.antiZoomRemaining)-float64(orbAntiZoomSeconds)) > 1e-3 {
+		t.Fatalf("snapshot antiZoomRemaining = %v, want %d", snap.antiZoomRemaining, orbAntiZoomSeconds)
+	}
+
+	a.tick += uint64(a.cfg.TickRate * 4)
+	a.orbs = []*Orb{{ID: 73, Pos: s.Head, Type: OrbTypeAntiZoom, Alive: true}}
+	a.detectOrbHits()
+	wantUntil = a.tick + uint64(a.cfg.TickRate*orbAntiZoomSeconds)
+	if s.AntiZoomUntil != wantUntil {
+		t.Fatalf("refreshed anti-zoom until = %d, want %d", s.AntiZoomUntil, wantUntil)
+	}
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	if math.Abs(float64(snap.antiZoomRemaining)-float64(orbAntiZoomSeconds)) > 1e-3 {
+		t.Fatalf("snapshot antiZoomRemaining after refresh = %v, want %d", snap.antiZoomRemaining, orbAntiZoomSeconds)
+	}
+
+	a.tick = s.AntiZoomUntil
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	if snap.antiZoomRemaining != 0 {
+		t.Fatalf("expired antiZoomRemaining = %v, want 0", snap.antiZoomRemaining)
+	}
+}
+
+func TestInvertOrbSwapsControlsForTenSecondsAndRefreshes(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	a.tick = 100
+	s.ProtectUntil = 0
+	s.Head = Vec2{X: 0, Y: 0}
+	s.Angle = 0
+	s.Segments = []Vec2{s.Head}
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	a.orbs = []*Orb{{ID: 74, Pos: s.Head, Type: OrbTypeInvert, Alive: true}}
+	a.detectOrbHits()
+	if a.orbs[0].Alive {
+		t.Fatal("invert orb stayed alive after collection")
+	}
+	wantUntil := a.tick + uint64(a.cfg.TickRate*orbInvertSeconds)
+	if s.InvertUntil != wantUntil {
+		t.Fatalf("invert until = %d, want %d", s.InvertUntil, wantUntil)
+	}
+	a.sendSnapshot(p)
+	snap := lastSnapshot(t, conn)
+	if math.Abs(float64(snap.invertRemaining)-float64(orbInvertSeconds)) > 1e-3 {
+		t.Fatalf("snapshot invertRemaining = %v, want %d", snap.invertRemaining, orbInvertSeconds)
+	}
+
+	a.tick += uint64(a.cfg.TickRate * 4)
+	a.orbs = []*Orb{{ID: 75, Pos: s.Head, Type: OrbTypeInvert, Alive: true}}
+	a.detectOrbHits()
+	wantUntil = a.tick + uint64(a.cfg.TickRate*orbInvertSeconds)
+	if s.InvertUntil != wantUntil {
+		t.Fatalf("refreshed invert until = %d, want %d", s.InvertUntil, wantUntil)
+	}
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	if math.Abs(float64(snap.invertRemaining)-float64(orbInvertSeconds)) > 1e-3 {
+		t.Fatalf("snapshot invertRemaining after refresh = %v, want %d", snap.invertRemaining, orbInvertSeconds)
+	}
+
+	a.tick = s.InvertUntil
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	if snap.invertRemaining != 0 {
+		t.Fatalf("expired invertRemaining = %v, want 0", snap.invertRemaining)
+	}
+}
+
 func TestMagnetOrbPullsFoodWithinRadiusForTenSecondsAndRefreshes(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	conn := &fakeConn{}
@@ -500,9 +598,9 @@ func TestMagnetOrbPullsFoodWithinRadiusForTenSecondsAndRefreshes(t *testing.T) {
 	}
 }
 
-func TestOrbSpawnTypesAreBalancedAcrossAllSeven(t *testing.T) {
+func TestOrbSpawnTypesAreBalancedAcrossAllEleven(t *testing.T) {
 	a := NewArena(testConfig(), nil)
-	const total = 70
+	const total = 110
 	for i := 0; i < total; i++ {
 		a.spawnOrb()
 	}
@@ -558,6 +656,113 @@ func TestCollectedOrbRespawnsAndKeepsTypesBalanced(t *testing.T) {
 	}
 	if got := counts(); got[collectedType] != 1 {
 		t.Fatalf("collected type %d was not respawned in balance: %v", collectedType, got)
+	}
+}
+
+func TestOrbTargetDropDoesNotDeleteLiveOrbs(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	joinPlayer(a, 1, 0, &fakeConn{})
+	a.bots[500] = &Bot{ID: 500}
+	a.snakes[500] = a.newSnake(500, "bot", 0, true, Vec2{X: 400, Y: 0}, 0, 30)
+	a.orbs = []*Orb{
+		{ID: 1, Pos: Vec2{X: -120, Y: 0}, Type: OrbTypeMagnet, Alive: true},
+		{ID: 2, Pos: Vec2{X: 180, Y: 0}, Type: OrbTypeBomb, Alive: true},
+	}
+	if target := a.targetOrbCount(); target != 2 {
+		t.Fatalf("target orbs = %d, want 2", target)
+	}
+
+	// A bot dying drops the target from 2 to 1; the visible magnet must stay.
+	delete(a.snakes, 500)
+	a.updateOrbs(1.0 / float64(a.cfg.TickRate))
+	if target := a.targetOrbCount(); target != 1 {
+		t.Fatalf("target after bot removal = %d, want 1", target)
+	}
+	if len(a.orbs) != 2 || !a.orbs[0].Alive || a.orbs[0].ID != 1 || a.orbs[0].Type != OrbTypeMagnet {
+		t.Fatalf("orbs after target drop = %+v, want both live orbs preserved", a.orbs)
+	}
+
+	// Excess orbs resolve naturally on collection: no new orb spawns until
+	// the alive count is back below the current target.
+	a.orbs[1].Alive = false
+	a.updateOrbs(1.0 / float64(a.cfg.TickRate))
+	if len(a.orbs) != 1 || !a.orbs[0].Alive || a.orbs[0].Type != OrbTypeMagnet {
+		t.Fatalf("orbs after collecting excess = %+v, want the magnet preserved", a.orbs)
+	}
+}
+
+func TestReverseOnCurvedBodyFollowsTailTangentWithoutKink(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	a.tick = 100
+	s.ProtectUntil = 0
+	s.Angle = 0
+	s.TargetAngle = 0
+	s.Head = Vec2{X: 0, Y: 0}
+	// Curved body: old heading is +x (0), but the tail points down-right.
+	s.Segments = []Vec2{
+		{X: 0, Y: 0},
+		{X: 0, Y: 20},
+		{X: 0, Y: 40},
+		{X: 10, Y: 55},
+		{X: 25, Y: 60},
+	}
+	s.BodyLen = 0
+	for i := 1; i < len(s.Segments); i++ {
+		s.BodyLen += math.Hypot(s.Segments[i].X-s.Segments[i-1].X, s.Segments[i].Y-s.Segments[i-1].Y)
+	}
+	s.TrailLen = s.BodyLen
+	s.Trail = []Vec2{
+		{X: 25, Y: 60},
+		{X: 10, Y: 55},
+		{X: 0, Y: 40},
+		{X: 0, Y: 20},
+		{X: 0, Y: 0},
+	}
+	s.Speed = a.cfg.BaseSpeed
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	wantAngle := math.Atan2(5, 15)
+	a.orbs = []*Orb{{ID: 55, Pos: s.Head, Type: OrbTypeReverse, Alive: true}}
+	a.detectOrbHits()
+	if math.Abs(angleDelta(s.ReverseAngle, wantAngle)) > 1e-6 {
+		t.Fatalf("reverse angle = %v, want tail outward angle %v (not old+pi %v)", s.ReverseAngle, wantAngle, math.Pi)
+	}
+	var revAngle float64
+	for _, msg := range conn.msgs {
+		if len(msg) > 0 && msg[0] == protocol.MsgOrbReverse {
+			r := &protocol.Reader{B: msg, Off: 1}
+			r.U32()
+			r.F32()
+			r.F32()
+			revAngle = float64(r.F32())
+			break
+		}
+	}
+	if math.Abs(angleDelta(revAngle, wantAngle)) > 1e-3 {
+		t.Fatalf("orbReverse angle = %v, want %v", revAngle, wantAngle)
+	}
+
+	a.tick = s.ReverseStopUntil
+	a.moveSnake(s, 1.0/30.0)
+	if s.Head.X <= 25 || s.Head.Y <= 60 {
+		t.Fatalf("head after curved reverse = %+v, want moving outward from old tail along tail tangent", s.Head)
+	}
+	moveAngle := math.Atan2(s.Head.Y-60, s.Head.X-25)
+	if math.Abs(angleDelta(moveAngle, wantAngle)) > 0.08 {
+		t.Fatalf("post-reverse move angle = %v, want %v (kink)", moveAngle, wantAngle)
+	}
+	if len(s.Segments) >= 3 {
+		neck := math.Atan2(s.Segments[0].Y-s.Segments[1].Y, s.Segments[0].X-s.Segments[1].X)
+		if math.Abs(angleDelta(neck, wantAngle)) > 0.25 {
+			t.Fatalf("neck direction after reverse = %v, want %v (kink in body)", neck, wantAngle)
+		}
+	}
+	if p.InputAngle != s.TargetAngle && math.Abs(angleDelta(p.InputAngle, wantAngle)) > 1e-6 {
+		t.Fatalf("player input angle after reverse = %v, want %v", p.InputAngle, wantAngle)
 	}
 }
 
@@ -648,6 +853,94 @@ func TestReverseOrbSwapsHeadAndTailAndReverses(t *testing.T) {
 	}
 	if math.Abs(angleDelta(p.InputAngle, s.Angle)) > 1e-6 {
 		t.Fatalf("player input angle = %v, want reversed angle %v", p.InputAngle, s.Angle)
+	}
+}
+
+func TestOrbPickupNoticeSentToHumanCollector(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	a.tick = 100
+	s.ProtectUntil = 0
+	s.Head = Vec2{X: 0, Y: 0}
+	s.Angle = 0
+	s.Segments = []Vec2{s.Head}
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	a.orbs = []*Orb{{ID: 95, Pos: s.Head, Type: OrbTypeCake, Alive: true}}
+	a.detectOrbHits()
+	found := false
+	for _, m := range conn.msgs {
+		if len(m) == 2 && m[0] == protocol.MsgOrbPickup {
+			found = true
+			if m[1] != OrbTypeCake {
+				t.Fatalf("orb pickup type = %d, want %d", m[1], OrbTypeCake)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("collector did not receive OrbPickup message")
+	}
+}
+
+func TestCakeAndPoopOrbsChangeLengthWithCapsAndFloor(t *testing.T) {
+	cases := []struct {
+		typ  uint8
+		mass float64
+		want float64
+	}{
+		// Cake: double mass/length, add at most 1000 length (100 mass).
+		{OrbTypeCake, 30, 60},
+		{OrbTypeCake, 100, 200},
+		{OrbTypeCake, 250, 350},
+		{OrbTypeCake, 600, 700},
+		// Poop: halve mass/length, remove at most 1000 length (100 mass),
+		// never drop below 20 mass.
+		{OrbTypePoop, 30, 20},
+		{OrbTypePoop, 50, 25},
+		{OrbTypePoop, 100, 50},
+		{OrbTypePoop, 150, 75},
+		{OrbTypePoop, 250, 150},
+		{OrbTypePoop, 600, 500},
+	}
+	for _, tc := range cases {
+		a := NewArena(testConfig(), nil)
+		s := &Snake{Mass: tc.mass}
+		switch tc.typ {
+		case OrbTypeCake:
+			a.applyOrbCake(s)
+		case OrbTypePoop:
+			a.applyOrbPoop(s)
+		}
+		if math.Abs(s.Mass-tc.want) > 1e-9 {
+			t.Fatalf("type %d mass %v -> %v, want %v", tc.typ, tc.mass, s.Mass, tc.want)
+		}
+	}
+
+	// Verify both new orb types are wired into head-touch collection.
+	a := NewArena(testConfig(), nil)
+	joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	a.tick = 100
+	s.ProtectUntil = 0
+	s.Head = Vec2{X: 0, Y: 0}
+	s.Angle = 0
+	s.Segments = []Vec2{s.Head}
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	s.Mass = 30
+	a.orbs = []*Orb{{ID: 91, Pos: s.Head, Type: OrbTypeCake, Alive: true}}
+	a.detectOrbHits()
+	if a.orbs[0].Alive || math.Abs(s.Mass-60) > 1e-9 {
+		t.Fatalf("cake pickup alive=%v mass=%v, want false / 60", a.orbs[0].Alive, s.Mass)
+	}
+	a.orbs = []*Orb{{ID: 92, Pos: s.Head, Type: OrbTypePoop, Alive: true}}
+	a.detectOrbHits()
+	if a.orbs[0].Alive || math.Abs(s.Mass-30) > 1e-9 {
+		t.Fatalf("poop pickup alive=%v mass=%v, want false / 30", a.orbs[0].Alive, s.Mass)
 	}
 }
 

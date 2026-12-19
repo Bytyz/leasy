@@ -207,7 +207,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 		enc.resyncs++
 	}
 
-	var stopRemaining, stopCooldown, bonusRemaining, invisRemaining, zoomRemaining, magnetRemaining float64
+	var stopRemaining, stopCooldown, bonusRemaining, invisRemaining, zoomRemaining, antiZoomRemaining, invertRemaining, magnetRemaining float64
 	if self != nil {
 		if a.snakeSlowed(self) {
 			stopRemaining = float64(self.StopUntil-a.tick+1) / float64(a.cfg.TickRate)
@@ -223,6 +223,12 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 		}
 		if a.tick < self.ZoomUntil {
 			zoomRemaining = float64(self.ZoomUntil-a.tick) / float64(a.cfg.TickRate)
+		}
+		if a.tick < self.AntiZoomUntil {
+			antiZoomRemaining = float64(self.AntiZoomUntil-a.tick) / float64(a.cfg.TickRate)
+		}
+		if a.tick < self.InvertUntil {
+			invertRemaining = float64(self.InvertUntil-a.tick) / float64(a.cfg.TickRate)
 		}
 		if a.tick < self.MagnetUntil {
 			magnetRemaining = float64(self.MagnetUntil-a.tick) / float64(a.cfg.TickRate)
@@ -254,6 +260,8 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	w.F32(float32(bonusRemaining))
 	w.F32(float32(invisRemaining))
 	w.F32(float32(zoomRemaining))
+	w.F32(float32(antiZoomRemaining))
+	w.F32(float32(invertRemaining))
 	w.F32(float32(magnetRemaining))
 	rank := uint16(0)
 	if alive && self != nil {
