@@ -524,6 +524,10 @@ func (a *Arena) step() {
 	a.maxFood = a.foodAmbientCap()
 
 	a.rebuildOrder()
+	// End inversions before applying this tick's input: a client that already
+	// re-anchored its pointer for the end of the debuff sends a post-inversion
+	// angle, which must not be mirrored a second time by the expiry re-anchor.
+	a.expireControlInversion()
 	a.applyInputs()
 
 	a.updateBots()
@@ -549,11 +553,6 @@ func (a *Arena) step() {
 			continue
 		}
 		if p, ok := a.players[s.ID]; ok {
-			if s.InvertUntil != 0 && a.tick >= s.InvertUntil {
-				// Inversion just ended: keep the course (see steerAngle).
-				s.InvertUntil = 0
-				a.reanchorInput(s)
-			}
 			s.TargetAngle = a.steerAngle(s, p.InputAngle)
 			s.Boost = p.InputBoost && p.Conn != nil
 		}

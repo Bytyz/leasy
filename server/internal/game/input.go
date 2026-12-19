@@ -56,3 +56,17 @@ func (a *Arena) reanchorInput(s *Snake) {
 		p.InputAngle = normalizeAngle(math.Pi - p.InputAngle)
 	}
 }
+
+// expireControlInversion ends every inversion whose deadline is this tick and
+// re-anchors the stored input to keep the course. It runs before applyInputs,
+// so a post-inversion input that arrives for the expiry tick overwrites the
+// re-anchored value instead of being mirrored a second time.
+func (a *Arena) expireControlInversion() {
+	for _, s := range a.order {
+		if s == nil || s.removed || s.InvertUntil == 0 || a.tick < s.InvertUntil {
+			continue
+		}
+		s.InvertUntil = 0
+		a.reanchorInput(s)
+	}
+}

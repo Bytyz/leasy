@@ -489,7 +489,7 @@ func TestAntiZoomOrbGivesNarrowTimedBonusAndRefreshes(t *testing.T) {
 	}
 }
 
-func TestZoomAndAntiZoomOrbsNeutralizeEachOther(t *testing.T) {
+func TestZoomAndAntiZoomOrbsReplaceEachOther(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	conn := &fakeConn{}
 	p := joinPlayer(a, 1, 0, conn)
@@ -502,7 +502,8 @@ func TestZoomAndAntiZoomOrbsNeutralizeEachOther(t *testing.T) {
 	a.segGrid.reset()
 	a.indexSnake(s)
 
-	// Zoom active, then anti-zoom collected: both effects and timers clear.
+	// Zoom active, then anti-zoom collected: zoom clears, anti-zoom starts
+	// fresh for the full duration (and gets a countdown).
 	a.orbs = []*Orb{{ID: 76, Pos: s.Head, Type: OrbTypeZoom, Alive: true}}
 	a.detectOrbHits()
 	if s.ZoomUntil == 0 {
@@ -511,16 +512,22 @@ func TestZoomAndAntiZoomOrbsNeutralizeEachOther(t *testing.T) {
 	a.tick += uint64(a.cfg.TickRate * 3)
 	a.orbs = []*Orb{{ID: 77, Pos: s.Head, Type: OrbTypeAntiZoom, Alive: true}}
 	a.detectOrbHits()
-	if s.ZoomUntil != 0 || s.AntiZoomUntil != 0 {
-		t.Fatalf("opposite pickup left timers zoom=%d anti=%d, want both 0", s.ZoomUntil, s.AntiZoomUntil)
+	wantAnti := a.tick + uint64(a.cfg.TickRate*orbAntiZoomSeconds)
+	if s.ZoomUntil != 0 || s.AntiZoomUntil != wantAnti {
+		t.Fatalf("opposite pickup left zoom=%d anti=%d, want zoom=0 anti=%d", s.ZoomUntil, s.AntiZoomUntil, wantAnti)
 	}
 	a.sendSnapshot(p)
 	snap := lastSnapshot(t, conn)
-	if snap.zoomRemaining != 0 || snap.antiZoomRemaining != 0 {
-		t.Fatalf("snapshot after neutralization zoom=%v anti=%v, want both 0", snap.zoomRemaining, snap.antiZoomRemaining)
+	if snap.zoomRemaining != 0 {
+		t.Fatalf("snapshot after replacement zoom=%v, want 0", snap.zoomRemaining)
+	}
+	if math.Abs(float64(snap.antiZoomRemaining)-float64(orbAntiZoomSeconds)) > 1e-3 {
+		t.Fatalf("snapshot after replacement anti=%v, want %d", snap.antiZoomRemaining, orbAntiZoomSeconds)
 	}
 
-	// Anti-zoom active, then zoom collected: also neutralizes both.
+	// Anti-zoom active, then zoom collected: anti-zoom clears, zoom starts
+	// fresh and its countdown appears instead.
+	a.tick += uint64(a.cfg.TickRate * 2)
 	a.orbs = []*Orb{{ID: 78, Pos: s.Head, Type: OrbTypeAntiZoom, Alive: true}}
 	a.detectOrbHits()
 	if s.AntiZoomUntil == 0 {
@@ -529,8 +536,17 @@ func TestZoomAndAntiZoomOrbsNeutralizeEachOther(t *testing.T) {
 	a.tick += uint64(a.cfg.TickRate * 2)
 	a.orbs = []*Orb{{ID: 79, Pos: s.Head, Type: OrbTypeZoom, Alive: true}}
 	a.detectOrbHits()
-	if s.ZoomUntil != 0 || s.AntiZoomUntil != 0 {
-		t.Fatalf("reverse opposite pickup left timers zoom=%d anti=%d, want both 0", s.ZoomUntil, s.AntiZoomUntil)
+	wantZoom := a.tick + uint64(a.cfg.TickRate*orbZoomSeconds)
+	if s.AntiZoomUntil != 0 || s.ZoomUntil != wantZoom {
+		t.Fatalf("reverse opposite pickup left zoom=%d anti=%d, want zoom=%d anti=0", s.ZoomUntil, s.AntiZoomUntil, wantZoom)
+	}
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	if snap.antiZoomRemaining != 0 {
+		t.Fatalf("snapshot after reverse replacement anti=%v, want 0", snap.antiZoomRemaining)
+	}
+	if math.Abs(float64(snap.zoomRemaining)-float64(orbZoomSeconds)) > 1e-3 {
+		t.Fatalf("snapshot after reverse replacement zoom=%v, want %d", snap.zoomRemaining, orbZoomSeconds)
 	}
 }
 
@@ -1094,5 +1110,34 @@ func TestInvertMirrorsSteeringOnServerAndKeepsCourseAtBoundaries(t *testing.T) {
 	a.step()
 	if math.Abs(s.TargetAngle-1.2) > 1e-9 {
 		t.Fatalf("target after expiry = %v, want 1.2", s.TargetAngle)
+	}
+}
+
+func TestInvertExpiryAcceptsPostInversionInputOnBoundaryTick(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	s.ProtectUntil = 0
+	p.InputAngle = 0.9
+	a.applyOrbInvert(s)
+	a.step()
+	// normalizeAngle keeps negative tiny differences near 2pi.
+	if want := 0.9; math.Abs(s.TargetAngle-want) > 1e-6 {
+		t.Fatalf("target after pickup = %v, want %v (course kept)", s.TargetAngle, want)
+	}
+
+	// On the expiry tick the client mirrors its pointer back and sends the
+	// post-inversion raw input. Expiry must re-anchor the old stored input
+	// before applying this new one; otherwise it is mirrored twice and the
+	// snake steers the opposite way.
+	p.Input.Store(1, QuantizeInputAngle(0.9), false)
+	a.tick = s.InvertUntil - 1
+	a.step()
+	if s.InvertUntil != 0 {
+		t.Fatalf("InvertUntil = %d after expiry, want 0", s.InvertUntil)
+	}
+	if math.Abs(s.TargetAngle-p.InputAngle) > 1e-6 {
+		t.Fatalf("target at expiry = %v, want post-inversion input %v", s.TargetAngle, p.InputAngle)
 	}
 }

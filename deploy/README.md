@@ -3,23 +3,28 @@
 ## Production: VPS + GitHub Actions (`leasy.fun`)
 
 Каждый push в `main` запускает workflow **Deploy**
-(`.github/workflows/deploy.yml`):
+(`.github/workflows/deploy.yml`). Отдельный CI на `main` не дублируется:
+`ci.yml` для `main` вызывается только через `workflow_call`.
 
-0. `tests` — те же задания, что в CI (`ci.yml` через `workflow_call`):
-   `go vet`, `go test -race`, `npm test`, сборка. Красные тесты не доходят до
+1. `tests` — те же задания, что в CI (`ci.yml` через `workflow_call`):
+   `go vet`, `go test -race`, `npm test`, сборка клиента и сервера. При вызове
+   из Deploy задания также загружают артефакты `client-dist` и `server-bin`
+   (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64`). Красные тесты не доходят до
    production.
-1. `build` — собирает клиент (`npm ci && npm run build`) и Linux-бинарник сервера
-   (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64`), загружает артефакты.
+2. `deploy` (environment `production`) — сначала проверяет настройки Cloudflare
+   (наличие и активность токена, zone ID, хосты purge), затем по SSH загружает
+   релиз в `/opt/leasy/releases/<commit-sha>` (клиент, бинарник и `Caddyfile`),
+   переключает симлинк `/opt/leasy/current`, перезапускает `leasy-game` и
+   проверяет локальный `/api/health`. После успешной проверки устанавливает
+   новый `Caddyfile` через helper `leasy-install-caddyfile` (с `caddy validate`
+   и reload Caddy; при ошибке — откат релиза и прежнего Caddyfile). На старом
+   VPS без helper деплой идёт с предупреждением и оставляет прежний Caddyfile.
+   Затем очищает кеш Cloudflare (`/` и файлы вне `/assets`; хешированные
+   `/assets/*` остаются в кеше) и проверяет публичный
+   `https://<PUBLIC_HOST>/api/health` через Cloudflare.
 
 Все задания выполняются только для `main`: ручной запуск («Run workflow») на
-другой ветке ничего не выкатывает. После выкладки из кеша Cloudflare
-удаляются только `/` и файлы вне `/assets` (их имена не меняются между
-релизами); хешированные `/assets/*` остаются в кеше.
-2. `deploy` (environment `production`) — по SSH загружает релиз в
-   `/opt/leasy/releases/<commit-sha>`, переключает симлинк `/opt/leasy/current`,
-   перезапускает `leasy-game`, проверяет локальный `/api/health` (при ошибке
-   откатывается на предыдущий релиз) и затем публичный
-   `https://<PUBLIC_HOST>/api/health` через Cloudflare.
+другой ветке ничего не выкатывает.
 
 Production: VPS на Ubuntu 26.04 LTS за Cloudflare, домен `https://leasy.fun`
 (DNS и edge-TLS в Cloudflare, origin — Caddy с Let's Encrypt, см. ниже).
@@ -32,18 +37,19 @@ IP origin в репозитории не публикуется. Он храни
 
 | Путь | Назначение |
 |---|---|
-| `/opt/leasy/releases/<sha>/` | релизы: `game` (Go-бинарник) и `client/` (статика) |
+| `/opt/leasy/releases/<sha>/` | релизы: `game` (Go-бинарник), `client/` (статика) и `Caddyfile` |
 | `/opt/leasy/current` | симлинк на активный релиз; его используют systemd и Caddy |
-| `/etc/systemd/system/leasy-game.service` | unit игрового сервера (`127.0.0.1:8080`, 1000 игроков, 150 ботов: 50/50/50), sandbox и лимиты (`MemoryMax=8G`, `TasksMax=4096`, `GOMEMLIMIT=6GiB`) |
+| `/etc/systemd/system/leasy-game.service` | unit игрового сервера (`127.0.0.1:8080`, 1000 игроков, 150 ботов: 3 super + 49 medium / 49 smart / 49 pro), sandbox и лимиты (`MemoryMax=8G`, `TasksMax=4096`, `GOMEMLIMIT=6GiB`) |
 | `/etc/leasy/game.env` | `JOIN_SECRET` (генерируется при провижининге, `chmod 600`), при ротации ещё `JOIN_SECRET_PREVIOUS` |
 | `/var/lib/leasy/` | `profiles.json` и запасной `join.secret`; единственная записываемая директория сервиса |
-| `/etc/caddy/Caddyfile` | Caddy: статика + reverse proxy `/api/*`, `/ws*` → `127.0.0.1:8080`, HTTPS для `leasy.fun` / `www.leasy.fun`, security-заголовки, `trusted_proxies` Cloudflare |
+| `/etc/caddy/Caddyfile` | Caddy: статика + reverse proxy `/api/*`, `/ws*` → `127.0.0.1:8080`, HTTPS для `leasy.fun` / `www.leasy.fun`, security-заголовки, `trusted_proxies` Cloudflare; обновляется при деплое из `Caddyfile` релиза |
+| `/usr/local/sbin/leasy-install-caddyfile` | helper деплоя: проверяет путь, валидирует новый `Caddyfile`, атомарно ставит его и перезагружает Caddy (при ошибке возвращает прежний конфиг) |
 | `/usr/local/sbin/leasy-cf-firewall-sync` | синхронизирует правила ufw 80/443 со списком IP Cloudflare |
 | `/etc/systemd/system/leasy-cf-firewall-sync.{service,timer}` | еженедельный запуск синхронизации |
 | `/etc/leasy/cloudflare-ips.txt` | последний применённый список диапазонов Cloudflare |
 | `/etc/ssh/sshd_config.d/10-leasy.conf` | SSH только по ключу, root — только по ключу |
 | `/etc/sysctl.d/90-leasy.conf` | BBR + fq, `somaxconn=4096`, `tcp_fin_timeout=15`, `tcp_tw_reuse=1` |
-| `/etc/sudoers.d/leasy-deploy` | пользователю `deploy` разрешён только `systemctl restart leasy-game` |
+| `/etc/sudoers.d/leasy-deploy` | пользователю `deploy` разрешены только `systemctl restart leasy-game` и `/usr/local/sbin/leasy-install-caddyfile <путь>` |
 
 Пользователь `deploy` (SSH-ключ из GitHub Actions, `restrict` в
 `authorized_keys`) владеет `/opt/leasy`; игровой процесс работает под
@@ -63,10 +69,19 @@ Actions`). Их можно перенести в секреты environment `pro
 | `VPS_USER` | `deploy` |
 | `VPS_SSH_KEY` | приватный ed25519-ключ деплоя (без пароля) |
 | `VPS_KNOWN_HOSTS` | строка `<VPS_HOST> ssh-ed25519 ...` (host-ключ VPS) |
+| `CLOUDFLARE_PURGE_TOKEN` | API token Cloudflare с правом **Zone → Cache Purge → Purge** для зоны (проверяется через `/user/tokens/verify` до деплоя) |
 
 | Variable | Значение |
 |---|---|
-| `PUBLIC_HOST` | публичный домен для финальной проверки `https://<PUBLIC_HOST>/api/health`; по умолчанию `leasy.fun` |
+| `PUBLIC_HOST` | публичный домен для финальной проверки `https://<PUBLIC_HOST>/api/health` и хостов purge; по умолчанию `leasy.fun` |
+| `CLOUDFLARE_ZONE_ID` | ID зоны Cloudflare; для `leasy.fun` есть значение по умолчанию, для своего домена задайте явно |
+| `PURGE_HOSTS` | хосты для очистки кеша через пробел; по умолчанию `<PUBLIC_HOST> www.<PUBLIC_HOST>` |
+
+Токен создаётся в Cloudflare (`My Profile → API Tokens → Create Token → Custom
+token`): разрешение `Zone → Cache Purge → Purge`, зона `leasy.fun`; других
+прав не нужно. Он хранится только в секретах GitHub и передаётся в workflow
+через `env`. Если токен отсутствует или отозван, деплой падает **до**
+переключения релиза.
 
 Отдельный ключ можно перевыпустить и заменить в `/home/deploy/.ssh/authorized_keys`
 и в секрете `VPS_SSH_KEY`.
@@ -108,7 +123,8 @@ DEPLOY_PUBKEY="ssh-ed25519 AAAA... github-actions-deploy@leasy" \
 
 - ставит Caddy из официального репозитория, `rsync`, `ufw`;
 - создаёт пользователей `leasy` и `deploy`, каталоги, `game.env` со случайным
-  `JOIN_SECRET`, unit и Caddyfile (с `caddy validate`);
+  `JOIN_SECRET`, unit, helper `leasy-install-caddyfile` и Caddyfile (с
+  `caddy validate`);
 - sysctl: BBR + fq, `somaxconn`, `tcp_fin_timeout`, `tcp_tw_reuse`;
 - SSH: drop-in `10-leasy.conf` (`PasswordAuthentication no`,
   `KbdInteractiveAuthentication no`, `PermitRootLogin prohibit-password`),
@@ -129,6 +145,15 @@ DEPLOY_PUBKEY="ssh-ed25519 AAAA... github-actions-deploy@leasy" \
 `SSH_ALLOW_FROM` ломает деплой с GitHub-hosted runners: их IP меняются. Задавайте
 его, только если деплой идёт через self-hosted runner или VPN
 (Tailscale/WireGuard), а SSH на 22 открыт только из этой сети.
+
+> **Обновление уже работающего VPS.** Один раз перезапустите
+> `deploy/vps/setup.sh`: он идемпотентно установит helper
+> `leasy-install-caddyfile` и обновит `/etc/sudoers.d/leasy-deploy`. Пока helper
+> не установлен, workflow Deploy всё равно обновляет игру/клиент, но пишет
+> предупреждение и оставляет прежний `/etc/caddy/Caddyfile` (новые CSP,
+> no-cache и 404 для отсутствующих файлов не применятся). После запуска
+> `setup.sh` (он же ставит актуальный Caddyfile) следующие деплои обновляют
+> Caddyfile автоматически.
 
 Первый релиз после этого доставляется workflow **Deploy** (push в `main` или
 ручной запуск `workflow_dispatch`).
@@ -180,7 +205,8 @@ Workflow хранит 5 последних релизов. Арена при р�
    подозрительно мало диапазонов, текущие правила не трогаются. Если в
    `/etc/caddy/Caddyfile` (`trusted_proxies`) не хватает какого-то диапазона,
    скрипт пишет предупреждение в журнал. Тогда обновите список в
-   `deploy/vps/Caddyfile` и перезапустите `setup.sh`.
+   `deploy/vps/Caddyfile` и задеплойте (`Caddyfile` применится автоматически)
+   или перезапустите `setup.sh`.
 3. **Let's Encrypt продолжает работать.** HTTP-01 challenge приходит на
    `http://leasy.fun/.well-known/acme-challenge/...` через Cloudflare: прокси
    Cloudflare пересылает порт 80 на origin, а Caddy отвечает на challenge до
@@ -259,18 +285,33 @@ curl -fsS https://leasy.fun/api/health                 # работает чер
    адрес TCP-соединения.
 
 Диапазоны Cloudflare записаны в `deploy/vps/Caddyfile` и в firewall. Firewall
-обновляется таймером, Caddyfile — вручную по предупреждению из
-`leasy-cf-firewall-sync`.
+обновляется таймером; `Caddyfile` обновляется при каждом деплое из
+`deploy/vps/Caddyfile` (через `leasy-install-caddyfile`, с `caddy validate` и
+reload Caddy). Если `leasy-cf-firewall-sync` предупреждает о новом диапазоне
+Cloudflare, обновите `trusted_proxies` в `deploy/vps/Caddyfile` и задеплойте
+или перезапустите `setup.sh`.
 
 ### Security-заголовки
 
 Caddy отдаёт `Strict-Transport-Security` (1 год, `includeSubDomains`: все
 поддомены `leasy.fun` должны работать по HTTPS), `Content-Security-Policy`
-(только свой origin, `connect-src 'self' wss: ws:`, `frame-ancestors 'none'`),
-`Permissions-Policy`, `X-Content-Type-Options`, `X-Frame-Options`,
-`Referrer-Policy` и убирает заголовок `Server`. Если новая версия клиента
-грузит что-то со сторонних доменов (шрифты, аналитика, CDN), добавьте их в CSP.
-Иначе браузер заблокирует запросы, ошибки будут видны в консоли DevTools.
+(`default-src 'self'`; `script-src 'self' https://static.cloudflareinsights.com`;
+`connect-src 'self' wss://{hostport} https://cloudflareinsights.com`;
+`img-src 'self' data: blob:`; `style-src 'self' 'unsafe-inline'`;
+`worker-src 'self' blob:`; `object-src 'none'`; `base-uri 'none'`;
+`frame-ancestors 'none'`; `form-action 'self'`; в Docker-варианте
+`connect-src` также разрешает `ws://{hostport}`), `Permissions-Policy`,
+`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` и убирает
+заголовок `Server`. Если новая версия клиента грузит что-то со сторонних
+доменов (шрифты, аналитика, CDN), добавьте их в CSP. Иначе браузер заблокирует
+запросы, ошибки будут видны в консоли DevTools.
+
+HTML и SPA-маршруты отдаются с `Cache-Control: no-cache`. Хешированные
+`/assets/*` кешируются на год как `immutable`, файлы без хеша из
+`client/public` (эмоции, иконки, `robots.txt`, `sitemap.xml`, `site.webmanifest`,
+`.well-known/*`) — на сутки с очисткой через Cloudflare при деплое.
+Отсутствующий файл в `/assets/*` или из списка публичных файлов получает
+честный **404**, а не `index.html` с долгими cache-заголовками.
 
 `/metrics` и `/debug/*` (pprof) через Caddy не проксируются и явно
 отвечают 404.
@@ -375,6 +416,11 @@ docker compose up -d --build
 ufw. Чтобы открыть его наружу, задайте `WEB_BIND=0.0.0.0` и закройте порт
 своими правилами в цепочке `DOCKER-USER`, либо поставьте перед ним прокси.
 
+> **Миграция существующих установок.** До аудита 2026-12-19 порт публиковался
+> на всех интерфейсах. Если в вашем старом `.env` нет `WEB_BIND` и игра должна
+> оставаться доступной по сети/LAN, явно добавьте `WEB_BIND=0.0.0.0` (и
+> ограничьте доступ firewall или прокси). По умолчанию теперь только loopback.
+
 Внутри compose:
 
 - `web` — Caddy (`client/Caddyfile`): раздаёт статику, проксирует `/api/*`,
@@ -389,13 +435,32 @@ ufw. Чтобы открыть его наружу, задайте `WEB_BIND=0.0
 
 ### HTTPS и домен для compose
 
-В `client/Caddyfile` замените `:80` на свой домен (например,
-`snake.example.com { ... }`), пробросьте 80/443 и направьте DNS на сервер.
+Есть два варианта:
+
+**1. Прокси на хосте (рекомендуется).** Оставьте `web` на loopback
+(`WEB_BIND=127.0.0.1`, `WEB_PORT=8091`) и поставьте перед ним Caddy/Nginx на
+хосте, который слушает 80/443, получает сертификат и проксирует на
+`127.0.0.1:8091` (`/ws` с поддержкой WebSocket). В этом случае менять
+`client/Caddyfile` не нужно.
+
+**2. HTTPS прямо из контейнера Caddy.**
+1. В `client/Caddyfile` замените `:80 {` на свой домен (например,
+   `snake.example.com { ... }`) и пересоберите образ (`--build`).
+2. В `.env` задайте `WEB_BIND=0.0.0.0` (или публичный интерфейс), а для
+   стандартных URL — `WEB_PORT=80` и `WEB_HTTPS_PORT=443`. Без
+   `docker-compose.https.yml` порт 443 не публикуется и HTTPS снаружи не
+   заработает.
+3. Запустите:
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
+   ```
 Caddy сам получит сертификат, WebSocket проксируется автоматически. Если
 перед compose стоит Cloudflare, добавьте в начало `client/Caddyfile` глобальный
 блок `servers { trusted_proxies ... client_ip_headers CF-Connecting-IP }`
 (пример в комментарии файла и в `deploy/vps/Caddyfile`). Иначе `{client_ip}`
-будет адресом Cloudflare, а не игрока.
+будет адресом Cloudflare, а не игрока. Для TLS на нестандартном внешнем порту
+(`WEB_HTTPS_PORT` ≠ 443) проверьте, что прокси/балансировщик передаёт порт в
+`Host`, иначе CSP `wss://{hostport}` не совпадёт с адресом WebSocket.
 
 ### Переменные compose
 
@@ -404,10 +469,11 @@ Caddy сам получит сертификат, WebSocket проксирует
 | `JOIN_SECRET` | — (**обязательна**) | HMAC-секрет токенов, `openssl rand -hex 32` |
 | `JOIN_SECRET_PREVIOUS` | пусто | предыдущий секрет на время ротации (см. выше) |
 | `GOMEMLIMIT` | `3GiB` | мягкий лимит кучи Go, ниже `mem_limit` (4g) |
-| `BOTS` | `150` | AI-змеи: по 50 medium / smart / pro |
+| `BOTS` | `150` | AI-змеи: 3 super + 49 medium / 49 smart / 49 pro |
 | `ARENA_RADIUS` | `16000` | радиус арены |
-| `WEB_PORT` | `8091` | внешний порт Caddy |
-| `WEB_BIND` | `127.0.0.1` | адрес публикации порта (`0.0.0.0` — наружу) |
+| `WEB_PORT` | `8091` | внешний порт Caddy (80 внутри контейнера; для HTTPS из контейнера задайте `80`) |
+| `WEB_HTTPS_PORT` | `443` | внешний порт HTTPS (используется только с `docker-compose.https.yml`) |
+| `WEB_BIND` | `127.0.0.1` | адрес публикации портов (`0.0.0.0` — наружу; для старых `.env` без этой переменной добавьте явно) |
 
 `JOIN_SECRET` должен быть одинаковым на всех API-нодах, если их несколько.
 Меняйте его через ротацию с `JOIN_SECRET_PREVIOUS`, иначе старые токены
@@ -433,7 +499,9 @@ docker compose restart game
 
 ## Мониторинг
 
-- `GET /api/health` — JSON со статами арены;
+- `GET /api/health` — `{"ok":true,...}`; статистика арены (`stats`) отдаётся
+  только локальным/непроксированным запросам (без `X-Real-IP`/`X-Forwarded-For`
+  с loopback), снаружи через Caddy/Cloudflare её нет;
 - `GET /metrics` — Prometheus (players, snakes, food, tick p95/p99, bytes,
   drops, goroutines, memory); наружу через Caddy не публикуется (Caddy
   отвечает 404) — снимайте локально на VPS

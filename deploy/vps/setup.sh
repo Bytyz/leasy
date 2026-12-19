@@ -66,6 +66,7 @@ chmod 0600 /home/deploy/.ssh/authorized_keys
 
 cat >/etc/sudoers.d/leasy-deploy <<'EOF'
 deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart leasy-game
+deploy ALL=(root) NOPASSWD: /usr/local/sbin/leasy-install-caddyfile *
 EOF
 chmod 0440 /etc/sudoers.d/leasy-deploy
 visudo -cf /etc/sudoers.d/leasy-deploy >/dev/null
@@ -93,6 +94,7 @@ systemctl enable leasy-game
 install -d -o root -g root -m 0755 /etc/caddy
 install -o root -g root -m 0644 "$SCRIPT_DIR/cloudflare-origin-pull-ca.pem" /etc/caddy/cloudflare-origin-pull-ca.pem
 install -o root -g root -m 0644 "$SCRIPT_DIR/Caddyfile" /etc/caddy/Caddyfile
+install -o root -g root -m 0755 "$SCRIPT_DIR/leasy-install-caddyfile" /usr/local/sbin/leasy-install-caddyfile
 caddy validate --config /etc/caddy/Caddyfile
 systemctl enable caddy
 systemctl reload caddy 2>/dev/null || systemctl restart caddy

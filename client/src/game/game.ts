@@ -5,6 +5,7 @@ import { Application, Container, Sprite, Text, Texture } from 'pixi.js';
 import type { LeaderboardEntry, OrbReverse, Point, Snapshot, Welcome } from '../net/protocol';
 import { ArenaBackdrop } from './arena-backdrop';
 import { skinAt } from './config';
+import { ControlInversion } from './control-inversion';
 import { FoodLayer } from './food-layer';
 import { FxLayer } from './fx-layer';
 import { HeadHistory } from './head-history';
@@ -12,8 +13,9 @@ import { Minimap } from './minimap';
 import { OrbLayer } from './orb-layer';
 import { CAMERA_ZOOM_RATE, MAX_SNAKE_RADIUS, VIEW_HALF_DIAG } from '../net/constants.ts';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
-import { RemoteSnake, SnapshotClock } from './remote';
+import { isRemoteListed, RemoteSnake, shouldForgetRemote, SnapshotClock } from './remote';
 import { createEyeTexture, SnakeRibbon } from './ribbon';
+import { steerTargetForInput } from './steering';
 import { loadEmoteTextures, ORB_TEXTURE_SIZE } from './textures';
 import type { ViewRect } from './util';
 
@@ -109,8 +111,6 @@ interface ReverseAnim {
 }
 
 const ORB_TYPE_INVERT = 10;
-// Must match orbInvertSeconds in server/internal/game/orbs.go.
-const ORB_INVERT_SECONDS = 10;
 // On-screen size of the active-inversion icon above the head (the emoji glyph
 // occupies roughly half of the orb texture canvas).
 const INVERT_ICON_SCREEN_PX = 52;
@@ -194,9 +194,7 @@ export class Game {
   private invisUntil = 0;
   private zoomBonusUntil = 0;
   private antiZoomUntil = 0;
-  private invertUntil = 0;
-  /** Inversion state last reported through onControlInvert. */
-  private invertActive = false;
+  private readonly inversion = new ControlInversion();
   private magnetUntil = 0;
 
   private predicted: PredictedSnake | null = null;
@@ -412,7 +410,7 @@ export class Game {
     this.invisUntil = 0;
     this.zoomBonusUntil = 0;
     this.antiZoomUntil = 0;
-    this.invertUntil = 0;
+    this.inversion.resetForWelcome();
     this.magnetUntil = 0;
     this.ownView.alpha = 1;
     this.ownName.alpha = 1;
@@ -501,7 +499,13 @@ export class Game {
     }
 
     for (const [id, entry] of this.remotes) {
-      if (entry.seenGen !== gen && now - entry.entity.lastSeen > 500) {
+      if (!isRemoteListed(entry.seenGen, gen)) {
+        // A snake missing from the snapshot may have turned invisible beyond
+        // the server's reveal radius: hide it immediately instead of drawing
+        // its last pose for the 500 ms retention window.
+        this.hideRemoteVisuals(entry);
+      }
+      if (shouldForgetRemote(entry.seenGen, gen, now, entry.entity.lastSeen)) {
         this.disposeRemote(entry);
         this.remotes.delete(id);
       }
@@ -522,10 +526,7 @@ export class Game {
       // The server ends the inversion at its own tick: this snapshot is about
       // half a round trip old, and so will be the pointer re-anchor sent at
       // the local end.
-      this.invertUntil =
-        snapshot.invertRemaining > 0
-          ? now + snapshot.invertRemaining * 1000 - this.roundTripMs / 2
-          : 0;
+      this.inversion.syncFromSnapshot(now, snapshot.invertRemaining, this.roundTripMs);
       this.magnetUntil =
         snapshot.magnetRemaining > 0 ? now + snapshot.magnetRemaining * 1000 : 0;
       this.speedBonusFactor = selfSnap.speedUp ? 1.2 : selfSnap.speedDown ? 0.8 : 1;
@@ -661,7 +662,7 @@ export class Game {
       case 'antizoom':
         return Math.max(0, (this.antiZoomUntil - now) / 1000);
       case 'invert':
-        return Math.max(0, (this.invertUntil - now) / 1000);
+        return this.inversion.remaining(now);
       case 'magnet':
         return Math.max(0, (this.magnetUntil - now) / 1000);
     }
@@ -727,7 +728,7 @@ export class Game {
     this.invisUntil = 0;
     this.zoomBonusUntil = 0;
     this.antiZoomUntil = 0;
-    this.invertUntil = 0;
+    this.endControlInversion();
     this.magnetUntil = 0;
     this.ownView.alpha = 1;
     this.ownName.alpha = 1;
@@ -764,7 +765,7 @@ export class Game {
     this.invisUntil = 0;
     this.zoomBonusUntil = 0;
     this.antiZoomUntil = 0;
-    this.invertUntil = 0;
+    this.endControlInversion();
     this.magnetUntil = 0;
     this.ownView.alpha = 1;
     this.ownName.alpha = 1;
@@ -838,7 +839,7 @@ export class Game {
 
   /** True while the control-inversion bonus swaps left and right controls. */
   get controlInverted(): boolean {
-    return performance.now() < this.invertUntil;
+    return this.inversion.active(performance.now());
   }
 
   /**
@@ -847,9 +848,7 @@ export class Game {
    * same mirror the server applies.
    */
   steerForInput(angle: number): number {
-    if (!this.controlInverted) return angle;
-    const twoPi = Math.PI * 2;
-    return (((Math.PI - angle) % twoPi) + twoPi) % twoPi;
+    return steerTargetForInput(angle, this.controlInverted);
   }
 
   /**
@@ -857,16 +856,23 @@ export class Game {
    * the next snapshot, so the pointer re-anchor reaches the server sooner.
    */
   noteOrbPickup(orbType: number): void {
-    if (orbType !== ORB_TYPE_INVERT || this.controlInverted) return;
-    this.invertUntil = performance.now() + ORB_INVERT_SECONDS * 1000 - this.roundTripMs / 2;
+    if (orbType !== ORB_TYPE_INVERT) return;
+    this.inversion.pickup(performance.now(), this.roundTripMs);
   }
 
   /** Reports inversion boundaries of the live snake (see onControlInvert). */
   private updateControlInversion(now: number): void {
-    const active = now < this.invertUntil;
-    if (active === this.invertActive) return;
-    this.invertActive = active;
-    if (this.predicted && !this.dead) this.callbacks.onControlInvert(active);
+    const active = this.inversion.poll(now, this.predicted !== null && !this.dead);
+    if (active !== null) this.callbacks.onControlInvert(active);
+  }
+
+  /**
+   * Death/menu/respawn ends inversion immediately. Mirror the pointer back
+   * even though the snake is gone, so the next snake (or reconnect) starts
+   * from the raw pointer angle instead of a stale mirrored one.
+   */
+  private endControlInversion(): void {
+    if (this.inversion.end()) this.callbacks.onControlInvert(false);
   }
 
   setRoundTripMs(rttMs: number): void {
@@ -1034,7 +1040,7 @@ export class Game {
         this.ownInvertIcon,
         ownEye,
         radius,
-        now < this.invertUntil,
+        this.inversion.active(now),
         now,
         invisAlpha,
         this.ownEmote?.sprite.visible ?? false,
@@ -1062,12 +1068,15 @@ export class Game {
       // render() above runs for off-screen snakes too: it advances the
       // smoothing filter, so a snake entering the view looks exactly as if
       // it had been drawn all along. Only the ribbon rebuild/upload and the
-      // label updates are skipped while it is outside the view.
-      if (!sample || !this.pathInView(sample.path, sample.radius)) {
-        entry.view.hide();
-        entry.name.visible = false;
-        entry.emote.sprite.visible = false;
-        entry.invertIcon.visible = false;
+      // label updates are skipped while it is outside the view or absent from
+      // the latest snapshot (invisible snakes are omitted beyond the reveal
+      // radius, so unseen must never keep a stale full-opacity ghost visible).
+      if (
+        !isRemoteListed(entry.seenGen, this.snapshotGen) ||
+        !sample ||
+        !this.pathInView(sample.path, sample.radius)
+      ) {
+        this.hideRemoteVisuals(entry);
         continue;
       }
       let eyePoint = sample.head;
@@ -1161,8 +1170,8 @@ export class Game {
    * 0.5): e.g. -40% -> +10%, -10% -> +40%, +40% -> +50%.
    * Anti-zoom is the exact opposite: it narrows visibility by -50pp of
    * zoom-out distance, capped at -50% (factor ceiling 1.5): e.g. +40% ->
-   * -10%, +10% -> -40%, -40% -> -50%. Active zoom and anti-zoom neutralize
-   * each other (the server clears both timers on an opposite pickup).
+   * -10%, +10% -> -40%, -40% -> -50%. The server clears the opposite
+   * timer on a pickup, so zoom and anti-zoom are never active together.
    */
   private targetZoomForMass(mass: number, zoomBonus = false, antiZoom = false): number {
     const screenW = this.app.screen.width;
@@ -1212,6 +1221,14 @@ export class Game {
     if (Math.abs(radius - this.playRadius) < 0.01) return;
     this.playRadius = radius;
     this.backdrop.resize(radius, this.welcome?.arenaRadius);
+  }
+
+  /** Hides a remote's visuals without dropping its interpolation buffer. */
+  private hideRemoteVisuals(entry: RemoteEntry): void {
+    entry.view.hide();
+    entry.name.visible = false;
+    entry.emote.sprite.visible = false;
+    entry.invertIcon.visible = false;
   }
 
   /** Destroys every display object owned by a remote snake entry. */

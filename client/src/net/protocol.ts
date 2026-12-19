@@ -294,48 +294,44 @@ class Reader {
     return this.view.byteLength - this.offset;
   }
 
+  private need(bytes: number): void {
+    if (this.remaining < bytes) {
+      throw new ProtocolError(
+        `truncated message: need ${bytes} byte(s), have ${this.remaining}`,
+      );
+    }
+  }
+
   u8(): number {
-    if (this.remaining < 1) return 0;
+    this.need(1);
     const v = this.view.getUint8(this.offset);
     this.offset += 1;
     return v;
   }
 
   u16(): number {
-    if (this.remaining < 2) {
-      this.offset = this.view.byteLength;
-      return 0;
-    }
+    this.need(2);
     const v = this.view.getUint16(this.offset, true);
     this.offset += 2;
     return v;
   }
 
   u32(): number {
-    if (this.remaining < 4) {
-      this.offset = this.view.byteLength;
-      return 0;
-    }
+    this.need(4);
     const v = this.view.getUint32(this.offset, true);
     this.offset += 4;
     return v;
   }
 
   f32(): number {
-    if (this.remaining < 4) {
-      this.offset = this.view.byteLength;
-      return 0;
-    }
+    this.need(4);
     const v = this.view.getFloat32(this.offset, true);
     this.offset += 4;
     return v;
   }
 
   f64(): number {
-    if (this.remaining < 8) {
-      this.offset = this.view.byteLength;
-      return 0;
-    }
+    this.need(8);
     const v = this.view.getFloat64(this.offset, true);
     this.offset += 8;
     return v;
@@ -350,7 +346,7 @@ class Reader {
       if ((b & 0x80) === 0) return result;
       mult *= 128;
     }
-    return result;
+    throw new ProtocolError('uvarint too long');
   }
 
   svarint(): number {
@@ -360,10 +356,7 @@ class Reader {
 
   str(): string {
     const len = this.u8();
-    if (this.remaining < len) {
-      this.offset = this.view.byteLength;
-      return '';
-    }
+    this.need(len);
     const bytes = new Uint8Array(this.view.buffer, this.view.byteOffset + this.offset, len);
     this.offset += len;
     return this.decoder.decode(bytes);
@@ -588,14 +581,20 @@ export class ServerDecoder {
 
   decode(buffer: ArrayBuffer): ServerMessage | null {
     const r = new Reader(buffer);
+    const done = (message: ServerMessage): ServerMessage => {
+      if (r.remaining !== 0) {
+        throw new ProtocolError(`trailing ${r.remaining} byte(s) in message`);
+      }
+      return message;
+    };
     const type = r.u8();
     switch (type) {
       case Msg.Welcome:
-        return this.welcome(r);
+        return done(this.welcome(r));
       case Msg.Snapshot:
-        return this.snapshot(r);
+        return done(this.snapshot(r));
       case Msg.Leaderboard:
-        return this.leaderboard(r);
+        return done(this.leaderboard(r));
       case Msg.Death: {
         const victimId = r.u16();
         const killerId = r.u16();
@@ -603,22 +602,22 @@ export class ServerDecoder {
         const bestScore = r.u32();
         const newRecord = r.u8() !== 0;
         const killerName = r.str();
-        return { type: 'death', victimId, killerId, score, bestScore, newRecord, killerName, rank: r.u8() };
+        return done({ type: 'death', victimId, killerId, score, bestScore, newRecord, killerName, rank: r.u8() });
       }
       case Msg.RemoteDeath:
-        return { type: 'remoteDeath', id: r.u16() };
+        return done({ type: 'remoteDeath', id: r.u16() });
       case Msg.OrbBoom:
-        return { type: 'orbBoom', x: r.f32(), y: r.f32(), radius: r.f32() };
+        return done({ type: 'orbBoom', x: r.f32(), y: r.f32(), radius: r.f32() });
       case Msg.OrbReverse:
-        return { type: 'orbReverse', snakeId: r.u16(), x: r.f32(), y: r.f32(), angle: r.f32(), freeze: r.f32() };
+        return done({ type: 'orbReverse', snakeId: r.u16(), x: r.f32(), y: r.f32(), angle: r.f32(), freeze: r.f32() });
       case Msg.KillNotice:
-        return { type: 'killNotice', victimName: r.str() };
+        return done({ type: 'killNotice', victimName: r.str() });
       case Msg.OrbPickup:
-        return { type: 'orbPickup', orbType: r.u8() };
+        return done({ type: 'orbPickup', orbType: r.u8() });
       case Msg.Pong:
-        return { type: 'pong', clientTime: r.f64() };
+        return done({ type: 'pong', clientTime: r.f64() });
       case Msg.Error:
-        return { type: 'error', code: r.u8(), message: r.str() };
+        return done({ type: 'error', code: r.u8(), message: r.str() });
       default:
         return null;
     }

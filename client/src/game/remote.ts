@@ -44,6 +44,27 @@ const RESAMPLE_FLOATS = REMOTE_RESAMPLE_COUNT * 2;
 // pulsing/kinks from both the head path and the bending body.
 const RENDER_SMOOTH_MS = 55;
 const RENDER_SNAP_DISTANCE = 160;
+/** How long an absent remote keeps its interpolation buffer before disposal. */
+export const REMOTE_RETENTION_MS = 500;
+
+/**
+ * Only snakes listed in the latest snapshot may be drawn. The server omits
+ * invisible snakes beyond its reveal radius, so an unlisted entry must be
+ * hidden immediately even while its buffer is kept briefly for smooth return.
+ */
+export function isRemoteListed(seenGen: number, snapshotGen: number): boolean {
+  return seenGen === snapshotGen;
+}
+
+/** Unlisted remotes are disposed once the retention window has elapsed. */
+export function shouldForgetRemote(
+  seenGen: number,
+  snapshotGen: number,
+  now: number,
+  lastSeen: number,
+): boolean {
+  return !isRemoteListed(seenGen, snapshotGen) && now - lastSeen > REMOTE_RETENTION_MS;
+}
 
 function copyPoint(p: Point): Point {
   return { x: p.x, y: p.y };

@@ -7,7 +7,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  Msg,
   PROTOCOL_VERSION,
+  ProtocolError,
   ServerDecoder,
   encodeEmote,
   encodeHello,
@@ -265,6 +267,42 @@ test('client decoder matches server fixtures', () => {
   }
   assert.ok(snapshots >= 10, 'fixture stream has snapshots');
   assert.ok(remoteBodies >= 5, 'fixture stream has rebuilt remote bodies');
+});
+
+test('decoder rejects truncated and trailing frames', () => {
+  const exact = (bytes: Uint8Array): ArrayBuffer =>
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const ping = new Uint8Array(9);
+  ping[0] = Msg.Pong;
+  new DataView(ping.buffer).setFloat64(1, 1234.5, true);
+  const ok = new ServerDecoder().decode(exact(ping));
+  assert.equal(ok?.type, 'pong');
+
+  const truncatedPing = ping.slice(0, ping.length - 1);
+  assert.throws(
+    () => new ServerDecoder().decode(exact(truncatedPing)),
+    ProtocolError,
+    'truncated fixed field',
+  );
+  const emptyPickup = new Uint8Array([0x8b]);
+  assert.throws(
+    () => new ServerDecoder().decode(exact(emptyPickup)),
+    ProtocolError,
+    'missing trailing field',
+  );
+  const truncatedString = new Uint8Array([0x8a, 0x05, 0x41]);
+  assert.throws(
+    () => new ServerDecoder().decode(exact(truncatedString)),
+    ProtocolError,
+    'truncated string payload',
+  );
+  const trailing = new Uint8Array(ping.length + 1);
+  trailing.set(ping);
+  assert.throws(
+    () => new ServerDecoder().decode(exact(trailing)),
+    ProtocolError,
+    'trailing bytes after a complete message',
+  );
 });
 
 test('a body delta without a prior seed is a protocol error', () => {

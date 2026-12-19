@@ -1,10 +1,19 @@
 name: CI
 
 on:
+  # Deploy calls this workflow for main (and uploads the release artifacts),
+  # so a main push runs the checks once instead of twice.
   push:
+    branches-ignore:
+      - main
   pull_request:
-  # Deploy runs the same jobs before building a release.
   workflow_call:
+    inputs:
+      upload_artifacts:
+        description: Upload client-dist and server-bin artifacts for Deploy.
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +36,15 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: Upload client dist
+        if: ${{ inputs.upload_artifacts }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-dist
+          path: client/dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
 
   server:
     runs-on: ubuntu-latest
@@ -44,3 +62,16 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: go build ./...
+      - name: Build server release binary
+        if: ${{ inputs.upload_artifacts }}
+        run: |
+          mkdir -p ../dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../dist/game ./cmd/game
+      - name: Upload server release binary
+        if: ${{ inputs.upload_artifacts }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-bin
+          path: dist/game
+          if-no-files-found: error
+          retention-days: 7

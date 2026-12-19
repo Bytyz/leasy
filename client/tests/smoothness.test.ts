@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SnapshotClock, RemoteSnake } from '../src/game/remote.ts';
+import {
+  REMOTE_RETENTION_MS,
+  RemoteSnake,
+  SnapshotClock,
+  isRemoteListed,
+  shouldForgetRemote,
+} from '../src/game/remote.ts';
 import { PredictedSnake, type PredictionConfig } from '../src/game/predicted.ts';
 import type { SnakeState } from '../src/net/protocol.ts';
 
@@ -51,6 +57,36 @@ test('rendered snake radius is capped like the server head hit circle', () => {
   const sample = remote.sample(100);
   assert.ok(sample);
   assert.equal(sample.radius, 80);
+});
+
+test('remotes missing from the latest snapshot stop rendering immediately', () => {
+  // Regression: invisible snakes are omitted from snapshots beyond the
+  // server reveal radius. The 500 ms retention buffer must not keep drawing
+  // their stale pose at full opacity.
+  assert.equal(isRemoteListed(7, 7), true);
+  assert.equal(isRemoteListed(7, 8), false);
+  assert.equal(isRemoteListed(0, 1), false);
+
+  const lastSeen = 1000;
+  assert.equal(
+    shouldForgetRemote(7, 8, lastSeen + 1, lastSeen),
+    false,
+    'entry stays in memory briefly for smooth reappearance',
+  );
+  assert.equal(
+    shouldForgetRemote(7, 8, lastSeen + REMOTE_RETENTION_MS, lastSeen),
+    false,
+  );
+  assert.equal(
+    shouldForgetRemote(7, 8, lastSeen + REMOTE_RETENTION_MS + 1, lastSeen),
+    true,
+    'unlisted entry is disposed after the retention window',
+  );
+  assert.equal(
+    shouldForgetRemote(8, 8, lastSeen + REMOTE_RETENTION_MS + 1, lastSeen),
+    false,
+    'a snake listed again is kept',
+  );
 });
 
 test('remote snake uses a 3-frame buffer on the server tick timeline', () => {

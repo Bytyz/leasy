@@ -395,6 +395,9 @@ export class UI {
 
   hideMenu(): void {
     this.inGame = true;
+    // Starting the game with Enter leaves focus in the (still fading) name
+    // input; blur it so arrow/boost/emote keys work immediately.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     this.cancelDeathFade();
     this.death.classList.add('hidden');
     this.hud.classList.remove('hidden');

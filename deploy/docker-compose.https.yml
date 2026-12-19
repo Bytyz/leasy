@@ -1,0 +1,14 @@
+# Optional override for serving HTTPS directly from the web container.
+#
+# 1. In client/Caddyfile replace `:80 {` with `your.domain { ... }`.
+# 2. In deploy/.env set WEB_BIND=0.0.0.0 (or a public interface) and, for
+#    standard public URLs, WEB_PORT=80 and WEB_HTTPS_PORT=443.
+# 3. Run: docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
+#
+# Caddy will obtain a certificate automatically and listen on both 443 and 80
+# (HTTP redirect / ACME challenge). Keep the base compose file for a local
+# loopback deployment behind a host reverse proxy.
+services:
+  web:
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_HTTPS_PORT:-443}:443"

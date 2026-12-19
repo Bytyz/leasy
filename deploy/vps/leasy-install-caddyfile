@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Validate and atomically install the Caddyfile shipped with a release.
+# Invoked by the Deploy workflow as root through a narrow sudoers rule.
+set -euo pipefail
+
+if [ "$#" -ne 1 ]; then
+	echo "usage: $0 /opt/leasy/releases/<sha>/Caddyfile" >&2
+	exit 2
+fi
+
+SRC="$1"
+case "$SRC" in
+/opt/leasy/releases/*/Caddyfile) ;;
+*)
+	echo "refusing unexpected Caddyfile path: $SRC" >&2
+	exit 2
+	;;
+esac
+if [ ! -f "$SRC" ]; then
+	echo "Caddyfile not found: $SRC" >&2
+	exit 1
+fi
+
+SRC="$(realpath -e -- "$SRC")"
+case "$SRC" in
+/opt/leasy/releases/*/Caddyfile) ;;
+*)
+	echo "refusing Caddyfile outside releases: $SRC" >&2
+	exit 2
+	;;
+esac
+
+DEST="/etc/caddy/Caddyfile"
+TMP="/etc/caddy/.Caddyfile.new.$$"
+BACKUP="/etc/caddy/.Caddyfile.prev.$$"
+trap 'rm -f "$TMP"' EXIT
+
+install -o root -g root -m 0644 "$SRC" "$TMP"
+if ! caddy validate --config "$TMP" --adapter caddyfile; then
+	echo "Caddyfile validation failed: $SRC" >&2
+	exit 1
+fi
+
+had_prev=0
+if [ -f "$DEST" ]; then
+	cp -p "$DEST" "$BACKUP"
+	had_prev=1
+fi
+
+mv -f "$TMP" "$DEST"
+if ! systemctl reload caddy; then
+	echo "caddy reload failed; restoring previous Caddyfile" >&2
+	if [ "$had_prev" = "1" ]; then
+		mv -f "$BACKUP" "$DEST"
+	else
+		rm -f "$DEST"
+	fi
+	systemctl reload caddy 2>/dev/null || systemctl restart caddy || true
+	exit 1
+fi
+if [ "$had_prev" = "1" ]; then
+	rm -f "$BACKUP"
+fi
+echo "installed Caddyfile from $SRC"

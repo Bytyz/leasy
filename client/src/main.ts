@@ -2,6 +2,7 @@ import './styles.css';
 import { AudioManager } from './game/audio';
 import { startMenuBonusArena } from './menu-bonuses';
 import { Game } from './game/game';
+import { arrowDirection, arrowStartInput } from './game/steering';
 import { GameClient, OUTDATED_MESSAGE } from './net/client';
 import type { Welcome } from './net/protocol';
 import { UI, type ProfileStats, type RecordEntry } from './ui';
@@ -558,64 +559,71 @@ window.addEventListener('pointercancel', (event) => {
 });
 
 window.addEventListener('keydown', (event) => {
-  if (!ui?.isInGame || game.isDead || isTextInput(event.target)) return;
+  if (!ui?.isInGame || game.isDead) return;
   const emoteId = EMOTE_KEYS[event.code];
   if (emoteId !== undefined) {
     event.preventDefault();
     if (!event.repeat) client?.emote(emoteId);
     return;
   }
-  switch (event.code) {
-    case 'Space':
-    case 'ArrowUp':
-      event.preventDefault();
-      if (event.code === 'Space') spaceBoost = true;
-      else arrowUpBoost = true;
-      applyControl();
-      break;
-    case 'ArrowDown':
-      event.preventDefault();
-      if (!event.repeat) requestStop();
-      break;
-    case 'ArrowLeft':
-    case 'ArrowRight':
-      event.preventDefault();
-      if (!steerLeft && !steerRight) {
-        pointerAngle = game.ownAngle ?? pointerAngle;
-      }
-      if (event.code === 'ArrowLeft') steerLeft = true;
-      else steerRight = true;
-      applyControl();
-      startKeyboardSteer();
-      break;
+  const arrow = arrowDirection(event.code, event.key);
+  if (arrow !== null) {
+    event.preventDefault();
+    switch (arrow) {
+      case 'up':
+        arrowUpBoost = true;
+        applyControl();
+        break;
+      case 'down':
+        if (!event.repeat) requestStop();
+        break;
+      case 'left':
+      case 'right':
+        if (!steerLeft && !steerRight) {
+          // pointerAngle is always raw input; while inverted the current
+          // heading must be mirrored back before arrow steering starts.
+          pointerAngle = arrowStartInput(game.ownAngle, pointerAngle, game.controlInverted);
+        }
+        if (arrow === 'left') steerLeft = true;
+        else steerRight = true;
+        applyControl();
+        startKeyboardSteer();
+        break;
+    }
+    return;
+  }
+  if (event.code === 'Space' || event.key === ' ') {
+    event.preventDefault();
+    spaceBoost = true;
+    applyControl();
   }
 });
 
 window.addEventListener('keyup', (event) => {
-  switch (event.code) {
-    case 'Space':
-      if (!spaceBoost) return;
-      spaceBoost = false;
-      applyControl();
-      break;
-    case 'ArrowUp':
-      if (!arrowUpBoost) return;
-      arrowUpBoost = false;
-      applyControl();
-      break;
-    case 'ArrowLeft':
-    case 'ArrowRight':
-      if (ui?.isInGame && !isTextInput(event.target)) event.preventDefault();
-      if (event.code === 'ArrowLeft') steerLeft = false;
-      else steerRight = false;
-      if (!steerLeft && !steerRight) {
-        if (steerFrame !== 0) {
-          window.cancelAnimationFrame(steerFrame);
-          steerFrame = 0;
-        }
-        applyControl();
+  const arrow = arrowDirection(event.code, event.key);
+  if (arrow === 'up') {
+    if (!arrowUpBoost) return;
+    arrowUpBoost = false;
+    applyControl();
+    return;
+  }
+  if (arrow === 'left' || arrow === 'right') {
+    if (ui?.isInGame) event.preventDefault();
+    if (arrow === 'left') steerLeft = false;
+    else steerRight = false;
+    if (!steerLeft && !steerRight) {
+      if (steerFrame !== 0) {
+        window.cancelAnimationFrame(steerFrame);
+        steerFrame = 0;
       }
-      break;
+      applyControl();
+    }
+    return;
+  }
+  if (event.code === 'Space' || event.key === ' ') {
+    if (!spaceBoost) return;
+    spaceBoost = false;
+    applyControl();
   }
 });
 
