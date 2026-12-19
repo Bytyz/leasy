@@ -532,6 +532,7 @@ export class UI {
     }
     entries.forEach((entry, index) => {
       const li = document.createElement('li');
+      if (index === 0) li.classList.add('top1');
       if (entry.id === selfId) li.classList.add('self');
       const rank = document.createElement('span');
       rank.className = 'rank';

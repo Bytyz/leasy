@@ -126,7 +126,8 @@ func buildFixtures(t *testing.T) []fixtureMsg {
 	a.applyOrbInvis(self)
 	a.sendSnapshot(p) // active invisibility bit + remaining time
 	a.applyOrbZoom(self)
-	a.sendSnapshot(p) // active zoom bonus + remaining time
+	a.sendSnapshot(p)  // active zoom bonus + remaining time
+	self.ZoomUntil = 0 // simulate zoom expiry before collecting anti-zoom (opposites neutralize)
 	a.applyOrbAntiZoom(self)
 	a.sendSnapshot(p) // active anti-zoom bonus + remaining time
 	a.applyOrbInvert(self)

@@ -440,15 +440,29 @@ func (a *Arena) applyOrbInvis(s *Snake) {
 	s.InvisUntil = a.tick + uint64(a.cfg.TickRate*orbInvisSeconds)
 }
 
+// applyOrbZoom activates the zoom-out bonus. Picking zoom while anti-zoom is
+// active neutralizes both bonuses (both timers are cleared).
 func (a *Arena) applyOrbZoom(s *Snake) {
 	if s == nil {
+		return
+	}
+	if a.tick < s.AntiZoomUntil {
+		s.AntiZoomUntil = 0
+		s.ZoomUntil = 0
 		return
 	}
 	s.ZoomUntil = a.tick + uint64(a.cfg.TickRate*orbZoomSeconds)
 }
 
+// applyOrbAntiZoom activates the narrow-view (opposite) bonus. Picking it
+// while zoom is active neutralizes both bonuses (both timers are cleared).
 func (a *Arena) applyOrbAntiZoom(s *Snake) {
 	if s == nil {
+		return
+	}
+	if a.tick < s.ZoomUntil {
+		s.ZoomUntil = 0
+		s.AntiZoomUntil = 0
 		return
 	}
 	s.AntiZoomUntil = a.tick + uint64(a.cfg.TickRate*orbAntiZoomSeconds)

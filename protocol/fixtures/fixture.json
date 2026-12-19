@@ -1125,7 +1125,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAAAAAAAAAAAAAAgQQAAIEEAACBBAAAgQQAAAAAAAAAAAgACAAEAAAIABwAAAKIBAADwQcJ8PXTEvAAALAEAAIAAAAC0QheKYHa+KAEAPn96ZQAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
+    "data": "ggAAAAAAAAAAAAB6RAAAAAAAAAAAAAAgQQAAIEEAAAAAAAAgQQAAAAAAAAAAAgACAAEAAAIABwAAAKIBAADwQcJ8PXTEvAAALAEAAIAAAAC0QheKYHa+KAEAPn96ZQAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -1155,12 +1155,11 @@
     "orbTotal": 1,
     "bonusRemaining": 10,
     "invisRemaining": 10,
-    "zoomRemaining": 10,
     "antiZoomRemaining": 10
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAAAAAAAAAAAAAAgQQAAIEEAACBBAAAgQQAAIEEAAAAAAgACAAEAAAIABwAAAKIBAADwQcJ8PXTEvAAALAEAAIAAAAC0QheKYHa+KAEAPn96ZQAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
+    "data": "ggAAAAAAAAAAAAB6RAAAAAAAAAAAAAAgQQAAIEEAAAAAAAAgQQAAIEEAAAAAAgACAAEAAAIABwAAAKIBAADwQcJ8PXTEvAAALAEAAIAAAAC0QheKYHa+KAEAPn96ZQAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -1190,13 +1189,12 @@
     "orbTotal": 1,
     "bonusRemaining": 10,
     "invisRemaining": 10,
-    "zoomRemaining": 10,
     "antiZoomRemaining": 10,
     "invertRemaining": 10
   },
   {
     "kind": "snapshot",
-    "data": "ggAAAAAAAAAAAAB6RAAAAAAAAAAAAAAgQQAAIEEAACBBAAAgQQAAIEEAACBBAgACAAEAAAIABwAAAKIBAADwQcJ8PXTEvAAALAEAAIAAAAC0QheKYHa+KAEAPn96ZQAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
+    "data": "ggAAAAAAAAAAAAB6RAAAAAAAAAAAAAAgQQAAIEEAAAAAAAAgQQAAIEEAACBBAgACAAEAAAIABwAAAKIBAADwQcJ8PXTEvAAALAEAAIAAAAC0QheKYHa+KAEAPn96ZQAAAAAAAAEATQAAAI+B13UAyCX/AQA=",
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -1226,7 +1224,6 @@
     "orbTotal": 1,
     "bonusRemaining": 10,
     "invisRemaining": 10,
-    "zoomRemaining": 10,
     "antiZoomRemaining": 10,
     "invertRemaining": 10,
     "magnetRemaining": 10

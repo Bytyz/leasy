@@ -305,25 +305,27 @@
           <button id="play" class="play-btn" type="button" disabled>PLAY</button>
           <div id="menu-status" class="menu-status">Loading…</div>
 
-          <div id="bonus-arena" class="bonus-arena" aria-label="Controls and bonuses">
-            <div class="controls">
-              <span>Move — mouse / Left-Right</span>
-              <span>Boost — LMB / Space / Up</span>
-              <span>Slow — RMB / Down</span>
-              <span>Emotes — 0-9</span>
-            </div>
-            <button type="button" class="bonus-icon bomb" aria-label="Bomb" data-tip="Bomb: explodes when touched with your head.">💣</button>
-            <button type="button" class="bonus-icon speed" aria-label="Speed" data-tip="Speed: +20% move speed for 10 seconds.">⚡</button>
-            <button type="button" class="bonus-icon slow" aria-label="Slow" data-tip="Slow: -20% move speed for 10 seconds.">🐌</button>
-            <button type="button" class="bonus-icon reverse" aria-label="Reverse" data-tip="Reverse: swaps your head and tail, turning you around.">↺</button>
-            <button type="button" class="bonus-icon invis" aria-label="Invisibility" data-tip="Invisibility: 98% transparent for 10 seconds.">👀</button>
-            <button type="button" class="bonus-icon zoom" aria-label="Zoom" data-tip="Zoom: zooms the camera out by +50% for 10 seconds (max +50%).">🔍</button>
-            <button type="button" class="bonus-icon magnet" aria-label="Magnet" data-tip="Magnet: automatically eats food within 200 units for 10 seconds.">🧲</button>
-            <button type="button" class="bonus-icon cake" aria-label="Cake" data-tip="Cake: doubles your length, adding up to 1000 length.">🎂</button>
-            <button type="button" class="bonus-icon poop" aria-label="Poop" data-tip="Poop: halves your length, removing up to 1000 length (minimum mass 20).">💩</button>
-            <button type="button" class="bonus-icon antizoom" aria-label="Anti-zoom" data-tip="Anti-zoom: narrows your view by zooming the camera in, up to -50%, for 10 seconds.">👁️‍🗨️</button>
-            <button type="button" class="bonus-icon invert" aria-label="Control inversion" data-tip="Control inversion: swaps left and right controls for 10 seconds.">💫</button>
+          <div class="bonus-field">
             <div id="bonus-tooltip" class="bonus-tooltip hidden" role="status" aria-live="polite"></div>
+            <div id="bonus-arena" class="bonus-arena" aria-label="Controls and bonuses">
+              <div class="controls">
+                <span>Move — mouse / Left-Right</span>
+                <span>Boost — LMB / Space / Up</span>
+                <span>Slow — RMB / Down</span>
+                <span>Emotes — 0-9</span>
+              </div>
+              <button type="button" class="bonus-icon bomb" aria-label="Bomb" data-tip="Bomb: explodes when touched with your head.">💣</button>
+              <button type="button" class="bonus-icon speed" aria-label="Speed" data-tip="Speed: +20% move speed for 10 seconds.">⚡</button>
+              <button type="button" class="bonus-icon slow" aria-label="Slow" data-tip="Slow: -20% move speed for 10 seconds.">🐌</button>
+              <button type="button" class="bonus-icon reverse" aria-label="Reverse" data-tip="Reverse: swaps head and tail to turn you around.">↺</button>
+              <button type="button" class="bonus-icon invis" aria-label="Invisibility" data-tip="Invisibility: 98% transparent for 10 seconds.">👀</button>
+              <button type="button" class="bonus-icon zoom" aria-label="Zoom" data-tip="Zoom: zooms out +50% for 10 seconds (max +50%).">🔍</button>
+              <button type="button" class="bonus-icon magnet" aria-label="Magnet" data-tip="Magnet: eats food within 200 units for 10 seconds.">🧲</button>
+              <button type="button" class="bonus-icon cake" aria-label="Cake" data-tip="Cake: doubles length, adding up to 1000.">🎂</button>
+              <button type="button" class="bonus-icon poop" aria-label="Poop" data-tip="Poop: halves length, removes up to 1000 (min mass 20).">💩</button>
+              <button type="button" class="bonus-icon antizoom" aria-label="Anti-zoom" data-tip="Anti-zoom: narrows your view (-50% max) for 10 seconds.">👁️‍🗨️</button>
+              <button type="button" class="bonus-icon invert" aria-label="Control inversion" data-tip="Control inversion: swaps left and right for 10 seconds.">💫</button>
+            </div>
           </div>
 
           <div class="sound-toggles">

@@ -118,6 +118,9 @@ const POP_DURATION_MS = 650;
 // displays all advance smoothly.
 const FIXED_STEP = 1 / 240;
 const MAX_FIXED_STEPS = 60;
+// Keep in sync with the first-place leaderboard color.
+const LEADER_FIRST_COLOR = '#ff4d5e';
+
 // Rotating radar sweep: visible in the arena and mirrored on the minimap.
 const RADAR_SWEEP_SPEED = (Math.PI * 2) / 20000; // radians per millisecond (20 s per turn)
 const RADAR_SWEEP_TRAIL = 0.62; // trailing wedge width in radians
@@ -2064,7 +2067,8 @@ export class Game {
    * 0.5): e.g. -40% -> +10%, -10% -> +40%, +40% -> +50%.
    * Anti-zoom is the exact opposite: it narrows visibility by -50pp of
    * zoom-out distance, capped at -50% (factor ceiling 1.5): e.g. +40% ->
-   * -10%, +10% -> -40%, -40% -> -50%. Active zoom and anti-zoom cancel out.
+   * -10%, +10% -> -40%, -40% -> -50%. Active zoom and anti-zoom neutralize
+   * each other (the server clears both timers on an opposite pickup).
    */
   private targetZoomForMass(mass: number, zoomBonus = false, antiZoom = false): number {
     const screenW = this.app.screen.width;
@@ -2318,17 +2322,31 @@ export class Game {
     ctx.stroke();
 
     const scale = r / this.playRadius;
-    for (const entry of this.leaderboard) {
+    for (const [index, entry] of this.leaderboard.entries()) {
       ctx.beginPath();
-      ctx.arc(cx + entry.x * scale, cy + entry.y * scale, 2.4, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 209, 102, 0.9)';
+      ctx.arc(
+        cx + entry.x * scale,
+        cy + entry.y * scale,
+        index === 0 ? 2.8 : 2.4,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fillStyle = index === 0 ? LEADER_FIRST_COLOR : 'rgba(255, 209, 102, 0.9)';
       ctx.fill();
     }
     if (this.predicted) {
+      const selfIsFirst = this.leaderboard[0]?.id === this.playerId;
+      const sx = cx + this.predicted.renderX * scale;
+      const sy = cy + this.predicted.renderY * scale;
       ctx.beginPath();
-      ctx.arc(cx + this.predicted.renderX * scale, cy + this.predicted.renderY * scale, 3.4, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
+      ctx.arc(sx, sy, 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = selfIsFirst ? LEADER_FIRST_COLOR : '#ffffff';
       ctx.fill();
+      if (selfIsFirst) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
     }
   }
 }

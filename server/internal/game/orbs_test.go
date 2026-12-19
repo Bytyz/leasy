@@ -478,6 +478,51 @@ func TestAntiZoomOrbGivesNarrowTimedBonusAndRefreshes(t *testing.T) {
 	}
 }
 
+func TestZoomAndAntiZoomOrbsNeutralizeEachOther(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	a.tick = 100
+	s.ProtectUntil = 0
+	s.Head = Vec2{X: 0, Y: 0}
+	s.Angle = 0
+	s.Segments = []Vec2{s.Head}
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	// Zoom active, then anti-zoom collected: both effects and timers clear.
+	a.orbs = []*Orb{{ID: 76, Pos: s.Head, Type: OrbTypeZoom, Alive: true}}
+	a.detectOrbHits()
+	if s.ZoomUntil == 0 {
+		t.Fatal("zoom was not activated")
+	}
+	a.tick += uint64(a.cfg.TickRate * 3)
+	a.orbs = []*Orb{{ID: 77, Pos: s.Head, Type: OrbTypeAntiZoom, Alive: true}}
+	a.detectOrbHits()
+	if s.ZoomUntil != 0 || s.AntiZoomUntil != 0 {
+		t.Fatalf("opposite pickup left timers zoom=%d anti=%d, want both 0", s.ZoomUntil, s.AntiZoomUntil)
+	}
+	a.sendSnapshot(p)
+	snap := lastSnapshot(t, conn)
+	if snap.zoomRemaining != 0 || snap.antiZoomRemaining != 0 {
+		t.Fatalf("snapshot after neutralization zoom=%v anti=%v, want both 0", snap.zoomRemaining, snap.antiZoomRemaining)
+	}
+
+	// Anti-zoom active, then zoom collected: also neutralizes both.
+	a.orbs = []*Orb{{ID: 78, Pos: s.Head, Type: OrbTypeAntiZoom, Alive: true}}
+	a.detectOrbHits()
+	if s.AntiZoomUntil == 0 {
+		t.Fatal("anti-zoom was not activated")
+	}
+	a.tick += uint64(a.cfg.TickRate * 2)
+	a.orbs = []*Orb{{ID: 79, Pos: s.Head, Type: OrbTypeZoom, Alive: true}}
+	a.detectOrbHits()
+	if s.ZoomUntil != 0 || s.AntiZoomUntil != 0 {
+		t.Fatalf("reverse opposite pickup left timers zoom=%d anti=%d, want both 0", s.ZoomUntil, s.AntiZoomUntil)
+	}
+}
+
 func TestInvertOrbSwapsControlsForTenSecondsAndRefreshes(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	conn := &fakeConn{}
