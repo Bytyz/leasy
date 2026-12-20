@@ -714,7 +714,6 @@ export class UI {
       const above = rect.top - height - 10;
       top = above >= margin ? above : Math.max(margin, window.innerHeight - height - margin);
     }
-    popover.style.left = '0px';
     popover.style.top = `${Math.round(top)}px`;
   }
 
