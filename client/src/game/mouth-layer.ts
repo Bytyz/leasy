@@ -1,4 +1,4 @@
-import { Container, Graphics, Sprite, Texture } from 'pixi.js';
+import { Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js';
 import type { MouthState, Point, Welcome } from '../net/protocol';
 import { snakeRadius } from '../net/constants';
 import {
@@ -7,6 +7,7 @@ import {
   mouthDisappearFinished,
   mouthIdleChewDelay,
 } from './mouth-animation';
+import { MOUTH_FRAME_COUNT, packMouthAtlas } from './mouth-atlas';
 import { seed01, type ViewRect } from './util';
 
 // Stationary ground mouths: warning ripples, a subtly swaying idle mouth, and
@@ -15,9 +16,6 @@ import { seed01, type ViewRect } from './util';
 const MOUTH_MASS = 5000;
 // Must match mouthRadiusScale in server/internal/game/mouths.go.
 const MOUTH_SIZE_SCALE = 0.5;
-const MOUTH_FRAME_SIZE = 192;
-const MOUTH_SHEET_COLS = 6;
-const MOUTH_FRAME_COUNT = 24; // 6x4 sheet generated from the mouth artwork
 const MOUTH_CHEW_MS = 900;
 const MOUTH_WARNING_SECONDS = 5;
 // The mouth artwork's outer lip is a ~84px radius circle inside the 192px
@@ -58,27 +56,50 @@ function pointSegmentDistance(px: number, py: number, x1: number, y1: number, x2
   return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
 }
 
-async function loadMouthFrames(): Promise<Texture[]> {
+async function loadImage(src: string): Promise<HTMLImageElement> {
   const img = new Image();
-  img.src = '/mouths/mouth-chew.png';
+  img.src = src;
+  await img.decode();
+  return img;
+}
+
+function imagePixels(img: HTMLImageElement): Uint8ClampedArray | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0);
+  return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+}
+
+/** Loads the JPEG + alpha-mask sheet and slices one atlas texture into frames. */
+async function loadMouthFrames(): Promise<Texture[]> {
+  let color: HTMLImageElement;
+  let mask: HTMLImageElement;
   try {
-    await img.decode();
+    [color, mask] = await Promise.all([loadImage('/mouths/mouth-chew.jpg'), loadImage('/mouths/mouth-chew-alpha.png')]);
   } catch {
     return [];
   }
-  const frames: Texture[] = [];
-  for (let i = 0; i < MOUTH_FRAME_COUNT; i++) {
-    const canvas = document.createElement('canvas');
-    canvas.width = MOUTH_FRAME_SIZE;
-    canvas.height = MOUTH_FRAME_SIZE;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) break;
-    const sx = (i % MOUTH_SHEET_COLS) * MOUTH_FRAME_SIZE;
-    const sy = Math.floor(i / MOUTH_SHEET_COLS) * MOUTH_FRAME_SIZE;
-    ctx.drawImage(img, sx, sy, MOUTH_FRAME_SIZE, MOUTH_FRAME_SIZE, 0, 0, MOUTH_FRAME_SIZE, MOUTH_FRAME_SIZE);
-    frames.push(Texture.from(canvas));
-  }
-  return frames;
+  const w = color.naturalWidth;
+  const h = color.naturalHeight;
+  if (mask.naturalWidth !== w || mask.naturalHeight !== h) return [];
+  const colorPx = imagePixels(color);
+  const maskPx = imagePixels(mask);
+  if (!colorPx || !maskPx) return [];
+  const atlas = packMouthAtlas(colorPx, maskPx, w, h);
+  if (!atlas) return [];
+  const canvas = document.createElement('canvas');
+  canvas.width = atlas.width;
+  canvas.height = atlas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return [];
+  ctx.putImageData(new ImageData(atlas.data, atlas.width, atlas.height), 0, 0);
+  const source = Texture.from(canvas).source;
+  return atlas.frames.map(
+    (f) => new Texture({ source, frame: new Rectangle(f.x, f.y, f.width, f.height) }),
+  );
 }
 
 export class MouthLayer {
@@ -99,9 +120,9 @@ export class MouthLayer {
   }
 
   /**
-   * Loads the chewing sprite sheet. The game does not wait for it (the sheet
-   * is ~1 MB): until it arrives active mouths are simply not drawn, and the
-   * ones already known get their sprite on the next frame.
+   * Loads the chewing sprite sheet. The game does not wait for it (~330 KB):
+   * until it arrives active mouths are simply not drawn, and the ones already
+   * known get their sprite on the next frame.
    */
   async init(): Promise<void> {
     try {
