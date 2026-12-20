@@ -459,6 +459,9 @@ export class UI {
     if (prev > 10 && rank <= 10) {
       this.showToast(`Top 10! You are #${rank}`, 'rank', 5000);
     }
+    if (prev > 3 && rank <= 3) {
+      this.showToast(`Top 3! You are #${rank}`, 'rank', 5000);
+    }
     if (prev > 1 && rank === 1 && !this.top1Announced) {
       this.top1Announced = true;
       this.showToast('You are #1!', 'top1', 5000);
@@ -727,7 +730,7 @@ export class UI {
   }
 
   killNotice(victimName: string): void {
-    this.showToast(`Killed ${victimName}`, 'kill', 2800);
+    this.showToast(`Killed ${victimName}`, 'kill', 5000);
   }
 
   private showToast(
