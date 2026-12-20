@@ -55,6 +55,7 @@ type fixtureMouth struct {
 	Warning   bool    `json:"warning,omitempty"`
 	Remaining float64 `json:"remaining,omitempty"`
 	Chew      uint8   `json:"chew,omitempty"`
+	Entered   bool    `json:"entered,omitempty"`
 }
 
 type fixtureLeader struct {
@@ -90,6 +91,7 @@ type fixtureMsg struct {
 	Removes           []uint32       `json:"removes,omitempty"`
 	Orbs              []fixtureOrb   `json:"orbs,omitempty"`
 	Mouths            []fixtureMouth `json:"mouths,omitempty"`
+	MouthsLeftView    []uint32       `json:"mouthsLeftView,omitempty"`
 	OrbTotal          uint16         `json:"orbTotal,omitempty"`
 	StopRemaining     float32        `json:"stopRemaining,omitempty"`
 	BonusRemaining    float32        `json:"bonusRemaining,omitempty"`
@@ -196,8 +198,10 @@ func describeFixtures(t *testing.T, cfg Config, msgs [][]byte) []fixtureMsg {
 				fm.Mouths = append(fm.Mouths, fixtureMouth{
 					ID: m.id, X: m.x, Y: m.y, Warning: m.state == 0,
 					Remaining: round6(float64(m.remain) / d.tickRate), Chew: m.chew,
+					Entered: m.entered,
 				})
 			}
+			fm.MouthsLeftView = s.mouthsLeft
 			fm.OrbTotal = s.orbTotal
 			fm.BonusRemaining = s.bonusRemaining
 			fm.InvisRemaining = s.invisRemaining
@@ -297,7 +301,9 @@ func buildFixtureStream(t *testing.T) (Config, [][]byte) {
 	orb.Alive = false
 	advance(3)
 	a.sendSnapshot(p) // orb removed
-	mouth := &Mouth{ID: 900, Pos: Vec2{X: self.Head.X - 100, Y: self.Head.Y + 40}, State: mouthStateWarning, Until: a.tick + 75}
+	// The warning starts after this viewer's previous snapshot: it appears
+	// in place (no MouthEnteredView).
+	mouth := &Mouth{ID: 900, Pos: Vec2{X: self.Head.X - 100, Y: self.Head.Y + 40}, State: mouthStateWarning, Until: a.tick + 75, PhaseTick: a.tick + 1}
 	a.mouths = append(a.mouths, mouth)
 	advance(2)
 	a.sendSnapshot(p) // one warning mouth with remaining ripple time
@@ -310,7 +316,14 @@ func buildFixtureStream(t *testing.T) (Config, [][]byte) {
 	advance(3)
 	a.sendSnapshot(p) // dropped (mouth kept)
 	advance(3)
-	a.sendSnapshot(p) // reset: everything resent (mouth warning/active resent)
+	a.sendSnapshot(p) // reset: everything resent (mouth resent as entered view)
+	home := mouth.Pos
+	mouth.Pos = Vec2{X: self.Head.X - 4000, Y: self.Head.Y}
+	advance(2)
+	a.sendSnapshot(p) // mouth left the view (gone, flagged)
+	mouth.Pos = home
+	advance(2)
+	a.sendSnapshot(p) // mouth back in view mid-phase (new, entered view)
 	a.mouths = nil
 	advance(2)
 	a.sendSnapshot(p) // mouth removed

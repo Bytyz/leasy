@@ -16,6 +16,10 @@ type Mouth struct {
 	State   uint8
 	Until   uint64
 	ChewSeq uint8
+	// PhaseTick is the tick the current phase (warning or active) began. A
+	// viewer whose previous snapshot predates it sees the mouth appear or
+	// activate in place; otherwise a newly sent mouth merely entered its view.
+	PhaseTick uint64
 
 	// Wire slot, assigned by prepareMouthWire.
 	slot   int
@@ -32,6 +36,10 @@ const (
 	mouthLifeMaxSeconds = 30
 	mouthStateWarning   = uint8(0)
 	mouthStateActive    = uint8(1)
+	// Mouths are sent only to viewers within their view radius plus the
+	// mouth radius; a known mouth is kept until it is this much farther, so
+	// one sitting on the edge does not flicker in and out of the table.
+	mouthViewHysteresis = 200.0
 	// Mouths are rendered and collide at half the head radius of a maximum
 	// mass snake.
 	mouthRadiusScale = 0.5
@@ -95,10 +103,11 @@ func (a *Arena) newMouthWarning() *Mouth {
 		a.nextMouthID = 1
 	}
 	return &Mouth{
-		ID:    id,
-		Pos:   a.pickMouthSpawnPos(),
-		State: mouthStateWarning,
-		Until: a.tick + uint64(a.cfg.TickRate*mouthWarningSeconds),
+		ID:        id,
+		Pos:       a.pickMouthSpawnPos(),
+		State:     mouthStateWarning,
+		Until:     a.tick + uint64(a.cfg.TickRate*mouthWarningSeconds),
+		PhaseTick: a.tick,
 	}
 }
 
@@ -131,6 +140,7 @@ func (a *Arena) updateMouths() {
 			a.mouths[i] = a.newMouthWarning()
 		} else if m.State == mouthStateWarning && a.tick >= m.Until {
 			m.State = mouthStateActive
+			m.PhaseTick = a.tick
 			life := mouthLifeMinSeconds + a.rng.Intn(mouthLifeMaxSeconds-mouthLifeMinSeconds+1)
 			m.Until = a.tick + uint64(a.cfg.TickRate*life)
 		}
@@ -208,6 +218,10 @@ func (a *Arena) prepareMouthWire() {
 		}
 	}
 	w := a.mouthWire[:0]
+	bySlot := a.mouthWireBySlot[:0]
+	for range a.mouthOwners {
+		bySlot = append(bySlot, -1)
+	}
 	radius := a.quantRadius()
 	for _, m := range a.mouths {
 		if m == nil {
@@ -217,7 +231,11 @@ func (a *Arena) prepareMouthWire() {
 			m.slot = a.allocMouthSlot(m)
 			m.slotOK = true
 			a.mouthSeen[m.slot] = stamp
+			for len(bySlot) < len(a.mouthOwners) {
+				bySlot = append(bySlot, -1)
+			}
 		}
+		bySlot[m.slot] = int32(len(w))
 		remain := 0
 		if m.Until > a.tick {
 			// Remaining time of the current phase (warning or active).
@@ -244,6 +262,7 @@ func (a *Arena) prepareMouthWire() {
 		a.mouthGen++
 	}
 	a.mouthWire = w
+	a.mouthWireBySlot = bySlot
 	a.mouthWireTick = a.tick + 1
 }
 

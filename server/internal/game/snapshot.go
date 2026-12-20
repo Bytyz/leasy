@@ -1,6 +1,7 @@
 package game
 
 import (
+	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -77,6 +78,12 @@ type viewerSync struct {
 	orbs     []orbSlot
 	mouths   []mouthSlot
 	mouthGen uint64            // Arena.mouthGen the mouth table matches; 0 = never
+	// Center and radius of the viewer's mouth visibility: the head and view
+	// radius of its last live snapshot, kept while dead so the mouth that
+	// caught the snake still chews on its screen.
+	mouthCenter Vec2
+	mouthViewR  float64
+	mouthViewOK bool
 	lbNames  map[uint16]uint32 // leaderboard names sent: net ID -> ident
 	slots    slotTable         // remote record slots (N15)
 }
@@ -167,6 +174,11 @@ type snapEncoder struct {
 	mouthNew  []int
 	mouthUpd  []mouthChange
 	mouthGone []int
+	mouthVis  []bool // per Arena.mouthWire entry: in this viewer's view
+	// mouthSince is the viewer's previous snapshot tick: mouths whose phase
+	// began later appear in place, others entered the view. After a reset
+	// it is the maximum, so everything already there just enters the view.
+	mouthSince uint64
 	subPool   []*foodSub
 	lod       lodScratch
 	// visStamp[slot] == visGen marks a snake of Arena.order already tested
@@ -440,6 +452,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	enc.orbs = enc.orbs[:0]
 	enc.cand = enc.cand[:0]
 	if alive {
+		sy.mouthCenter, sy.mouthViewR, sy.mouthViewOK = self.Head, viewR, true
 		// While dead the food diff is left untouched: the client keeps a frozen
 		// view under the death overlay and the respawn snapshot fixes it up.
 		a.diffFood(p, enc, self.Head, viewR)
@@ -499,6 +512,10 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	} else {
 		w.Uvarint(uint64(tick - sy.tick))
 		w.SignedVarint(int32(p.LastSeq - sy.ack))
+	}
+	enc.mouthSince = math.MaxUint64
+	if !reset {
+		enc.mouthSince = uint64(sy.tick)
 	}
 	sy.tick, sy.ack = tick, p.LastSeq
 	if headerFlags&protocol.SnapPlayRadius != 0 {

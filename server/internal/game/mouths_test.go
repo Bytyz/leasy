@@ -353,18 +353,32 @@ func TestMouthSnapshotsMatchServerAndSkipUnchanged(t *testing.T) {
 			if p.sync.mouthGen != a.mouthGen {
 				t.Fatalf("viewer mouth generation %d, arena %d", p.sync.mouthGen, a.mouthGen)
 			}
-			want := map[uint32]mouthWire{}
-			for _, mw := range a.mouthWire {
-				want[mw.mouth.ID] = mw
-			}
-			if len(snap.mouths) != len(want) {
-				t.Fatalf("tick %d: decoded %d mouths, server %d", a.tick, len(snap.mouths), len(want))
-			}
+			// Only mouths near the viewer are sent: every mouth within the
+			// enter radius must be there, none beyond the keep radius.
+			enter := p.sync.mouthViewR + a.mouthRadius()
+			keep := enter + mouthViewHysteresis
+			got := map[uint32]decodedMouth{}
 			for _, dm := range snap.mouths {
-				mw, ok := want[dm.id]
-				if !ok || dm.x != mw.x || dm.y != mw.y || dm.state != mw.state || dm.chew != mw.chew {
-					t.Fatalf("tick %d: decoded mouth %+v, server %+v (known %v)", a.tick, dm, mw, ok)
+				got[dm.id] = dm
+			}
+			for _, mw := range a.mouthWire {
+				d := math.Sqrt(dist2(mw.mouth.Pos, p.sync.mouthCenter))
+				dm, ok := got[mw.mouth.ID]
+				if d <= enter && !ok {
+					t.Fatalf("tick %d: mouth %d at %.0f (enter %.0f) not sent", a.tick, mw.mouth.ID, d, enter)
 				}
+				if ok && d > keep {
+					t.Fatalf("tick %d: mouth %d at %.0f sent beyond keep radius %.0f", a.tick, mw.mouth.ID, d, keep)
+				}
+				if ok && (dm.x != mw.x || dm.y != mw.y || dm.state != mw.state || dm.chew != mw.chew) {
+					t.Fatalf("tick %d: decoded mouth %+v, server %+v", a.tick, dm, mw)
+				}
+				if ok {
+					delete(got, mw.mouth.ID)
+				}
+			}
+			if len(got) != 0 {
+				t.Fatalf("tick %d: decoded mouths not on the server: %v", a.tick, got)
 			}
 			compared++
 		}

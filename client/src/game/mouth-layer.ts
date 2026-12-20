@@ -2,6 +2,7 @@ import { Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js';
 import type { MouthState, Point, Welcome } from '../net/protocol';
 import { snakeRadius } from '../net/constants';
 import {
+  MOUTH_APPEAR_MS,
   mouthAppearScale,
   mouthDisappearFactor,
   mouthDisappearFinished,
@@ -158,11 +159,23 @@ export class MouthLayer {
     v.sprite = null;
   }
 
-  /** Applies the snapshot's expanded mouth table. */
-  apply(mouths: MouthState[], now: number): void {
+  /**
+   * Applies the snapshot's expanded mouth table. The server sends only the
+   * mouths near this player: `leftView` lists those that went out of view
+   * (dropped without the disappear animation and sound), and a mouth flagged
+   * `entered` came into view mid-phase (shown as is, without appearing).
+   * Anything else missing from the table was really removed.
+   */
+  apply(mouths: MouthState[], now: number, leftView: readonly number[] = []): void {
     const initialSync = !this.synced;
     this.synced = true;
     const gen = ++this.generation;
+    for (const id of leftView) {
+      const v = this.visuals.get(id);
+      if (!v) continue;
+      this.destroySprite(v);
+      this.visuals.delete(id);
+    }
     for (const m of mouths) {
       let v = this.visuals.get(m.id);
       if (!v) {
@@ -175,7 +188,8 @@ export class MouthLayer {
           y: m.y,
           warning: m.warning,
           warnStartMs,
-          appearStartMs: m.warning ? warnStartMs : now,
+          // An active mouth that only came into view is already full size.
+          appearStartMs: m.warning ? warnStartMs : m.entered ? now - MOUTH_APPEAR_MS : now,
           disappearing: false,
           disappearStartMs: 0,
           chewSeq: m.chewSeq,
@@ -189,7 +203,7 @@ export class MouthLayer {
         this.visuals.set(m.id, v);
         if (!v.warning) {
           this.ensureSprite(v);
-          if (!initialSync) this.onSound?.(v.x, v.y, 'appear');
+          if (!initialSync && !m.entered) this.onSound?.(v.x, v.y, 'appear');
         }
         continue;
       }

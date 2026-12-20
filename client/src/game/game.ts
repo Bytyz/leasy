@@ -475,7 +475,7 @@ export class Game {
     this.stopSnapshotRemaining = snapshot.stopRemaining;
     this.stopSnapshotCooldown = snapshot.stopCooldown;
     this.stopSnapshotAt = now;
-    this.mouths.apply(snapshot.mouths, now);
+    this.mouths.apply(snapshot.mouths, now, snapshot.mouthsLeftView);
     const gen = ++this.snapshotGen;
     const selfSnap = snapshot.snakes.find((s) => s.self || s.id === this.playerId) ?? null;
 
