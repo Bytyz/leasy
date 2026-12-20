@@ -31,6 +31,82 @@ func TestHeadSectorIs120DegreesTowardEyes(t *testing.T) {
 	}
 }
 
+func TestHeadOnHeavierAlwaysWins(t *testing.T) {
+	cases := []struct {
+		name             string
+		leftMass         float64
+		rightMass        float64
+		wantLeftSurvivor bool
+	}{
+		{name: "left much heavier", leftMass: 500, rightMass: 30, wantLeftSurvivor: true},
+		{name: "right much heavier", leftMass: 30, rightMass: 500, wantLeftSurvivor: false},
+		{name: "right slightly heavier", leftMass: 40, rightMass: 60, wantLeftSurvivor: false},
+		{name: "left slightly heavier", leftMass: 60, rightMass: 40, wantLeftSurvivor: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for seed := int64(1); seed <= 20; seed++ {
+				cfg := testConfig()
+				cfg.Seed = seed
+				a := NewArena(cfg, nil)
+				left := a.newSnake(1, "left", 0, false, Vec2{X: -5, Y: 0}, 0, tc.leftMass)
+				right := a.newSnake(2, "right", 0, false, Vec2{X: 5, Y: 0}, math.Pi, tc.rightMass)
+				left.ProtectUntil, right.ProtectUntil = 0, 0
+				a.snakes = map[uint32]*Snake{1: left, 2: right}
+				a.players = map[uint32]*Player{}
+				a.bots = map[uint32]*Bot{}
+				a.tick = 1
+				a.rebuildOrder()
+				a.segGrid.reset()
+				a.indexSnake(left)
+				a.indexSnake(right)
+				clear(a.deaths)
+				a.detectCollisions()
+				a.applyDeaths()
+				leftAlive, rightAlive := a.snakes[1] != nil, a.snakes[2] != nil
+				if leftAlive == rightAlive {
+					t.Fatalf("seed %d: alive left=%v right=%v, want exactly the heavier snake", seed, leftAlive, rightAlive)
+				}
+				if leftAlive != tc.wantLeftSurvivor {
+					t.Fatalf("seed %d: leftAlive=%v, want %v (mass %.0f vs %.0f)", seed, leftAlive, tc.wantLeftSurvivor, tc.leftMass, tc.rightMass)
+				}
+			}
+		})
+	}
+}
+
+func TestBodyOverlapAloneDoesNotKill(t *testing.T) {
+	cfg := testConfig()
+	a := NewArena(cfg, nil)
+	// Two horizontal bodies overlap between x=100..400 with a vertical gap
+	// well below two collision radii, while both heads point away from the
+	// overlap and never touch the other's body with their head sector.
+	left := a.newSnake(1, "left", 0, false, Vec2{X: 0, Y: 0}, math.Pi, 30)
+	left.Head = Vec2{X: 0, Y: 0}
+	left.Segments = []Vec2{{X: 0, Y: 0}, {X: 150, Y: 0}, {X: 300, Y: 0}, {X: 400, Y: 0}}
+	right := a.newSnake(2, "right", 0, false, Vec2{X: 500, Y: 15}, 0, 30)
+	right.Head = Vec2{X: 500, Y: 15}
+	right.Segments = []Vec2{{X: 500, Y: 15}, {X: 400, Y: 15}, {X: 250, Y: 15}, {X: 100, Y: 15}}
+	left.ProtectUntil, right.ProtectUntil = 0, 0
+	r := radiusForMass(cfg, 30) * snakeCollisionScale
+	if gap := 15.0; gap >= 2*r {
+		t.Fatalf("test setup: body spines gap %.2f must be < 2r=%.2f to overlap", gap, 2*r)
+	}
+	a.snakes = map[uint32]*Snake{1: left, 2: right}
+	a.players = map[uint32]*Player{}
+	a.bots = map[uint32]*Bot{}
+	a.tick = 1
+	a.rebuildOrder()
+	a.segGrid.reset()
+	a.indexSnake(left)
+	a.indexSnake(right)
+	clear(a.deaths)
+	a.detectCollisions()
+	if len(a.deaths) != 0 {
+		t.Fatalf("body-body overlap killed snakes: %v", a.deaths)
+	}
+}
+
 func TestNoseSectorsTouchAtArcTips(t *testing.T) {
 	const r = 10.0
 	// Two 120° sectors facing each other along X: their forward arc tips
@@ -134,8 +210,9 @@ func TestDeep120HeadOnLeftSnakeAlwaysWins(t *testing.T) {
 			if deathDX <= 0 {
 				t.Fatalf("left snake is not left of right snake at contact: dx=%.3f", deathDX)
 			}
-			if math.Abs(deathY-(-760)) > 60 {
-				t.Fatalf("contact Y = %.1f, want around -760 at ~7.6 s", deathY)
+			wantY := startY - 6*math.Cos(math.Pi/180)*float64(deathTick)
+			if math.Abs(deathY-wantY) > 1 {
+				t.Fatalf("contact Y = %.1f, want around %.1f at tick %d", deathY, wantY, deathTick)
 			}
 		})
 	}

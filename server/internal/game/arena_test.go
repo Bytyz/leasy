@@ -338,30 +338,6 @@ func TestLength900GrowsFromOwnBoostCrumbs(t *testing.T) {
 	}
 }
 
-func TestHeadOnWinChanceByMassRatio(t *testing.T) {
-	cases := []struct {
-		name       string
-		firstMass  float64
-		secondMass float64
-		want       float64
-	}{
-		{name: "equal", firstMass: 30, secondMass: 30, want: 0.5},
-		{name: "up to x5 is even", firstMass: 150, secondMass: 30, want: 0.5},
-		{name: "x20 gives 2:1", firstMass: 600, secondMass: 30, want: 2.0 / 3.0},
-		{name: "x50 gives 3:1", firstMass: 1500, secondMass: 30, want: 0.75},
-		{name: "above x50 capped at 3:1", firstMass: 3000, secondMass: 30, want: 0.75},
-		{name: "reverse x20", firstMass: 30, secondMass: 600, want: 1.0 / 3.0},
-		{name: "between x5 and x20", firstMass: 375, secondMass: 30, want: 0.5 + (2.0/3.0-0.5)*0.5},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := headOnWinChance(tc.firstMass, tc.secondMass); math.Abs(got-tc.want) > 1e-9 {
-				t.Fatalf("headOnWinChance(%v, %v) = %v, want %v", tc.firstMass, tc.secondMass, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestHeadCollisionsOnlyCountInFrontHalf(t *testing.T) {
 	newPair := func(sHead, oHead Vec2, sAngle, oAngle float64, oSegments []Vec2) (*Arena, *Snake, *Snake) {
 		a := NewArena(testConfig(), nil)
@@ -384,7 +360,7 @@ func TestHeadCollisionsOnlyCountInFrontHalf(t *testing.T) {
 
 	t.Run("body behind the head diameter does not collide", func(t *testing.T) {
 		oHead := Vec2{X: -500, Y: 300}
-		a, _, _ := newPair(Vec2{}, oHead, 0, 0, []Vec2{oHead, {X: -10, Y: 0}})
+		a, _, _ := newPair(Vec2{}, oHead, 0, 0, []Vec2{oHead, {X: -25, Y: 0}})
 		a.detectCollisions()
 		if killer, dead := a.deaths[1]; dead {
 			t.Fatalf("snake died from a rear head touch, killer=%d", killer)
@@ -401,8 +377,10 @@ func TestHeadCollisionsOnlyCountInFrontHalf(t *testing.T) {
 	})
 
 	t.Run("non-mutual head contact kills only the hitting snake", func(t *testing.T) {
-		// Both face +x, so only snake 1's front half sees snake 2's head.
-		a, _, _ := newPair(Vec2{}, Vec2{X: 10, Y: 0}, 0, 0, nil)
+		// Both face +x. At distance 12 the 120° sectors do not reach each
+		// other (radius ~10.2), but snake 1's nose still touches snake 2's
+		// head disk, so only snake 1 crashes.
+		a, _, _ := newPair(Vec2{}, Vec2{X: 12, Y: 0}, 0, 0, nil)
 		a.detectCollisions()
 		if killer, dead := a.deaths[1]; !dead || killer != 2 {
 			t.Fatalf("hitting snake death = %d (dead=%v), want killer 2", killer, dead)

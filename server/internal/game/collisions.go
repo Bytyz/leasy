@@ -170,8 +170,7 @@ func (a *Arena) detectCollisions() {
 				}
 			}
 		}
-		// Visit clusters in ID order: duels draw from the arena RNG, so map
-		// iteration order would make seeded runs irreproducible.
+		// Visit clusters in ID order for reproducible seeded runs.
 		c.starts = c.starts[:0]
 		for id := range c.adj {
 			c.starts = append(c.starts, id)
@@ -199,10 +198,9 @@ func (a *Arena) detectCollisions() {
 			if len(c.members) < 2 {
 				continue
 			}
-			// Resolve the head-on cluster with mass-dependent odds. Sort
-			// heaviest first (ID as a stable order for equal mass), then run
-			// pairwise duels: the current candidate survives with the odds
-			// given by headOnWinChance, otherwise the challenger advances.
+			// Resolve the head-on cluster deterministically: the heaviest
+			// snake wins without any chance. Equal mass is broken by the
+			// leftmost head (smaller X), then by the lower ID.
 			slices.SortFunc(c.members, func(x, y uint32) int {
 				sx, sy := a.snakes[x], a.snakes[y]
 				switch {
@@ -216,6 +214,10 @@ func (a *Arena) detectCollisions() {
 					return -1
 				case sx.Mass < sy.Mass:
 					return 1
+				case sx.Head.X < sy.Head.X:
+					return -1
+				case sx.Head.X > sy.Head.X:
+					return 1
 				case x < y:
 					return -1
 				case x > y:
@@ -225,27 +227,9 @@ func (a *Arena) detectCollisions() {
 			})
 			var w *Snake
 			for _, id := range c.members {
-				s := a.snakes[id]
-				if s == nil {
-					continue
-				}
-				if w == nil {
+				if s := a.snakes[id]; s != nil {
 					w = s
-					continue
-				}
-				// Equal mass: deterministic geometric tie-break — the snake
-				// further left (smaller head X) survives, with a lower ID
-				// breaking an exact vertical tie. Unequal mass keeps the mass
-				// odds. This makes mirrored head-on meetings always end the
-				// same way (the left snake wins).
-				if w.Mass == s.Mass {
-					if s.Head.X < w.Head.X || (s.Head.X == w.Head.X && s.ID < w.ID) {
-						w = s
-					}
-					continue
-				}
-				if a.rng.Float64() >= headOnWinChance(w.Mass, s.Mass) {
-					w = s
+					break
 				}
 			}
 			if w == nil {
@@ -288,53 +272,6 @@ func (a *Arena) detectCollisions() {
 			}
 		}
 	}
-}
-
-// headOnWinChance returns the probability that the first snake wins a head-on
-// collision against the second one. Odds depend on the mass ratio:
-//
-//	ratio <= 5   -> 1:1 (50%)
-//	ratio 20     -> 2:1 (66.7%)
-//	ratio >= 50  -> 3:1 (75%)
-//
-// Between the anchor points the chance changes linearly; below x5 and above
-// x50 it is clamped to 1:1 and 3:1 respectively.
-func headOnWinChance(firstMass, secondMass float64) float64 {
-	if firstMass <= 0 && secondMass <= 0 {
-		return 0.5
-	}
-	if firstMass <= 0 {
-		return 0
-	}
-	if secondMass <= 0 {
-		return 1
-	}
-	if firstMass == secondMass {
-		return 0.5
-	}
-	firstStronger := firstMass > secondMass
-	stronger, weaker := firstMass, secondMass
-	if !firstStronger {
-		stronger, weaker = secondMass, firstMass
-	}
-	ratio := stronger / weaker
-	p := 0.5
-	switch {
-	case ratio <= 5:
-		p = 0.5
-	case ratio < 20:
-		t := (ratio - 5) / (20 - 5)
-		p = 0.5 + (2.0/3.0-0.5)*t
-	case ratio < 50:
-		t := (ratio - 20) / (50 - 20)
-		p = 2.0/3.0 + (3.0/4.0-2.0/3.0)*t
-	default:
-		p = 0.75
-	}
-	if firstStronger {
-		return p
-	}
-	return 1 - p
 }
 
 // trackBestRanks records the best leaderboard position each snake reached.

@@ -10,7 +10,7 @@ import "math"
 // head circle: it is a 120° sector pointing toward the eyes (heading ±60°).
 const (
 	// snakeCollisionScale scales the drawn body radius down for collision.
-	snakeCollisionScale = 0.6
+	snakeCollisionScale = 0.8
 	// headSectorHalfAngle is half of the 120° eye-facing head sector.
 	headSectorHalfAngle = math.Pi / 3
 	// noseArcSteps approximates the sector's circular arc for nose-vs-nose
