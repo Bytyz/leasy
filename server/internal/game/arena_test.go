@@ -377,10 +377,11 @@ func TestHeadCollisionsOnlyCountInFrontHalf(t *testing.T) {
 	})
 
 	t.Run("non-mutual head contact kills only the hitting snake", func(t *testing.T) {
-		// Both face +x. At distance 12 the 120° sectors do not reach each
-		// other (radius ~10.2), but snake 1's nose still touches snake 2's
-		// head disk, so only snake 1 crashes.
-		a, _, _ := newPair(Vec2{}, Vec2{X: 12, Y: 0}, 0, 0, nil)
+		// Both face +x. At distance 18 the 120° sectors do not reach each
+		// other, and the visible overlap (7.5) is below the 10-unit cap, but
+		// snake 1's scaled nose still touches snake 2's head disk, so only
+		// snake 1 crashes.
+		a, _, _ := newPair(Vec2{}, Vec2{X: 18, Y: 0}, 0, 0, nil)
 		a.detectCollisions()
 		if killer, dead := a.deaths[1]; !dead || killer != 2 {
 			t.Fatalf("hitting snake death = %d (dead=%v), want killer 2", killer, dead)

@@ -90,8 +90,11 @@ func (a *Arena) detectCollisions() {
 		}
 		fullR := a.radiusOf(s)
 		headR := fullR * snakeCollisionScale
+		coverR := coverSectorRadius(fullR)
 		dirX, dirY := math.Cos(s.Angle), math.Sin(s.Angle)
-		items := a.segGrid.query(s.Head.X, s.Head.Y, headR+maxBodyRadius*snakeCollisionScale+4, a.segScratch)
+		queryR := math.Max(headR+maxBodyRadius*snakeCollisionScale,
+			fullR+maxBodyRadius-maxVisibleOverlap) + 4
+		items := a.segGrid.query(s.Head.X, s.Head.Y, queryR, a.segScratch)
 		a.segScratch = items[:0]
 		for i := range items {
 			e := &items[i]
@@ -102,23 +105,49 @@ func (a *Arena) detectCollisions() {
 			if other == nil || a.tick < other.ProtectUntil {
 				continue
 			}
-			otherR := a.radiusOf(other) * snakeCollisionScale
+			otherFullR := a.radiusOf(other)
+			otherR := otherFullR * snakeCollisionScale
+			// Visible overlap of the drawn shapes for this entry (e.Dist is
+			// the distance from our head centre to the other's head or segment
+			// spine). The visual-overlap guard registers a hit no later than
+			// this reaching maxVisibleOverlap.
+			visualOverlap := fullR + otherFullR - e.Dist
 			if e.Head {
 				// Two heads collide as heads only where their 120° eye-facing
 				// sectors touch. The rest of a head's circle is its body: a
 				// nose sector running into it kills only the hitting snake.
-				if e.Dist <= headR+otherR {
-					otherDirX, otherDirY := math.Cos(other.Angle), math.Sin(other.Angle)
-					if noseSectorsOverlap(s.Head.X, s.Head.Y, dirX, dirY, headR,
+				otherDirX, otherDirY := math.Cos(other.Angle), math.Sin(other.Angle)
+				headCollision := false
+				headCollisionDepth := 0.0
+				if e.Dist <= headR+otherR &&
+					noseSectorsOverlap(s.Head.X, s.Head.Y, dirX, dirY, headR,
 						other.Head.X, other.Head.Y, otherDirX, otherDirY, otherR) {
-						c.headEdges[s.ID] = append(c.headEdges[s.ID], headHit{id: e.SnakeID, depth: headR + otherR - e.Dist})
+					headCollision = true
+					headCollisionDepth = headR + otherR - e.Dist
+				}
+				if !headCollision && visualOverlap >= maxVisibleOverlap {
+					otherCoverR := coverSectorRadius(otherFullR)
+					if noseSectorsOverlap(s.Head.X, s.Head.Y, dirX, dirY, coverR,
+						other.Head.X, other.Head.Y, otherDirX, otherDirY, otherCoverR) {
+						headCollision = true
+						headCollisionDepth = visualOverlap - maxVisibleOverlap + 1e-6
 					}
 				}
-				depth := otherR - pointSectorDistance(other.Head.X, other.Head.Y, s.Head.X, s.Head.Y, dirX, dirY, headR)
-				if depth > 0 {
-					if h, ok := c.bodyHit[s.ID]; !ok || depth > h.depth ||
-						(depth == h.depth && e.SnakeID < h.killer) {
-						c.bodyHit[s.ID] = bodyHit{killer: e.SnakeID, depth: depth}
+				if headCollision {
+					c.headEdges[s.ID] = append(c.headEdges[s.ID], headHit{id: e.SnakeID, depth: headCollisionDepth})
+				}
+				// The rest of the other head's circle is its body.
+				bodyDepth := otherR - pointSectorDistance(other.Head.X, other.Head.Y, s.Head.X, s.Head.Y, dirX, dirY, headR)
+				if visualOverlap >= maxVisibleOverlap {
+					coverDist := pointSectorDistance(other.Head.X, other.Head.Y, s.Head.X, s.Head.Y, dirX, dirY, coverR)
+					if coverDist <= otherFullR && visualOverlap > bodyDepth {
+						bodyDepth = visualOverlap - maxVisibleOverlap + 1e-6
+					}
+				}
+				if bodyDepth > 0 {
+					if h, ok := c.bodyHit[s.ID]; !ok || bodyDepth > h.depth ||
+						(bodyDepth == h.depth && e.SnakeID < h.killer) {
+						c.bodyHit[s.ID] = bodyHit{killer: e.SnakeID, depth: bodyDepth}
 					}
 				}
 				continue
@@ -126,7 +155,14 @@ func (a *Arena) detectCollisions() {
 			// Body segments are capsules with the scaled collision radius;
 			// the head sector must actually reach the capsule, not merely
 			// point toward it.
-			depth := otherR - sectorSegmentDistance(s.Head.X, s.Head.Y, dirX, dirY, headR, e.X1, e.Y1, e.X2, e.Y2)
+			segDist := sectorSegmentDistance(s.Head.X, s.Head.Y, dirX, dirY, headR, e.X1, e.Y1, e.X2, e.Y2)
+			depth := otherR - segDist
+			if depth <= 0 && visualOverlap >= maxVisibleOverlap {
+				coverDist := sectorSegmentDistance(s.Head.X, s.Head.Y, dirX, dirY, coverR, e.X1, e.Y1, e.X2, e.Y2)
+				if coverDist <= otherFullR {
+					depth = visualOverlap - maxVisibleOverlap + 1e-6
+				}
+			}
 			if depth <= 0 {
 				continue
 			}

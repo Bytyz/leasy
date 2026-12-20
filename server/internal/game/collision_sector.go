@@ -11,6 +11,11 @@ import "math"
 const (
 	// snakeCollisionScale scales the drawn body radius down for collision.
 	snakeCollisionScale = 0.8
+	// maxVisibleOverlap caps how far the drawn shapes may enter each other
+	// before a hit is registered. The scaled hitbox normally requires less
+	// overlap; for large or grazing contacts the visual-overlap guard fires
+	// earlier so the visible penetration never exceeds this many world units.
+	maxVisibleOverlap = 10.0
 	// headSectorHalfAngle is half of the 120° eye-facing head sector.
 	headSectorHalfAngle = math.Pi / 3
 	// noseArcSteps approximates the sector's circular arc for nose-vs-nose
@@ -204,6 +209,18 @@ func satAxesOverlap(a, b *[nosePolyVerts]Vec2) bool {
 		}
 	}
 	return true
+}
+
+// coverSectorRadius returns the 120° sector radius used by the visual-overlap
+// guard. It only fires once the drawn shapes overlap by maxVisibleOverlap; the
+// radius is chosen so a 120° sector still reaches the contact at that depth
+// even for the widest grazing geometry, including the largest snakes.
+func coverSectorRadius(r float64) float64 {
+	cover := (r - maxVisibleOverlap/2) / sin60
+	if cover < r {
+		return r
+	}
+	return cover
 }
 
 // noseSectorsOverlap reports whether two 120° eye-facing head sectors
