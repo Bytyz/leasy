@@ -999,8 +999,8 @@ func TestCakeAndPoopPickupScoreDelta(t *testing.T) {
 		want int32
 	}{
 		{OrbTypeCake, 30, 300},
-		{OrbTypeCake, 4950, 500},
-		{OrbTypeCake, 5000, 0},
+		{OrbTypeCake, 4950, 1000},
+		{OrbTypeCake, 5000, 1000},
 		{OrbTypePoop, 30, -100},
 		{OrbTypePoop, 600, -1000},
 		{OrbTypePoop, 20, 0},

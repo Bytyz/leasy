@@ -20,7 +20,8 @@ const (
 	OrbTypeZoom
 	// OrbTypeMagnet pulls/eats nearby food within orbMagnetRadius for 10s.
 	OrbTypeMagnet
-	// OrbTypeCake doubles the snake mass, adding at most 1000 length.
+	// OrbTypeCake doubles the snake mass, adding at most 1000 length; gain
+	// clipped by the size cap is banked in the score.
 	OrbTypeCake
 	// OrbTypePoop halves the snake mass, removing at most 1000 length and
 	// never dropping below 20 mass.

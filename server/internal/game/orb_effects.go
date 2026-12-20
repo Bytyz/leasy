@@ -174,21 +174,30 @@ func (a *Arena) applyOrbMagnet(s *Snake) {
 }
 
 // applyOrbCake doubles the snake's HUD length but adds at most 1000 length
-// (100 mass), never exceeding maxSnakeMass: new mass = min(max, mass + min(mass, 100)).
+// (100 mass). The size cap only limits mass: if part or all of the gain does
+// not fit under maxSnakeMass, the clipped mass is banked and still adds to the
+// score (+1000 for a snake of 100+ mass, even at the size cap).
 func (a *Arena) applyOrbCake(s *Snake) {
-	if s == nil || s.Mass >= maxSnakeMass {
+	if s == nil {
 		return
 	}
 	gain := s.Mass
 	if maxGain := orbCakeMaxGainLength / 10.0; gain > maxGain {
 		gain = maxGain
 	}
-	if remaining := maxSnakeMass - s.Mass; gain > remaining {
-		gain = remaining
+	if gain <= 0 {
+		return
 	}
-	if gain > 0 {
+	remaining := maxSnakeMass - s.Mass
+	if remaining < 0 {
+		remaining = 0
+	}
+	if gain <= remaining {
 		s.Mass += gain
+		return
 	}
+	s.Mass = maxSnakeMass
+	s.bankedMass += gain - remaining
 }
 
 // applyOrbPoop halves the snake's HUD length but removes at most 1000 length
