@@ -338,11 +338,11 @@ func botMouthAvoidChance(d BotDifficulty) float64 {
 	case BotSuper:
 		return 1
 	case BotPro:
-		return 0.7
+		return 0.9
 	case BotSmart:
-		return 0.55
+		return 0.75
 	default:
-		return 0.35
+		return 0.5
 	}
 }
 

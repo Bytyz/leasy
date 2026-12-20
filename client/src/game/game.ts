@@ -263,9 +263,10 @@ export class Game {
       this.backdrop.background,
       this.backdrop.decor,
       this.backdrop.hazard,
-      this.mouths.container,
       this.food.container,
       this.food.glintContainer,
+      // Ground mouths sit above food but under every snake body.
+      this.mouths.container,
       this.snakeLayer,
       this.fx.container,
       this.backdrop.border,
