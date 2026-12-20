@@ -13,8 +13,10 @@ export function radarSweepAngle(now: number): number {
 export class ArenaBackdrop {
   /** Depth bands and resize ticks, below everything else. */
   readonly background = new Graphics();
-  /** Radar linework and sweep, masked to the playable circle. */
+  /** Radar linework and sweep, clipped to the full map extent. */
   readonly decor = new Container();
+  /** Semi-transparent red tint outside the playable zone (radar shows through). */
+  readonly hazard = new Graphics();
   /** Playable-circle border, drawn above snakes and effects. */
   readonly border = new Graphics();
   private readonly radar = new Graphics();
@@ -74,7 +76,17 @@ export class ArenaBackdrop {
     }
     g.stroke({ width: 2, color: 0x8bf2ec, alpha: 0.16 });
 
-    this.radarMask.clear().circle(0, 0, radius).fill(0xffffff);
+    // Keep the radar map visible beyond the playable-zone border; the red
+    // hazard tint is drawn as an annulus on top of it, below the snakes.
+    this.radarMask.clear().circle(0, 0, this.radarRadius).fill(0xffffff);
+    this.hazard.clear();
+    if (this.radarRadius > radius) {
+      this.hazard
+        .circle(0, 0, this.radarRadius)
+        .fill({ color: 0xff2646, alpha: 0.16 })
+        .circle(0, 0, radius)
+        .cut();
+    }
   }
 
   private buildSweep(radius: number): void {

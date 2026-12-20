@@ -257,6 +257,7 @@ export class Game {
     this.world.addChild(
       this.backdrop.background,
       this.backdrop.decor,
+      this.backdrop.hazard,
       this.food.container,
       this.food.glintContainer,
       this.snakeLayer,
