@@ -191,17 +191,25 @@ type Arena struct {
 	foodPosBits      uint8   // low coordinate bits of grouped food adds
 	dueScratch       []*Player
 
-	foods            []*Food
-	foodByID         map[uint32]*Food
-	foodGrid         *foodGrid
-	segGrid          *segGrid
-	orbs             []*Orb
-	mouths           []*Mouth
-	deathCauses      map[uint32]uint8
-	nextOrbID        uint32
-	nextMouthID      uint32
-	mouthWire        []mouthWire
-	mouthWireTick    uint64
+	foods         []*Food
+	foodByID      map[uint32]*Food
+	foodGrid      *foodGrid
+	segGrid       *segGrid
+	orbs          []*Orb
+	mouths        []*Mouth
+	deathCauses   map[uint32]uint8
+	nextOrbID     uint32
+	nextMouthID   uint32
+	mouthWire     []mouthWire
+	mouthWireTick uint64
+	// Global mouth wire slots (see prepareMouthWire): owner, last prepared
+	// state and the batch stamp of each slot. mouthGen changes whenever a
+	// slot's wire state changes; viewers synced at it skip the mouth diff.
+	mouthOwners      []*Mouth
+	mouthSlots       []mouthSlot
+	mouthSeen        []uint64
+	mouthStamp       uint64
+	mouthGen         uint64
 	orbSegScratch    []segEntry
 	mouthSegScratch  []segEntry
 	bombVictims      map[uint32]bool

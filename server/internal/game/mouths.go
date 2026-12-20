@@ -2,6 +2,7 @@ package game
 
 import (
 	"math"
+	"slices"
 
 	"leasy/server/internal/protocol"
 )
@@ -15,6 +16,10 @@ type Mouth struct {
 	State   uint8
 	Until   uint64
 	ChewSeq uint8
+
+	// Wire slot, assigned by prepareMouthWire.
+	slot   int
+	slotOK bool
 }
 
 // Ground mouths are stationary enemies. Each one marks its future spot with
@@ -100,33 +105,36 @@ func (a *Arena) newMouthWarning() *Mouth {
 // updateMouths keeps the mouth count at ceil(live snakes / 10), advances
 // warning ripples to active mouths, retires expired mouths at a new spot,
 // and relocates any mouth that falls outside a shrinking arena.
+//
+// When there are more mouths than the target, pending warnings (not yet
+// dangerous) are dropped at once, newest first; an active mouth is never cut
+// off mid-life: it finishes its life and is then retired without a
+// replacement. (Truncating the slice used to delete whichever mouth was
+// last, active or not.)
 func (a *Arena) updateMouths() {
 	target := a.targetMouthCount()
-	radius := a.mouthRadius()
-	for len(a.mouths) > target {
-		a.mouths = a.mouths[:len(a.mouths)-1]
-	}
-	for i, m := range a.mouths {
-		if m == nil {
-			a.mouths[i] = a.newMouthWarning()
-			continue
+	limit := a.arenaRadius - a.mouthRadius()
+	limit2 := limit * limit
+	for i := len(a.mouths) - 1; i >= 0 && len(a.mouths) > target; i-- {
+		if a.mouths[i].State == mouthStateWarning {
+			a.mouths = slices.Delete(a.mouths, i, i+1)
 		}
-		outside := math.Hypot(m.Pos.X, m.Pos.Y) > a.arenaRadius-radius
-		if m.State == mouthStateWarning {
-			if outside {
-				a.mouths[i] = a.newMouthWarning()
+	}
+	for i := 0; i < len(a.mouths); {
+		m := a.mouths[i]
+		outside := limit < 0 || m.Pos.X*m.Pos.X+m.Pos.Y*m.Pos.Y > limit2
+		if outside || (m.State == mouthStateActive && a.tick >= m.Until) {
+			if len(a.mouths) > target {
+				a.mouths = slices.Delete(a.mouths, i, i+1)
 				continue
 			}
-			if a.tick >= m.Until {
-				m.State = mouthStateActive
-				life := mouthLifeMinSeconds + a.rng.Intn(mouthLifeMaxSeconds-mouthLifeMinSeconds+1)
-				m.Until = a.tick + uint64(a.cfg.TickRate*life)
-			}
-			continue
-		}
-		if outside || a.tick >= m.Until {
 			a.mouths[i] = a.newMouthWarning()
+		} else if m.State == mouthStateWarning && a.tick >= m.Until {
+			m.State = mouthStateActive
+			life := mouthLifeMinSeconds + a.rng.Intn(mouthLifeMaxSeconds-mouthLifeMinSeconds+1)
+			m.Until = a.tick + uint64(a.cfg.TickRate*life)
 		}
+		i++
 	}
 	for len(a.mouths) < target {
 		a.mouths = append(a.mouths, a.newMouthWarning())
@@ -173,28 +181,82 @@ func (a *Arena) detectMouthHits() {
 }
 
 // prepareMouthWire snapshots the mouth state once per snapshot batch, shared
-// by all snapshot workers.
+// by all snapshot workers, and keeps the global slot table: every mouth owns
+// one wire slot for its whole life, the same for every viewer (a freed slot
+// is reused by the next new mouth, lowest first).
+//
+// mouthGen changes whenever anything a viewer would be sent changed since
+// the last batch (a slot freed or taken, a position, phase or chew).
+// Viewers synced at the current generation skip the mouth diff entirely.
 func (a *Arena) prepareMouthWire() {
+	a.mouthStamp++
+	stamp := a.mouthStamp
+	changed := a.mouthGen == 0
+	// Mouths that still own their slot keep it.
+	for _, m := range a.mouths {
+		if m != nil && m.slotOK && m.slot < len(a.mouthOwners) && a.mouthOwners[m.slot] == m {
+			a.mouthSeen[m.slot] = stamp
+		}
+	}
+	// Free the slots of mouths that are gone.
+	for si, owner := range a.mouthOwners {
+		if owner != nil && a.mouthSeen[si] != stamp {
+			owner.slotOK = false
+			a.mouthOwners[si] = nil
+			a.mouthSlots[si].used = false
+			changed = true
+		}
+	}
 	w := a.mouthWire[:0]
 	radius := a.quantRadius()
 	for _, m := range a.mouths {
 		if m == nil {
 			continue
 		}
+		if !m.slotOK || m.slot >= len(a.mouthOwners) || a.mouthOwners[m.slot] != m {
+			m.slot = a.allocMouthSlot(m)
+			m.slotOK = true
+			a.mouthSeen[m.slot] = stamp
+		}
 		remain := 0
 		if m.Until > a.tick {
 			// Remaining time of the current phase (warning or active).
 			remain = int(m.Until - a.tick)
 		}
-		w = append(w, mouthWire{
+		mw := mouthWire{
 			mouth:  m,
+			slot:   m.slot,
 			x:      protocol.Quantize(m.Pos.X, radius),
 			y:      protocol.Quantize(m.Pos.Y, radius),
 			state:  m.State,
 			remain: uint32(remain),
 			chew:   m.ChewSeq,
-		})
+		}
+		sl := &a.mouthSlots[m.slot]
+		next := mouthSlot{id: m.ID, used: true, x: mw.x, y: mw.y, state: mw.state, chew: mw.chew}
+		if *sl != next {
+			*sl = next
+			changed = true
+		}
+		w = append(w, mw)
+	}
+	if changed {
+		a.mouthGen++
 	}
 	a.mouthWire = w
 	a.mouthWireTick = a.tick + 1
+}
+
+// allocMouthSlot gives m the lowest free wire slot.
+func (a *Arena) allocMouthSlot(m *Mouth) int {
+	for si, owner := range a.mouthOwners {
+		if owner == nil {
+			a.mouthOwners[si] = m
+			return si
+		}
+	}
+	a.mouthOwners = append(a.mouthOwners, m)
+	a.mouthSlots = append(a.mouthSlots, mouthSlot{})
+	a.mouthSeen = append(a.mouthSeen, 0)
+	return len(a.mouthOwners) - 1
 }

@@ -265,3 +265,115 @@ func TestMouthsOnlyKillDuringActivePhase(t *testing.T) {
 		t.Fatalf("warning mouth killed snake: deaths=%v", a.deaths)
 	}
 }
+
+// An active mouth is never cut off mid-life when the snake count drops: it
+// finishes its life and is retired without a replacement. Pending warnings
+// above the target are dropped at once.
+func TestActiveMouthFinishesLifeWhenCountDrops(t *testing.T) {
+	cfg := testConfig()
+	cfg.Bots = 20 // two mouths
+	a := NewArena(cfg, nil)
+	a.tick = 100
+	a.updateMouths()
+	if len(a.mouths) != 2 {
+		t.Fatalf("mouths = %d, want 2", len(a.mouths))
+	}
+	a.tick = a.mouths[0].Until
+	a.updateMouths()
+	first, second := a.mouths[0], a.mouths[1]
+	if first.State != mouthStateActive || second.State != mouthStateActive {
+		t.Fatal("mouths did not activate")
+	}
+	first.Until, second.Until = a.tick+100, a.tick+200
+
+	removed := 0
+	for id := range a.snakes {
+		a.removeSnake(id)
+		if removed++; removed == 10 {
+			break
+		}
+	}
+	a.updateMouths()
+	if len(a.mouths) != 2 || a.mouths[0] != first || a.mouths[1] != second {
+		t.Fatal("an active mouth was removed mid-life when the target dropped")
+	}
+	a.tick = first.Until
+	a.updateMouths()
+	if len(a.mouths) != 1 || a.mouths[0] != second {
+		t.Fatalf("expired excess mouth was not retired without replacement: %d mouths", len(a.mouths))
+	}
+	a.tick = second.Until
+	a.updateMouths()
+	if len(a.mouths) != 1 || a.mouths[0].ID == second.ID || a.mouths[0].State != mouthStateWarning {
+		t.Fatal("the last mouth was not relocated as a warning at the end of its life")
+	}
+
+	// A pending warning above the target goes at once.
+	a.mouths = append(a.mouths, a.newMouthWarning())
+	a.updateMouths()
+	if len(a.mouths) != 1 {
+		t.Fatalf("excess warning kept: %d mouths", len(a.mouths))
+	}
+}
+
+// The viewer's decoded mouth table matches the server after every snapshot
+// while mouths activate, relocate and chew, and unchanged batches keep the
+// same generation, so most snapshots skip the per-viewer mouth diff.
+func TestMouthSnapshotsMatchServerAndSkipUnchanged(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	cfg.Bots = 12 // two mouths with the player
+	cfg.ArenaRadius = 3000
+	a := NewArena(cfg, nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	dec, _ := decodeConn(t, cfg, conn.msgs)
+	seen := len(conn.msgs)
+	snaps, compared := 0, 0
+	gens := map[uint64]bool{}
+	for tick := 0; tick < 30*45; tick++ {
+		if s := a.snakes[1]; s != nil {
+			s.ProtectUntil = math.MaxUint64 // keep the viewer alive
+		}
+		if tick%200 == 150 && len(a.mouths) > 0 {
+			a.mouths[0].ChewSeq++ // as if it caught someone
+		}
+		a.step()
+		for ; seen < len(conn.msgs); seen++ {
+			m := conn.msgs[seen]
+			if m[0] != protocol.MsgSnapshot {
+				continue
+			}
+			snap, err := dec.decode(m)
+			if err != nil {
+				t.Fatalf("tick %d: %v", a.tick, err)
+			}
+			snaps++
+			gens[a.mouthGen] = true
+			if p.sync.mouthGen != a.mouthGen {
+				t.Fatalf("viewer mouth generation %d, arena %d", p.sync.mouthGen, a.mouthGen)
+			}
+			want := map[uint32]mouthWire{}
+			for _, mw := range a.mouthWire {
+				want[mw.mouth.ID] = mw
+			}
+			if len(snap.mouths) != len(want) {
+				t.Fatalf("tick %d: decoded %d mouths, server %d", a.tick, len(snap.mouths), len(want))
+			}
+			for _, dm := range snap.mouths {
+				mw, ok := want[dm.id]
+				if !ok || dm.x != mw.x || dm.y != mw.y || dm.state != mw.state || dm.chew != mw.chew {
+					t.Fatalf("tick %d: decoded mouth %+v, server %+v (known %v)", a.tick, dm, mw, ok)
+				}
+			}
+			compared++
+		}
+	}
+	if compared < 400 {
+		t.Fatalf("only %d snapshots compared", compared)
+	}
+	if len(gens)*3 > snaps {
+		t.Fatalf("mouth generation changed in %d of %d snapshots; expected most to skip", len(gens), snaps)
+	}
+	t.Logf("snapshots=%d mouth generations=%d", snaps, len(gens))
+}

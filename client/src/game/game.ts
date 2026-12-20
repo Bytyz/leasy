@@ -287,7 +287,8 @@ export class Game {
 
     this.food.init();
     this.orbs.init();
-    await this.mouths.init();
+    // Not awaited: the ~1 MB mouth sheet must not hold back the menu.
+    void this.mouths.init();
     this.emoteTextures = await loadEmoteTextures();
     this.ownEmote = this.createEmoteView();
     this.ownInvertIcon = this.createInvertIcon();
@@ -1136,7 +1137,7 @@ export class Game {
 
     this.food.animate(now, this.viewRect, this.predicted);
     this.orbs.animate(now, dt, this.playRadiusTarget, this.roundTripMs);
-    this.mouths.animate(now);
+    this.mouths.animate(now, this.viewRect);
     this.fx.draw(now);
     this.updateMinimap(now, false);
   }

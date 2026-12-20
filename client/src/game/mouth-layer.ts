@@ -7,7 +7,7 @@ import {
   mouthDisappearFinished,
   mouthIdleChewDelay,
 } from './mouth-animation';
-import { seed01 } from './util';
+import { seed01, type ViewRect } from './util';
 
 // Stationary ground mouths: warning ripples, a subtly swaying idle mouth, and
 // a fast chewing animation triggered when the server's chew sequence changes.
@@ -89,8 +89,17 @@ export class MouthLayer {
     this.container.addChild(this.warningGfx);
   }
 
+  /**
+   * Loads the chewing sprite sheet. The game does not wait for it (the sheet
+   * is ~1 MB): until it arrives active mouths are simply not drawn, and the
+   * ones already known get their sprite on the next frame.
+   */
   async init(): Promise<void> {
-    this.frames = await loadMouthFrames();
+    try {
+      this.frames = await loadMouthFrames();
+    } catch {
+      // No sheet: warnings still show, active mouths stay invisible.
+    }
   }
 
   setWelcome(welcome: Welcome): void {
@@ -204,9 +213,14 @@ export class MouthLayer {
     }
   }
 
-  /** Advances warning ripples, idle sway and chewing animations. */
-  animate(now: number): void {
+  /**
+   * Advances warning ripples, idle sway and chewing animations. Mouths
+   * outside `view` (the camera rect with its culling margin) keep their
+   * timers and sounds but are not drawn.
+   */
+  animate(now: number, view?: ViewRect): void {
     let drewWarning = false;
+    const pad = this.mouthRadius * 2;
     for (const [id, v] of this.visuals) {
       if (v.disappearing && mouthDisappearFinished(now, v.disappearStartMs)) {
         this.destroySprite(v);
@@ -215,7 +229,11 @@ export class MouthLayer {
       }
       const disappearFactor = v.disappearing ? mouthDisappearFactor(now, v.disappearStartMs) : 1;
       const lifeScale = mouthAppearScale(now, v.appearStartMs) * disappearFactor;
+      const onScreen =
+        !view ||
+        (v.x >= view.minX - pad && v.x <= view.maxX + pad && v.y >= view.minY - pad && v.y <= view.maxY + pad);
       if (v.warning) {
+        if (!onScreen) continue;
         if (!drewWarning) {
           this.warningGfx.clear();
           drewWarning = true;
@@ -223,6 +241,8 @@ export class MouthLayer {
         this.drawWarning(v, now, lifeScale);
         continue;
       }
+      // Mouths that turned active before the sprite sheet loaded.
+      if (!v.sprite && !v.disappearing) this.ensureSprite(v);
       const sprite = v.sprite;
       if (!sprite || this.frames.length === 0) continue;
       if (!v.disappearing && !v.idleChewDone && v.idleChewAtMs > 0 && now >= v.idleChewAtMs) {
@@ -235,6 +255,10 @@ export class MouthLayer {
           // Let an actual feeding chew finish first, then play the idle one.
           v.idleChewAtMs = v.chewStartMs + MOUTH_CHEW_MS;
         }
+      }
+      if (!onScreen) {
+        sprite.visible = false;
+        continue;
       }
       const baseScale = this.mouthRadius / MOUTH_TEXTURE_RADIUS;
       const t = now * 0.001;

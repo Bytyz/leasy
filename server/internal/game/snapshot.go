@@ -47,15 +47,14 @@ type orbSlot struct {
 	speed uint8
 }
 
-// mouthSlot is one entry of the viewer's mouth table (see writeMouths).
+// mouthSlot is one entry of a mouth table: the viewer's (what the client
+// was last sent) or the arena's (the last prepared wire state per slot).
 type mouthSlot struct {
-	id     uint32
-	used   bool
-	seen   uint32
-	x, y   uint16
-	state  uint8
-	remain uint32
-	chew   uint8
+	id    uint32
+	used  bool
+	x, y  uint16
+	state uint8
+	chew  uint8
 }
 
 type mouthChange struct {
@@ -67,19 +66,19 @@ type mouthChange struct {
 // v19 delta encoding is relative to. Reset whenever the client is told to
 // reset (first snapshot, or after a snapshot was dropped).
 type viewerSync struct {
-	valid      bool
-	tick       uint32
-	ack        uint32
-	playR8     int32 // play radius in 1/8 units
-	rank       uint16
-	total      uint16
-	real       uint16
-	orbTotal   uint16
-	orbs       []orbSlot
-	mouths     []mouthSlot
-	mouthIndex map[uint32]int
-	lbNames    map[uint16]uint32 // leaderboard names sent: net ID -> ident
-	slots      slotTable         // remote record slots (N15)
+	valid    bool
+	tick     uint32
+	ack      uint32
+	playR8   int32 // play radius in 1/8 units
+	rank     uint16
+	total    uint16
+	real     uint16
+	orbTotal uint16
+	orbs     []orbSlot
+	mouths   []mouthSlot
+	mouthGen uint64            // Arena.mouthGen the mouth table matches; 0 = never
+	lbNames  map[uint16]uint32 // leaderboard names sent: net ID -> ident
+	slots    slotTable         // remote record slots (N15)
 }
 
 // slotTable maps net IDs to the one-byte record slots of one viewer. A slot
@@ -142,6 +141,7 @@ type orbWire struct {
 // mouthWire is a mouth's quantized state, prepared once per snapshot batch.
 type mouthWire struct {
 	mouth  *Mouth
+	slot   int // the mouth's wire slot, the same for every viewer
 	x, y   uint16
 	state  uint8
 	remain uint32
@@ -373,7 +373,7 @@ func (a *Arena) resetViewer(p *Player, enc *snapEncoder) {
 	// The client drops its leaderboard name cache on reset too.
 	clear(sy.lbNames)
 	sy.mouths = sy.mouths[:0]
-	clear(sy.mouthIndex)
+	sy.mouthGen = 0
 	sy.valid = true
 }
 
