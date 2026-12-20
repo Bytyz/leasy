@@ -23,7 +23,6 @@ import type { ViewRect } from './util';
 
 export type BonusTimerKind = 'speed' | 'slow' | 'invis' | 'zoom' | 'antizoom' | 'invert' | 'magnet';
 const BONUS_TIMER_KINDS: readonly BonusTimerKind[] = ['speed', 'slow', 'invis', 'zoom', 'antizoom', 'invert', 'magnet'];
-const MOUTH_SOUND_RADIUS = 1000;
 
 export interface GameCallbacks {
   onScore(score: number, mass: number): void;
@@ -1256,13 +1255,24 @@ export class Game {
     this.backdrop.resize(next, this.welcome?.arenaRadius);
   }
 
+  /** True when at least part of the mouth's sprite is inside the camera view. */
+  private mouthOnScreen(x: number, y: number): boolean {
+    const zoom = Math.max(this.zoom, 0.01);
+    const halfW = this.app.screen.width / (2 * zoom);
+    const halfH = this.app.screen.height / (2 * zoom);
+    const r = this.mouths.radius;
+    return (
+      x + r >= this.cameraX - halfW &&
+      x - r <= this.cameraX + halfW &&
+      y + r >= this.cameraY - halfH &&
+      y - r <= this.cameraY + halfH
+    );
+  }
+
   private handleMouthSound(x: number, y: number, kind: MouthSoundKind): void {
     if (this.dead) return;
-    const dx = x - this.cameraX;
-    const dy = y - this.cameraY;
-    if (dx * dx + dy * dy <= MOUTH_SOUND_RADIUS * MOUTH_SOUND_RADIUS) {
-      this.callbacks.onMouthSound(kind);
-    }
+    if (!this.mouthOnScreen(x, y)) return;
+    this.callbacks.onMouthSound(kind);
   }
 
   /** Hides a remote's visuals without dropping its interpolation buffer. */
