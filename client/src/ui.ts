@@ -81,7 +81,7 @@ export class UI {
   private deathKicker = byId<HTMLDivElement>('death-kicker');
   private deathRank = byId<HTMLDivElement>('death-rank');
   private deathRecord = byId<HTMLDivElement>('death-record');
-  private toastEl = byId<HTMLDivElement>('toast');
+  private toastsEl = byId<HTMLDivElement>('toasts');
   private damageEl = byId<HTMLDivElement>('damage');
   private boostButton = byId<HTMLButtonElement>('boost-btn');
   private stopIndicator = byId<HTMLDivElement>('stop-indicator');
@@ -106,7 +106,6 @@ export class UI {
   private initialValueUntil = 0;
 
   private ready = false;
-  private toastTimer: number | null = null;
   private menuFadeTimer: number | null = null;
   private deathFadeTimer: number | null = null;
   private nameLimitTimer: number | null = null;
@@ -674,14 +673,24 @@ export class UI {
   }
 
   private showToast(message: string, kind: '' | 'info' | 'kill', duration: number): void {
-    this.toastEl.textContent = message;
-    this.toastEl.classList.toggle('info', kind === 'info');
-    this.toastEl.classList.toggle('kill', kind === 'kill');
-    this.toastEl.classList.remove('hidden');
-    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => {
-      this.toastEl.classList.add('hidden');
-      this.toastTimer = null;
+    // Kill notices stack so kills from different ticks stay visible together.
+    // Generic messages replace the previous non-kill toast.
+    if (kind !== 'kill') {
+      for (const el of Array.from(this.toastsEl.children)) {
+        if (!el.classList.contains('kill')) el.remove();
+      }
+    }
+    const el = document.createElement('div');
+    el.className = 'toast';
+    if (kind === 'info') el.classList.add('info');
+    if (kind === 'kill') el.classList.add('kill');
+    el.textContent = message;
+    this.toastsEl.appendChild(el);
+    while (this.toastsEl.children.length > 5) {
+      this.toastsEl.firstElementChild?.remove();
+    }
+    window.setTimeout(() => {
+      el.remove();
     }, duration);
   }
 }
