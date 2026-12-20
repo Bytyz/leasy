@@ -505,6 +505,10 @@ export class UI {
 
   setRecords(records: RecordEntry[]): void {
     const fragment = document.createDocumentFragment();
+    // Two columns filled top-to-bottom: the first column holds ranks 1..N,
+    // the second column continues with the next ranks.
+    const rows = Math.max(1, Math.ceil(records.length / 2));
+    this.recordsEl.style.gridTemplateRows = `repeat(${rows}, auto)`;
     if (records.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'empty';

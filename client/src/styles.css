@@ -1083,6 +1083,7 @@ h1 span {
 .records-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: column;
   column-gap: 16px;
   margin: 8px 0 0;
   padding: 0;
