@@ -676,7 +676,7 @@ export class UI {
     const headOn = deathCause === 1 || deathCause === 2;
     this.deathKicker.textContent =
       killerName === 'Boom-shakalaka!'
-        ? 'You crashed into a bomb'
+        ? 'Blown up by a bomb'
         : killerName
           ? headOn
             ? `You crashed head-on into ${killerName}`
