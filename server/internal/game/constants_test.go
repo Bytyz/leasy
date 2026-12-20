@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"leasy/server/internal/protocol"
 )
 
 // Gameplay constants and formulas the browser client duplicates. The Go side
@@ -44,6 +46,11 @@ type sharedConstants struct {
 	SnakeRadius       []sharedSample `json:"snakeRadius"`
 	FoodRadius        []sharedSample `json:"foodRadius"`
 	Skins             []sharedSkin   `json:"skins"`
+	// Orb bonus durations in seconds, orb type ids and death causes: the
+	// client's timers, pickup effects and death screen key off them.
+	OrbDurations map[string]float64 `json:"orbDurations"`
+	OrbTypes     map[string]int     `json:"orbTypes"`
+	DeathCauses  map[string]int     `json:"deathCauses"`
 }
 
 func buildSharedConstants() sharedConstants {
@@ -65,6 +72,26 @@ func buildSharedConstants() sharedConstants {
 		CameraZoomRate:    cameraZoomRate,
 		RadiusBase:        cfg.RadiusBase,
 		RadiusScale:       cfg.RadiusScale,
+		OrbDurations: map[string]float64{
+			"speed":         orbSpeedBonusSeconds,
+			"invis":         orbInvisSeconds,
+			"zoom":          orbZoomSeconds,
+			"antiZoom":      orbAntiZoomSeconds,
+			"invert":        orbInvertSeconds,
+			"magnet":        orbMagnetSeconds,
+			"reverseFreeze": orbReverseFreezeSecs,
+		},
+		OrbTypes: map[string]int{
+			"bomb": int(OrbTypeBomb), "speed": int(OrbTypeSpeed), "slow": int(OrbTypeSlow),
+			"reverse": int(OrbTypeReverse), "invis": int(OrbTypeInvis), "zoom": int(OrbTypeZoom),
+			"magnet": int(OrbTypeMagnet), "cake": int(OrbTypeCake), "poop": int(OrbTypePoop),
+			"antiZoom": int(OrbTypeAntiZoom), "invert": int(OrbTypeInvert),
+		},
+		DeathCauses: map[string]int{
+			"none":          int(protocol.DeathCauseNone),
+			"headOnSmaller": int(protocol.DeathCauseHeadOnSmaller),
+			"headOnEqual":   int(protocol.DeathCauseHeadOnEqual),
+		},
 	}
 	for _, m := range []float64{-5, 0, 10, 30, 250, 1000, 5000, 40000} {
 		c.SnakeRadius = append(c.SnakeRadius, sharedSample{m, round6(radiusForMass(cfg, m))})

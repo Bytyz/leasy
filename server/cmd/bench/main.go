@@ -39,6 +39,7 @@ func main() {
 	radius := flag.Float64("arena-radius", 16000, "arena radius")
 	duration := flag.Duration("duration", 15*time.Second, "measurement duration")
 	inputRate := flag.Int("input-rate", 30, "input messages per player per second")
+	bots := flag.Int("bots", 0, "AI snakes; production runs 150 (main) and 3 (super arena)")
 	cpuProfile := flag.String("cpuprofile", "", "write a CPU profile here (usable as cmd/game/default.pgo)")
 	flag.Parse()
 	if *cpuProfile != "" {
@@ -54,7 +55,7 @@ func main() {
 
 	cfg := game.DefaultConfig()
 	cfg.MaxPlayers = *players
-	cfg.Bots = 0
+	cfg.Bots = *bots
 	cfg.ArenaRadius = *radius
 	cfg.Seed = 42
 	cfg.Validate()
@@ -135,7 +136,7 @@ func main() {
 			}
 			dt := time.Since(lastReport).Seconds()
 			mbps := float64(bytes-lastBytes) / dt / (1024 * 1024)
-			log.Printf("players=%d snakes=%d food=%d tick=%.2fms p95=%.2fms p99=%.2fms snapshots=%d/s bytes=%.2fMB/s",
+			log.Printf("players=%d snakes=%d food=%d tick=%.2fms p95=%.2fms p99=%.2fms messages=%d/s bytes=%.2fMB/s",
 				st.Players, st.Snakes, st.Food, st.TickMS, st.TickP95MS, st.TickP99MS,
 				int(float64(messages-lastSnapshots)/dt), mbps,
 			)
@@ -151,7 +152,7 @@ func main() {
 		totalBytes += c.bytes.Load()
 	}
 	elapsed := time.Since(start).Seconds()
-	log.Printf("done: tick=%.2fms avg=%.2fms p95=%.2fms p99=%.2fms snapshots=%d bytes=%.1fMB (%.2fMB/s)",
+	log.Printf("done: tick=%.2fms avg=%.2fms p95=%.2fms p99=%.2fms messages=%d bytes=%.1fMB (%.2fMB/s)",
 		st.TickMS, st.TickAvgMS, st.TickP95MS, st.TickP99MS,
 		totalMessages, float64(totalBytes)/(1024*1024), float64(totalBytes)/(1024*1024)/elapsed,
 	)

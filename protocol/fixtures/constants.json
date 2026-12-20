@@ -152,5 +152,32 @@
       "color": 7032319,
       "accent": 16769126
     }
-  ]
+  ],
+  "orbDurations": {
+    "antiZoom": 10,
+    "invert": 10,
+    "invis": 10,
+    "magnet": 10,
+    "reverseFreeze": 1,
+    "speed": 10,
+    "zoom": 10
+  },
+  "orbTypes": {
+    "antiZoom": 9,
+    "bomb": 0,
+    "cake": 7,
+    "invert": 10,
+    "invis": 4,
+    "magnet": 6,
+    "poop": 8,
+    "reverse": 3,
+    "slow": 2,
+    "speed": 1,
+    "zoom": 5
+  },
+  "deathCauses": {
+    "headOnEqual": 2,
+    "headOnSmaller": 1,
+    "none": 0
+  }
 }
