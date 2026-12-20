@@ -1,0 +1,18 @@
+{
+  "default": "main",
+  "servers": [
+    {
+      "id": "main",
+      "name": "Main Arena",
+      "description": "150 bots · standard arena",
+      "url": ""
+    },
+    {
+      "id": "super",
+      "name": "Super Arena",
+      "description": "3 super bots · compact arena",
+      "url": "https://s2.leasy.fun",
+      "devUrl": "http://127.0.0.1:8091"
+    }
+  ]
+}

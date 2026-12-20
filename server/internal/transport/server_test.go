@@ -255,6 +255,100 @@ func TestCrossOriginSocketRejected(t *testing.T) {
 	}
 }
 
+func TestCrossOriginSocketAllowedForConfiguredOrigin(t *testing.T) {
+	opts := DefaultOptions()
+	opts.AllowedOrigins = []string{"https://leasy.fun"}
+	ts, _ := testServer(t, opts)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	h := http.Header{}
+	h.Set("Origin", "https://leasy.fun")
+	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: h})
+	if err != nil || resp == nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("configured-origin socket rejected: err=%v resp=%v", err, resp)
+	}
+	conn.CloseNow()
+}
+
+func TestPingEndpointAndCORS(t *testing.T) {
+	opts := DefaultOptions()
+	opts.CORSOrigins = []string{"https://leasy.fun"}
+	_, srv := testServer(t, opts)
+	handler := srv.Handler()
+
+	// Same/allowed-origin GET returns the tiny ping payload and CORS headers.
+	r := httptest.NewRequest("GET", "/api/ping", nil)
+	r.Header.Set("Origin", "https://leasy.fun")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"ok":true`) {
+		t.Fatalf("ping response code=%d body=%q", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://leasy.fun" {
+		t.Fatalf("ping ACAO = %q", got)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("ping Cache-Control = %q", got)
+	}
+	if !strings.Contains(w.Header().Get("Vary"), "Origin") {
+		t.Fatalf("ping Vary = %q", w.Header().Get("Vary"))
+	}
+
+	// JSON POST preflight from an allowed origin succeeds.
+	r = httptest.NewRequest("OPTIONS", "/api/join", nil)
+	r.Header.Set("Origin", "https://leasy.fun")
+	r.Header.Set("Access-Control-Request-Method", "POST")
+	r.Header.Set("Access-Control-Request-Headers", "content-type")
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("preflight code = %d, want 204", w.Code)
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://leasy.fun" {
+		t.Fatalf("preflight ACAO = %q", got)
+	}
+	if !strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), "Content-Type") {
+		t.Fatalf("preflight allow headers = %q", w.Header().Get("Access-Control-Allow-Headers"))
+	}
+
+	// A different origin gets no CORS grant and its preflight is rejected.
+	r = httptest.NewRequest("OPTIONS", "/api/join", nil)
+	r.Header.Set("Origin", "https://evil.example")
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden || w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("disallowed preflight code=%d ACAO=%q", w.Code, w.Header().Get("Access-Control-Allow-Origin"))
+	}
+	r = httptest.NewRequest("GET", "/api/ping", nil)
+	r.Header.Set("Origin", "https://evil.example")
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("disallowed GET code=%d ACAO=%q", w.Code, w.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
+
+func TestParseCORSOrigins(t *testing.T) {
+	got, err := ParseCORSOrigins([]string{"https://leasy.fun/, https://WWW.leasy.fun", "http://127.0.0.1:5173", "https://leasy.fun"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://leasy.fun", "https://www.leasy.fun", "http://127.0.0.1:5173"}
+	if len(got) != len(want) {
+		t.Fatalf("origins = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("origins[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+	for _, bad := range []string{"*", "https://leasy.fun/path", "ftp://leasy.fun", "not-an-origin"} {
+		if _, err := ParseCORSOrigins([]string{bad}); err == nil {
+			t.Fatalf("ParseCORSOrigins(%q) succeeded, want error", bad)
+		}
+	}
+}
+
 func TestClientIPTrustsOnlyConfiguredProxies(t *testing.T) {
 	s := &Server{opts: DefaultOptions()}
 	r := httptest.NewRequest("GET", "/", nil)

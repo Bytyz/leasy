@@ -1,5 +1,6 @@
 import { SKINS, cssColor, skinIndexAt } from './game/config';
 import type { LeaderboardEntry } from './net/protocol';
+import type { GameServer } from './servers';
 
 // All in-game HUD values refresh together once every second.
 const UI_VALUE_REFRESH_MS = 1000;
@@ -10,6 +11,16 @@ const OVERLAY_FADE_OUT_MS = 420;
 const CARD_FADE_OUT_MS = 360;
 const NAME_MAX_LENGTH = 16;
 
+function serverPingText(ms: number | null | undefined): string {
+  if (ms === undefined) return '- ms';
+  if (ms === null) return 'offline';
+  return `${Math.round(ms)} ms`;
+}
+
+function serverPingBad(ms: number | null | undefined): boolean {
+  return ms === null || (typeof ms === 'number' && ms > 150);
+}
+
 export interface UIHandlers {
   onPlay(name: string, skin: number): void;
   onRespawn(): void;
@@ -17,6 +28,8 @@ export interface UIHandlers {
   onBoostChange(active: boolean): void;
   onToggleSfx(): void;
   onToggleMusic(): void;
+  onSelectServer(serverId: string): void;
+  onOpenServers(): void;
 }
 
 export interface ProfileStats {
@@ -70,6 +83,14 @@ export class UI {
   private deathMenuButton = byId<HTMLButtonElement>('death-menu');
   private menuStatus = byId<HTMLDivElement>('menu-status');
   private menuLogo = byId<HTMLHeadingElement>('menu-logo');
+  private serverButton = byId<HTMLButtonElement>('server-button');
+  private serverPingEl = byId<HTMLSpanElement>('server-ping');
+  private serverPopover = byId<HTMLDivElement>('server-popover');
+  private serverList = byId<HTMLDivElement>('server-list');
+  private servers: GameServer[] = [];
+  private selectedServerId = '';
+  private serverPings = new Map<string, number | null>();
+  private serverPopoverOpen = false;
   private scoreEl = byId<HTMLDivElement>('score');
   private rankEl = byId<HTMLDivElement>('rank');
   private orbCountEl = byId<HTMLDivElement>('orb-count');
@@ -140,6 +161,27 @@ export class UI {
         event.preventDefault();
         window.location.reload();
       }
+    });
+    this.serverButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const next = !this.serverPopoverOpen;
+      this.setServerPopoverOpen(next);
+      if (next) this.handlers.onOpenServers();
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (!this.serverPopoverOpen) return;
+      const target = event.target;
+      if (target instanceof Node && (this.serverPopover.contains(target) || this.serverButton.contains(target))) return;
+      this.setServerPopoverOpen(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && this.serverPopoverOpen) {
+        this.setServerPopoverOpen(false);
+        this.serverButton.focus();
+      }
+    });
+    window.addEventListener('resize', () => {
+      if (this.serverPopoverOpen) this.positionServerPopover();
     });
     this.nameInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
@@ -382,6 +424,7 @@ export class UI {
 
   showMenu(message = '', isError = false): void {
     this.inGame = false;
+    this.setServerPopoverOpen(false);
     this.resetRankMilestones();
     this.stopValueUpdates();
     this.cancelMenuFade();
@@ -399,6 +442,7 @@ export class UI {
 
   hideMenu(): void {
     this.inGame = true;
+    this.setServerPopoverOpen(false);
     this.resetRankMilestones();
     // Starting the game with Enter leaves focus in the (still fading) name
     // input; blur it so arrow/boost/emote keys work immediately.
@@ -540,6 +584,124 @@ export class UI {
     this.bestScoreEl.textContent = stats.bestScore.toLocaleString('en-US');
     this.gamesEl.textContent = stats.games.toLocaleString('en-US');
     this.killsEl.textContent = stats.kills.toLocaleString('en-US');
+  }
+
+  setServers(servers: GameServer[], selectedId: string): void {
+    this.servers = servers;
+    this.selectedServerId = selectedId;
+    this.renderServerList();
+    this.updateServerButton();
+  }
+
+  setSelectedServer(serverId: string): void {
+    if (!this.servers.some((server) => server.id === serverId)) return;
+    this.selectedServerId = serverId;
+    for (const row of this.serverList.querySelectorAll<HTMLButtonElement>('.server-option')) {
+      const selected = row.dataset.serverId === serverId;
+      row.classList.toggle('selected', selected);
+      row.setAttribute('aria-checked', String(selected));
+    }
+    this.updateServerButton();
+  }
+
+  setServerPing(serverId: string, ms: number | null): void {
+    this.serverPings.set(serverId, ms);
+    for (const row of this.serverList.querySelectorAll<HTMLButtonElement>('.server-option')) {
+      if (row.dataset.serverId !== serverId) continue;
+      const ping = row.querySelector<HTMLElement>('.server-option-ping');
+      if (ping) this.applyPing(ping, ms);
+    }
+    if (serverId === this.selectedServerId) this.updateServerButton();
+  }
+
+  private renderServerList(): void {
+    const fragment = document.createDocumentFragment();
+    for (const server of this.servers) {
+      const selected = server.id === this.selectedServerId;
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'server-option';
+      row.dataset.serverId = server.id;
+      row.setAttribute('role', 'radio');
+      row.setAttribute('aria-checked', String(selected));
+      if (selected) row.classList.add('selected');
+
+      const main = document.createElement('span');
+      main.className = 'server-option-main';
+      const name = document.createElement('span');
+      name.className = 'server-option-name';
+      name.textContent = server.name;
+      main.appendChild(name);
+      if (server.description) {
+        const description = document.createElement('span');
+        description.className = 'server-option-desc';
+        description.textContent = server.description;
+        main.appendChild(description);
+      }
+
+      const ping = document.createElement('span');
+      ping.className = 'server-option-ping';
+      this.applyPing(ping, this.serverPings.get(server.id));
+
+      const check = document.createElement('span');
+      check.className = 'server-option-check';
+      check.setAttribute('aria-hidden', 'true');
+      check.textContent = '✓';
+
+      row.append(main, ping, check);
+      row.addEventListener('click', () => {
+        this.setServerPopoverOpen(false);
+        this.handlers.onSelectServer(server.id);
+      });
+      fragment.appendChild(row);
+    }
+    this.serverList.replaceChildren(fragment);
+  }
+
+  private applyPing(element: HTMLElement, ms: number | null | undefined): void {
+    element.textContent = serverPingText(ms);
+    element.classList.toggle('bad', serverPingBad(ms));
+    element.classList.toggle('offline', ms === null);
+  }
+
+  private updateServerButton(): void {
+    const value = this.serverPings.get(this.selectedServerId);
+    const label = serverPingText(value);
+    this.serverPingEl.textContent = label;
+    this.serverButton.classList.toggle('bad', serverPingBad(value));
+    this.serverButton.classList.toggle('offline', value === null);
+    const server = this.servers.find((candidate) => candidate.id === this.selectedServerId);
+    const aria = server ? `Select server. ${server.name}, ${label}` : 'Select server';
+    this.serverButton.setAttribute('aria-label', aria);
+    this.serverButton.title = server ? `${server.name} · ${label}` : 'Select server';
+  }
+
+  private setServerPopoverOpen(open: boolean): void {
+    if (open === this.serverPopoverOpen) return;
+    this.serverPopoverOpen = open;
+    this.serverButton.setAttribute('aria-expanded', String(open));
+    if (open) {
+      this.serverPopover.classList.remove('hidden');
+      this.positionServerPopover();
+    } else {
+      this.serverPopover.classList.add('hidden');
+    }
+  }
+
+  private positionServerPopover(): void {
+    const rect = this.serverButton.getBoundingClientRect();
+    const popover = this.serverPopover;
+    const margin = 12;
+    const width = popover.offsetWidth;
+    const height = popover.offsetHeight;
+    let left = rect.left + rect.width / 2 - width / 2;
+    left = Math.min(Math.max(margin, left), Math.max(margin, window.innerWidth - width - margin));
+    let top = rect.bottom + 10;
+    if (top + height > window.innerHeight - margin) {
+      top = Math.max(margin, rect.top - height - 10);
+    }
+    popover.style.left = `${Math.round(left)}px`;
+    popover.style.top = `${Math.round(top)}px`;
   }
 
   setRecords(records: RecordEntry[]): void {

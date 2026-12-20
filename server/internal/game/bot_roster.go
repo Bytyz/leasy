@@ -36,6 +36,10 @@ func (a *Arena) targetBotCount() int {
 	if a.cfg.Bots <= 0 {
 		return 0
 	}
+	// A super-only arena (3 super bots) keeps its roster on every map size.
+	if a.cfg.Bots <= botSuperCount {
+		return a.cfg.Bots
+	}
 	humans := a.aliveHumans
 	drop := 0
 	if humans > 100 {

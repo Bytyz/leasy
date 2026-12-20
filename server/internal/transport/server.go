@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -35,6 +36,9 @@ type Options struct {
 	// to open the socket. Same-origin requests are always allowed; empty
 	// means same-origin only.
 	AllowedOrigins []string
+	// CORSOrigins are exact browser origins allowed to call /api/* across
+	// origins (for example https://leasy.fun). Empty = same-origin only.
+	CORSOrigins []string
 	// TrustedProxies may set X-Real-IP (normally only loopback = Caddy).
 	TrustedProxies []netip.Prefix
 	MaxConnsPerIP  int // 0 = unlimited
@@ -52,15 +56,16 @@ func DefaultOptions() Options {
 }
 
 type Server struct {
-	arena      *game.Arena
-	logger     *slog.Logger
-	secret     []byte
-	prevSecret []byte
-	profiles   *profiles.Store
-	opts       Options
-	limiter    *ipLimiter
-	nonces     nonceStore
-	nextID     atomic.Uint32
+	arena       *game.Arena
+	logger      *slog.Logger
+	secret      []byte
+	prevSecret  []byte
+	profiles    *profiles.Store
+	opts        Options
+	corsOrigins map[string]struct{}
+	limiter     *ipLimiter
+	nonces      nonceStore
+	nextID      atomic.Uint32
 
 	rejectedJoins atomic.Uint64
 	rejectedConns atomic.Uint64
@@ -79,14 +84,21 @@ func New(arena *game.Arena, logger *slog.Logger, profileStore *profiles.Store, o
 			panic(err)
 		}
 	}
+	corsOrigins := make(map[string]struct{}, len(opts.CORSOrigins))
+	for _, origin := range opts.CORSOrigins {
+		if origin = strings.ToLower(strings.TrimSpace(origin)); origin != "" {
+			corsOrigins[origin] = struct{}{}
+		}
+	}
 	s := &Server{
-		arena:      arena,
-		logger:     logger,
-		secret:     secret,
-		prevSecret: opts.PreviousSecret,
-		profiles:   profileStore,
-		opts:       opts,
-		limiter:    newIPLimiter(opts.JoinsPerMinute, opts.MaxConnsPerIP),
+		arena:       arena,
+		logger:      logger,
+		secret:      secret,
+		prevSecret:  opts.PreviousSecret,
+		profiles:    profileStore,
+		opts:        opts,
+		corsOrigins: corsOrigins,
+		limiter:     newIPLimiter(opts.JoinsPerMinute, opts.MaxConnsPerIP),
 	}
 	var seed [4]byte
 	if _, err := rand.Read(seed[:]); err != nil {
@@ -101,10 +113,72 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/join", s.handleJoin)
 	mux.HandleFunc("POST /api/profile", s.handleProfile)
 	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("GET /api/ping", s.handlePing)
 	mux.HandleFunc("GET /api/records", s.handleRecords)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("GET /ws", s.handleWS)
-	return mux
+	return s.cors(mux)
+}
+
+// ParseCORSOrigins parses a comma-separated list of exact browser origins
+// (scheme://host[:port]) for the cross-origin /api allowlist. Wildcards are
+// rejected on purpose: the API hands out join/profile tokens.
+func ParseCORSOrigins(items []string) ([]string, error) {
+	var out []string
+	seen := make(map[string]struct{})
+	for _, item := range items {
+		for _, raw := range strings.Split(item, ",") {
+			origin := strings.TrimSpace(raw)
+			if origin == "" {
+				continue
+			}
+			origin = strings.TrimRight(origin, "/")
+			u, err := url.Parse(origin)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+				u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+				return nil, fmt.Errorf("invalid CORS origin %q", raw)
+			}
+			origin = strings.ToLower(u.Scheme + "://" + u.Host)
+			if _, ok := seen[origin]; !ok {
+				seen[origin] = struct{}{}
+				out = append(out, origin)
+			}
+		}
+	}
+	return out, nil
+}
+
+// cors handles cross-origin API calls from explicitly allowed origins. It
+// runs before the ServeMux so OPTIONS preflights for POST JSON endpoints are
+// answered without hitting a method-not-allowed response.
+func (s *Server) cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Add("Vary", "Origin")
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		_, allowed := s.corsOrigins[strings.ToLower(origin)]
+		if origin != "" && allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			if r.Method == http.MethodOptions {
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+				w.Header().Set("Access-Control-Max-Age", "600")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		} else if r.Method == http.MethodOptions {
+			if origin != "" {
+				http.Error(w, "origin not allowed", http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) allocPlayerID() uint32 {
@@ -316,6 +390,12 @@ func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 // counters...) is only included for local callers: a direct loopback peer
 // that did not come through the proxy (no X-Real-IP). Public callers get
 // {"ok":true} without it (S6).
+func (s *Server) handlePing(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = fmt.Fprintf(w, `{"ok":true,"protocolVersion":%d}`, protocol.ProtocolVersion)
+}
+
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

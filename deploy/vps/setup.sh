@@ -54,6 +54,7 @@ fi
 # Service account for the game server.
 id -u leasy >/dev/null 2>&1 || useradd --system --home-dir /var/lib/leasy --shell /usr/sbin/nologin leasy
 install -d -o leasy -g leasy -m 0750 /var/lib/leasy
+install -d -o leasy -g leasy -m 0750 /var/lib/leasy-super
 
 # Unprivileged deploy account (SSH key only; sudo is limited to restarting the game).
 if ! id -u deploy >/dev/null 2>&1; then
@@ -65,7 +66,7 @@ chown deploy:deploy /home/deploy/.ssh/authorized_keys
 chmod 0600 /home/deploy/.ssh/authorized_keys
 
 cat >/etc/sudoers.d/leasy-deploy <<'EOF'
-deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart leasy-game
+deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart leasy-game, /usr/bin/systemctl restart leasy-game-super
 deploy ALL=(root) NOPASSWD: /usr/local/sbin/leasy-install-caddyfile *
 EOF
 chmod 0440 /etc/sudoers.d/leasy-deploy
@@ -82,12 +83,19 @@ if [ ! -f /etc/leasy/game.env ]; then
 fi
 chown root:root /etc/leasy/game.env
 chmod 0600 /etc/leasy/game.env
+if [ ! -f /etc/leasy/game-super.env ]; then
+	umask 077
+	printf 'JOIN_SECRET=%s\nCORS_ORIGINS=https://leasy.fun,https://www.leasy.fun\n' "$(openssl rand -hex 32)" >/etc/leasy/game-super.env
+fi
+chown root:root /etc/leasy/game-super.env
+chmod 0600 /etc/leasy/game-super.env
 umask 022
 
-# systemd unit + Caddyfile.
+# systemd units + Caddyfile.
 install -o root -g root -m 0644 "$SCRIPT_DIR/leasy-game.service" /etc/systemd/system/leasy-game.service
+install -o root -g root -m 0644 "$SCRIPT_DIR/leasy-game-super.service" /etc/systemd/system/leasy-game-super.service
 systemctl daemon-reload
-systemctl enable leasy-game
+systemctl enable leasy-game leasy-game-super
 
 # Zone-level Authenticated Origin Pulls: CA certificate used by Caddy to verify
 # the client certificate Cloudflare presents for the leasy.fun zone.

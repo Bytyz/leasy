@@ -17,6 +17,7 @@ import {
   type Snapshot,
   type Welcome,
 } from './protocol';
+import { serverApiUrl, serverWsUrl, type GameServer } from '../servers';
 
 export interface NetCallbacks {
   onWelcome(welcome: Welcome): void;
@@ -79,6 +80,7 @@ export class GameClient {
   private decoder = new ServerDecoder();
 
   playerId = 0;
+  serverId = '';
   connected = false;
   profileToken = '';
   profile: ProfileStats = { bestScore: 0, games: 0, kills: 0 };
@@ -87,8 +89,9 @@ export class GameClient {
     this.callbacks = callbacks;
   }
 
-  async connect(name: string, skin: number, profileToken = ''): Promise<void> {
-    const response = await fetch('/api/join', {
+  async connect(server: GameServer, name: string, skin: number, profileToken = ''): Promise<void> {
+    const dev = import.meta.env.DEV;
+    const response = await fetch(serverApiUrl(server, '/api/join', location.origin, dev), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name, skin, profileToken }),
@@ -101,14 +104,14 @@ export class GameClient {
     if (join.protocolVersion !== undefined && join.protocolVersion !== PROTOCOL_VERSION) {
       throw new Error(OUTDATED_MESSAGE);
     }
+    this.serverId = server.id;
     this.playerId = join.playerId;
     this.profileToken = join.profileToken || '';
     this.profile = join.profile ?? { bestScore: 0, games: 0, kills: 0 };
 
     // The token is not put in the URL (it would land in proxy logs); it is
     // the first frame on the socket instead.
-    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${scheme}://${location.host}${join.wsPath}`);
+    const ws = new WebSocket(serverWsUrl(server, join.wsPath || '/ws', location.origin, dev));
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
     this.manualClose = false;

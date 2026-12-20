@@ -1,0 +1,54 @@
+[Unit]
+Description=LEasy Snake super arena (3 super bots)
+Documentation=https://github.com/Bytyz/leasy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=leasy
+Group=leasy
+WorkingDirectory=/var/lib/leasy-super
+# JOIN_SECRET (required) and CORS_ORIGINS (main site origins allowed to call
+# /api cross-origin; this process is reached via https://s2.leasy.fun).
+EnvironmentFile=/etc/leasy/game-super.env
+Environment=GOGC=300
+Environment=GOMEMLIMIT=1GiB
+# X-Real-IP is trusted only from Caddy on loopback.
+ExecStart=/opt/leasy/current/game -addr 127.0.0.1:8082 -max-players 1000 -bots 3 -arena-radius 16000 -view-radius 2400 -profiles /var/lib/leasy-super/profiles.json -secret-file /var/lib/leasy-super/join.secret -trusted-proxy-cidrs 127.0.0.0/8,::1/128 -allowed-origins https://leasy.fun,https://www.leasy.fun
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+
+# Resource limits.
+LimitNOFILE=65536
+MemoryMax=2G
+TasksMax=2048
+
+# Sandboxing.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/leasy-super
+UMask=0077
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -14,8 +14,9 @@
 2. `deploy` (environment `production`) — сначала проверяет настройки Cloudflare
    (наличие токена, zone ID, хосты purge), затем по SSH загружает
    релиз в `/opt/leasy/releases/<commit-sha>` (клиент, бинарник и `Caddyfile`),
-   переключает симлинк `/opt/leasy/current`, перезапускает `leasy-game` и
-   проверяет локальный `/api/health`. После успешной проверки устанавливает
+   переключает симлинк `/opt/leasy/current`, перезапускает `leasy-game`
+   (и `leasy-game-super`, если юнит установлен) и проверяет локальные
+   `/api/health` на `8080` и `8082`. После успешной проверки устанавливает
    новый `Caddyfile` через helper `leasy-install-caddyfile` (с `caddy validate`
    и reload Caddy; при ошибке — откат релиза и прежнего Caddyfile). На старом
    VPS без helper деплой идёт с предупреждением и оставляет прежний Caddyfile.
@@ -29,10 +30,11 @@
 
 Production: VPS на Ubuntu 26.04 LTS за Cloudflare, домен `https://leasy.fun`
 (DNS и edge-TLS в Cloudflare, origin — Caddy с Let's Encrypt, см. ниже).
-**Входа по IP нет:** origin отвечает только на `leasy.fun` / `www.leasy.fun`,
-а порты 80/443 в firewall открыты только для диапазонов Cloudflare.
-IP origin в репозитории не публикуется. Он хранится только в секретах GitHub и
-в DNS Cloudflare.
+**Входа по IP нет:** origin отвечает только на `leasy.fun` / `www.leasy.fun` /
+`s2.leasy.fun`, а порты 80/443 в firewall открыты только для диапазонов
+Cloudflare. Для второго сервера в DNS Cloudflare нужна проксируемая запись
+`s2.leasy.fun` на тот же origin. IP origin в репозитории не публикуется. Он
+хранится только в секретах GitHub и в DNS Cloudflare.
 
 ### Что лежит на сервере
 
@@ -41,16 +43,19 @@ IP origin в репозитории не публикуется. Он храни
 | `/opt/leasy/releases/<sha>/` | релизы: `game` (Go-бинарник), `client/` (статика) и `Caddyfile` |
 | `/opt/leasy/current` | симлинк на активный релиз; его используют systemd и Caddy |
 | `/etc/systemd/system/leasy-game.service` | unit игрового сервера (`127.0.0.1:8080`, 1000 игроков, 150 ботов: 3 super + 49 medium / 49 smart / 49 pro), sandbox и лимиты (`MemoryMax=8G`, `TasksMax=4096`, `GOMEMLIMIT=6GiB`) |
+| `/etc/systemd/system/leasy-game-super.service` | unit второго сервера Super Arena (`127.0.0.1:8082`, 3 superбота, 0 обычных ботов), отдельный `GOMEMLIMIT=1GiB` / `MemoryMax=2G` |
 | `/etc/leasy/game.env` | `JOIN_SECRET` (генерируется при провижининге, `chmod 600`), при ротации ещё `JOIN_SECRET_PREVIOUS` |
+| `/etc/leasy/game-super.env` | отдельный `JOIN_SECRET` второго сервера и `CORS_ORIGINS=https://leasy.fun,https://www.leasy.fun` |
 | `/var/lib/leasy/` | `profiles.json` и запасной `join.secret`; единственная записываемая директория сервиса |
-| `/etc/caddy/Caddyfile` | Caddy: статика + reverse proxy `/api/*`, `/ws*` → `127.0.0.1:8080`, HTTPS для `leasy.fun` / `www.leasy.fun`, security-заголовки, `trusted_proxies` Cloudflare; обновляется при деплое из `Caddyfile` релиза |
+| `/var/lib/leasy-super/` | отдельные `profiles.json` и `join.secret` второго сервера |
+| `/etc/caddy/Caddyfile` | Caddy: статика + reverse proxy `/api/*`, `/ws*` → `127.0.0.1:8080` для `leasy.fun` / `www.leasy.fun`, и `/api/*`, `/ws*` → `127.0.0.1:8082` для `s2.leasy.fun` (остальное на `s2` редиректит на основную страницу), security-заголовки, `trusted_proxies` Cloudflare; обновляется при деплое из `Caddyfile` релиза |
 | `/usr/local/sbin/leasy-install-caddyfile` | helper деплоя: проверяет путь, валидирует новый `Caddyfile`, атомарно ставит его и перезагружает Caddy (при ошибке возвращает прежний конфиг) |
 | `/usr/local/sbin/leasy-cf-firewall-sync` | синхронизирует правила ufw 80/443 со списком IP Cloudflare |
 | `/etc/systemd/system/leasy-cf-firewall-sync.{service,timer}` | еженедельный запуск синхронизации |
 | `/etc/leasy/cloudflare-ips.txt` | последний применённый список диапазонов Cloudflare |
 | `/etc/ssh/sshd_config.d/10-leasy.conf` | SSH только по ключу, root — только по ключу |
 | `/etc/sysctl.d/90-leasy.conf` | BBR + fq, `somaxconn=4096`, `tcp_fin_timeout=15`, `tcp_tw_reuse=1` |
-| `/etc/sudoers.d/leasy-deploy` | пользователю `deploy` разрешены только `systemctl restart leasy-game` и `/usr/local/sbin/leasy-install-caddyfile <путь>` |
+| `/etc/sudoers.d/leasy-deploy` | пользователю `deploy` разрешены только `systemctl restart leasy-game`, `systemctl restart leasy-game-super` и `/usr/local/sbin/leasy-install-caddyfile <путь>` |
 
 Пользователь `deploy` (SSH-ключ из GitHub Actions, `restrict` в
 `authorized_keys`) владеет `/opt/leasy`; игровой процесс работает под

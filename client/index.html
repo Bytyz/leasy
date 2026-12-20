@@ -290,7 +290,16 @@
 
       <div id="menu" class="overlay">
         <div class="menu-card">
-          <h1 id="menu-logo" class="menu-logo" role="button" tabindex="0" aria-label="Reload page" title="Reload page">LEASY <span>SNAKE</span></h1>
+          <div class="menu-header">
+            <h1 id="menu-logo" class="menu-logo" role="button" tabindex="0" aria-label="Reload page" title="Reload page">LEASY <span>SNAKE</span></h1>
+            <button id="server-button" class="server-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="server-popover" aria-label="Select server">
+              <svg class="server-globe" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z" />
+              </svg>
+              <span id="server-ping" class="server-ping">- ms</span>
+            </button>
+          </div>
           <p class="subtitle">Up to 1000 players online on one map</p>
           <p class="seo-lead">Eat, grow, don't die</p>
 
@@ -400,6 +409,10 @@
             </details>
             </section>
           </details>
+        </div>
+        <div id="server-popover" class="server-popover hidden" role="dialog" aria-label="Choose server">
+          <div class="server-popover-title">SERVERS</div>
+          <div id="server-list" class="server-list" role="radiogroup" aria-label="Game servers"></div>
         </div>
       </div>
 

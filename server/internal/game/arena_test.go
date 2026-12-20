@@ -1088,6 +1088,28 @@ func TestBotRoster(t *testing.T) {
 	}
 }
 
+func TestSuperOnlyThreeBotRoster(t *testing.T) {
+	c := testConfig()
+	c.Bots = botSuperCount
+	a := NewArena(c, nil)
+	if len(a.bots) != botSuperCount || len(a.snakes) != botSuperCount {
+		t.Fatalf("bots=%d snakes=%d, want %d", len(a.bots), len(a.snakes), botSuperCount)
+	}
+	for _, b := range a.bots {
+		if b.Difficulty != BotSuper {
+			t.Fatalf("bot %s difficulty = %s, want super", b.Name, b.Difficulty)
+		}
+	}
+	// A large human crowd must not strip the super-only arena of its bots.
+	for i := 1; i <= 500; i++ {
+		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
+	}
+	a.aliveHumans = a.aliveHumanCount()
+	if got := a.targetBotCount(); got != botSuperCount {
+		t.Fatalf("targetBotCount with 500 humans = %d, want %d", got, botSuperCount)
+	}
+}
+
 func TestSuperBotNamesChangeBetweenRosters(t *testing.T) {
 	combos := map[string]bool{}
 	for seed := int64(1); seed <= 12; seed++ {

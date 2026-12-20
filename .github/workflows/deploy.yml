@@ -138,16 +138,27 @@ jobs:
             mv -Tf "$CURRENT.next" "$CURRENT"
           }
 
+          super_installed() {
+            systemctl cat leasy-game-super.service >/dev/null 2>&1
+          }
+
+          restart_services() {
+            sudo /usr/bin/systemctl restart leasy-game
+            if super_installed; then
+              sudo /usr/bin/systemctl restart leasy-game-super
+            fi
+          }
+
           rollback() {
             if [ -n "$PREV" ] && [ -d "$PREV" ] && [ "$PREV" != "$RELEASE" ]; then
               echo "rolling back to $PREV" >&2
               switch_current "$PREV"
-              sudo /usr/bin/systemctl restart leasy-game || true
+              restart_services || true
             fi
           }
 
           switch_current "$RELEASE"
-          sudo /usr/bin/systemctl restart leasy-game
+          restart_services
 
           ok=0
           for _ in $(seq 1 30); do
@@ -162,6 +173,24 @@ jobs:
             echo "health check failed for $SHA" >&2
             rollback
             exit 1
+          fi
+
+          if super_installed; then
+            ok_super=0
+            for _ in $(seq 1 30); do
+              if curl -fsS --max-time 2 http://127.0.0.1:8082/api/health >/dev/null 2>&1; then
+                ok_super=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "$ok_super" -ne 1 ]; then
+              echo "super arena health check failed for $SHA" >&2
+              rollback
+              exit 1
+            fi
+          else
+            echo "warning: leasy-game-super.service is not installed; Super Arena not started. Run deploy/vps/setup.sh on the VPS once." >&2
           fi
 
           # Validate and atomically install the release's Caddyfile, then

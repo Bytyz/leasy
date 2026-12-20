@@ -37,6 +37,7 @@ func main() {
 	tOpts := transport.DefaultOptions()
 	trustedProxies := flag.String("trusted-proxy-cidrs", "127.0.0.0/8,::1/128", "peers allowed to set X-Real-IP (comma-separated CIDRs)")
 	allowedOrigins := flag.String("allowed-origins", "", "extra WebSocket Origin host patterns, comma-separated (same-origin is always allowed)")
+	corsOrigins := flag.String("cors-origins", os.Getenv("CORS_ORIGINS"), "exact browser origins allowed to call /api cross-origin, comma-separated")
 	flag.IntVar(&tOpts.MaxConnsPerIP, "max-conns-per-ip", tOpts.MaxConnsPerIP, "concurrent sockets per client IP (0 = unlimited)")
 	flag.IntVar(&tOpts.JoinsPerMinute, "joins-per-minute", tOpts.JoinsPerMinute, "join requests per client IP per minute (0 = unlimited)")
 	flag.Parse()
@@ -100,6 +101,11 @@ func main() {
 		if o = strings.TrimSpace(o); o != "" {
 			tOpts.AllowedOrigins = append(tOpts.AllowedOrigins, o)
 		}
+	}
+	tOpts.CORSOrigins, err = transport.ParseCORSOrigins([]string{*corsOrigins})
+	if err != nil {
+		logger.Error("bad -cors-origins/CORS_ORIGINS", "err", err)
+		os.Exit(1)
 	}
 	api := transport.New(arena, logger, profileStore, tOpts)
 	httpServer := &http.Server{
