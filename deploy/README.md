@@ -20,9 +20,9 @@
    новый `Caddyfile` через helper `leasy-install-caddyfile` (с `caddy validate`
    и reload Caddy; при ошибке — откат релиза и прежнего Caddyfile). На старом
    VPS без helper деплой идёт с предупреждением и оставляет прежний Caddyfile.
-   Затем очищает кеш Cloudflare (`/` и файлы вне `/assets`; хешированные
-   `/assets/*` остаются в кеше; если публичный HTML не обновился, выполняется
-   резервный `purge_everything`) и проверяет публичный
+   Затем очищает кеш Cloudflare (`/` и файлы вне `/assets`, после чего всегда
+   `purge_everything`: точечный purge не гарантированно сбрасывал закешированный
+   `/`, и старый `index.html` вёл на удалённый `/assets`-хеш) и проверяет публичный
    `https://<PUBLIC_HOST>/api/health` через Cloudflare.
 
 Все задания выполняются только для `main`: ручной запуск («Run workflow») на
