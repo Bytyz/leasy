@@ -5,7 +5,7 @@ import { Game } from './game/game';
 import { arrowDirection, arrowStartInput, inputForHeading } from './game/steering';
 import { GameClient, OUTDATED_MESSAGE } from './net/client';
 import { OrbType } from './net/constants';
-import type { Welcome } from './net/protocol';
+import { DeathCause, type Welcome } from './net/protocol';
 import { ServerSelect, readStored, writeStored } from './server-select';
 import { UI } from './ui';
 
@@ -271,6 +271,7 @@ function makeClient(): GameClient {
       clearDeathUiTimer();
       // Show where the head hit first, then the summary slightly later.
       game.playDeathImpact(death.killerId);
+      if (death.deathCause === DeathCause.Mouth) game.playMouthDeathChew();
       game.markDead();
       ui.setBoostActive(false);
       audio.setBoosting(false);
@@ -285,11 +286,14 @@ function makeClient(): GameClient {
       });
       refreshProfile(activeServerId);
       ui.setFinalScore(death.score);
+      // A mouth death waits long enough to show the full ~0.9s chew before
+      // the RESPAWN card covers the arena.
+      const deathDelayMs = death.deathCause === DeathCause.Mouth ? 1150 : 720;
       deathUiTimer = window.setTimeout(() => {
         deathUiTimer = null;
         ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName, death.rank, death.deathCause);
         refreshProfile(activeServerId);
-      }, 720);
+      }, deathDelayMs);
     },
     onRemoteDeath(id) {
       game.playRemoteDeath(id);

@@ -826,6 +826,13 @@ export class Game {
     this.highlightUntil = performance.now() + 900;
   }
 
+  /** Forces the mouth that caught us to chew while the death screen waits. */
+  playMouthDeathChew(): void {
+    const now = performance.now();
+    const points = this.predicted ? this.predicted.sampleBody(this.ownBody) : [{ x: this.cameraX, y: this.cameraY }];
+    this.mouths.chewNearest(points, this.predicted?.radius ?? 20, now);
+  }
+
   /** Bursts a remote snake into flying bubbles along its last visible body. */
   playRemoteDeath(id: number): void {
     const entry = this.remotes.get(id);

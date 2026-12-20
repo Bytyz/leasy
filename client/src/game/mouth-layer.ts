@@ -1,5 +1,5 @@
 import { Container, Graphics, Sprite, Texture } from 'pixi.js';
-import type { MouthState, Welcome } from '../net/protocol';
+import type { MouthState, Point, Welcome } from '../net/protocol';
 import { snakeRadius } from '../net/constants';
 import {
   mouthAppearScale,
@@ -48,6 +48,15 @@ export type MouthSoundListener = (x: number, y: number, kind: MouthSoundKind) =>
 
 // Used only as a fallback when a server snapshot reports no active time.
 const MOUTH_DEFAULT_ACTIVE_MS = 22500;
+
+function pointSegmentDistance(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 > 1e-9 ? ((px - x1) * dx + (py - y1) * dy) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
+}
 
 async function loadMouthFrames(): Promise<Texture[]> {
   const img = new Image();
@@ -211,6 +220,48 @@ export class MouthLayer {
       v.disappearStartMs = now;
       if (!v.warning) this.onSound?.(v.x, v.y, 'disappear');
     }
+  }
+
+  /**
+   * Locally plays the chewing animation on the mouth that swallowed the local
+   * player. Dead players receive no more snapshots, so without this the victim
+   * would never see the bite.
+   */
+  chewNearest(points: Point[], snakeRadius: number, now: number): boolean {
+    if (points.length === 0) return false;
+    const maxDist = this.mouthRadius + snakeRadius + 140;
+    const distanceTo = (v: MouthVisual): number => {
+      let best = Number.POSITIVE_INFINITY;
+      if (points.length === 1) {
+        best = Math.hypot(v.x - points[0].x, v.y - points[0].y);
+      } else {
+        for (let i = 1; i < points.length; i++) {
+          const d = pointSegmentDistance(v.x, v.y, points[i - 1].x, points[i - 1].y, points[i].x, points[i].y);
+          if (d < best) best = d;
+        }
+      }
+      return best;
+    };
+    let active: { v: MouthVisual; d: number } | null = null;
+    let anyVisual: { v: MouthVisual; d: number } | null = null;
+    for (const v of this.visuals.values()) {
+      if (v.disappearing) continue;
+      const d = distanceTo(v);
+      if (!anyVisual || d < anyVisual.d) anyVisual = { v, d };
+      if (!v.warning && (!active || d < active.d)) active = { v, d };
+    }
+    const target = active && active.d <= maxDist ? active.v : anyVisual && anyVisual.d <= maxDist ? anyVisual.v : null;
+    if (!target) return false;
+    if (target.warning) {
+      // The killing activation can arrive between snapshots; promote the
+      // warning visual locally so the bite still has a mouth to animate.
+      target.warning = false;
+      this.ensureSprite(target);
+      target.appearStartMs = now - 1000;
+    }
+    target.chewStartMs = now;
+    target.idleChewDone = true;
+    return true;
   }
 
   /**
