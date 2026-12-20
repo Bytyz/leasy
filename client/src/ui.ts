@@ -456,11 +456,11 @@ export class UI {
     const prev = this.lastRankValue;
     this.lastRankValue = rank;
     if (prev > 10 && rank <= 10) {
-      this.showToast(`Top 10! You are #${rank}`, 'rank', 3000);
+      this.showToast(`Top 10! You are #${rank}`, 'rank', 5000);
     }
     if (prev > 1 && rank === 1 && !this.top1Announced) {
       this.top1Announced = true;
-      this.showToast('You are #1!', 'top1', 3000);
+      this.showToast('You are #1!', 'top1', 5000);
     }
   }
 
