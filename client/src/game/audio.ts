@@ -339,8 +339,8 @@ export class AudioManager {
   }
 
   /**
-   * Low wet chomps when a mouth kills someone or chews while idle.
-   * Three distinct variants (0..2) vary rhythm, pitch and crunch.
+   * Wet chomps when a mouth kills someone or chews while idle. Three variants
+   * differ in rhythm, squelch filter sweep and crunch texture.
    */
   mouthChew(kind: 'kill' | 'idle' = 'kill', variant?: number): void {
     this.ensure();
@@ -348,57 +348,196 @@ export class AudioManager {
     const now = performance.now();
     if (now - this.lastMouthChew < 120) return;
     this.lastMouthChew = now;
-    const ctx = this.ctx;
-    const master = this.master;
-    const t = ctx.currentTime;
     const v = variant === undefined ? Math.floor(Math.random() * 3) : Math.max(0, Math.min(2, Math.trunc(variant)));
-    const profiles = [
-      { chomps: 3, gap: 0.17, pitchHi: 175, pitchLo: 62, pitchFall: 0.14, pitchStep: 10, noiseHi: 650, noiseLo: 240, noiseMs: 0.1, oscGain: 0.07, noiseGain: 0.055, q: 0.9 },
-      { chomps: 4, gap: 0.115, pitchHi: 215, pitchLo: 82, pitchFall: 0.09, pitchStep: 12, noiseHi: 860, noiseLo: 330, noiseMs: 0.075, oscGain: 0.06, noiseGain: 0.06, q: 1.2 },
-      { chomps: 2, gap: 0.28, pitchHi: 132, pitchLo: 46, pitchFall: 0.22, pitchStep: 6, noiseHi: 520, noiseLo: 170, noiseMs: 0.17, oscGain: 0.082, noiseGain: 0.058, q: 0.7 },
-    ] as const;
-    const p = profiles[v]!;
-    const chomps = kind === 'idle' ? Math.min(p.chomps, 2) : p.chomps;
-    const level = kind === 'idle' ? 0.55 : 1;
-    for (let i = 0; i < chomps; i++) {
-      const start = t + i * p.gap;
-      const duration = p.pitchFall + 0.02;
-      // Low thump body of the bite.
-      const osc = ctx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(p.pitchHi - i * p.pitchStep, start);
-      osc.frequency.exponentialRampToValueAtTime(p.pitchLo, start + p.pitchFall);
-      const oscGain = ctx.createGain();
-      oscGain.gain.setValueAtTime(0.0001, start);
-      oscGain.gain.exponentialRampToValueAtTime(p.oscGain * level, start + 0.02);
-      oscGain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-      osc.connect(oscGain);
-      oscGain.connect(master);
-      osc.start(start);
-      osc.stop(start + duration + 0.02);
+    const buffer = this.createChewBuffer(v);
+    if (!buffer) return;
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    const gain = this.ctx.createGain();
+    gain.gain.value = kind === 'idle' ? 0.38 : 0.85;
+    source.connect(gain);
+    gain.connect(this.master);
+    source.start(this.ctx.currentTime);
+  }
 
-      // Short crunchy teeth noise.
-      const len = Math.max(1, Math.floor(ctx.sampleRate * p.noiseMs));
-      const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let s = 0; s < len; s++) data[s] = (Math.random() * 2 - 1) * (1 - s / len);
-      const noise = ctx.createBufferSource();
-      noise.buffer = buffer;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(p.noiseHi + i * 70, start);
-      filter.frequency.exponentialRampToValueAtTime(p.noiseLo, start + p.noiseMs * 0.9);
-      filter.Q.value = p.q;
-      const noiseGain = ctx.createGain();
-      noiseGain.gain.setValueAtTime(0.0001, start);
-      noiseGain.gain.exponentialRampToValueAtTime(p.noiseGain * level, start + 0.008);
-      noiseGain.gain.exponentialRampToValueAtTime(0.0001, start + p.noiseMs);
-      noise.connect(filter);
-      filter.connect(noiseGain);
-      noiseGain.connect(master);
-      noise.start(start);
-      noise.stop(start + p.noiseMs + 0.02);
+  /** Procedural wet/crunchy chewing buffers (0.7–1.0 s) built sample-by-sample. */
+  private createChewBuffer(variant: number): AudioBuffer | null {
+    const ctx = this.ctx;
+    if (!ctx) return null;
+    const sr = ctx.sampleRate;
+    const presets = [
+      { // 0: classic — 3 rounded wet chomps with crunchy teeth
+        duration: 0.78,
+        starts: [0.03, 0.2, 0.37],
+        chompDur: 0.18,
+        attack: 0.012,
+        decayShape: 0.45,
+        squelchHz: 26,
+        wetFrom: 520,
+        wetTo: 230,
+        wetQ: 4,
+        wetLevel: 0.65,
+        crunchMin: 5,
+        crunchMax: 8,
+        crunchSpread: 0.08,
+        grainMin: 0.005,
+        grainMax: 0.016,
+        crunchFreq: 2300,
+        crunchQ: 0.9,
+        crunchLevel: 0.55,
+        thudFrom: 92,
+        thudTo: 58,
+        thudDecay: 0.045,
+        thudLevel: 0.35,
+        peak: 0.8,
+      },
+      { // 1: quick wet chewing — 4 short squelchy bites
+        duration: 0.74,
+        starts: [0.025, 0.16, 0.29, 0.42],
+        chompDur: 0.14,
+        attack: 0.009,
+        decayShape: 0.4,
+        squelchHz: 34,
+        wetFrom: 400,
+        wetTo: 190,
+        wetQ: 5,
+        wetLevel: 0.8,
+        crunchMin: 3,
+        crunchMax: 5,
+        crunchSpread: 0.055,
+        grainMin: 0.004,
+        grainMax: 0.012,
+        crunchFreq: 2800,
+        crunchQ: 1,
+        crunchLevel: 0.45,
+        thudFrom: 88,
+        thudTo: 64,
+        thudDecay: 0.032,
+        thudLevel: 0.3,
+        peak: 0.78,
+      },
+      { // 2: heavy eating — 2 slow deep chomps with lots of crunch
+        duration: 1,
+        starts: [0.04, 0.4],
+        chompDur: 0.3,
+        attack: 0.018,
+        decayShape: 0.5,
+        squelchHz: 18,
+        wetFrom: 320,
+        wetTo: 120,
+        wetQ: 3.5,
+        wetLevel: 0.6,
+        crunchMin: 9,
+        crunchMax: 14,
+        crunchSpread: 0.14,
+        grainMin: 0.006,
+        grainMax: 0.022,
+        crunchFreq: 1700,
+        crunchQ: 0.75,
+        crunchLevel: 0.75,
+        thudFrom: 72,
+        thudTo: 42,
+        thudDecay: 0.075,
+        thudLevel: 0.55,
+        peak: 0.85,
+      },
+    ] as const;
+    const p = presets[variant] ?? presets[0];
+    const len = Math.ceil(p.duration * sr);
+    const buffer = ctx.createBuffer(1, len, sr);
+    const out = buffer.getChannelData(0);
+
+    const chomps = p.starts.map((start, i) => ({
+      start,
+      dur: p.chompDur * (0.9 + Math.random() * 0.2),
+      phase: Math.random() * Math.PI * 2,
+      amp: (i === p.starts.length - 1 ? 1.1 : 1) * (0.88 + Math.random() * 0.18),
+    }));
+    const grains: { start: number; dur: number; amp: number }[] = [];
+    for (const chomp of chomps) {
+      const count = p.crunchMin + Math.floor(Math.random() * (p.crunchMax - p.crunchMin + 1));
+      for (let j = 0; j < count; j++) {
+        grains.push({
+          start: chomp.start + Math.random() * p.crunchSpread,
+          dur: p.grainMin + Math.random() * (p.grainMax - p.grainMin),
+          amp: 0.45 + Math.random() * 0.55,
+        });
+      }
     }
+    grains.sort((a, b) => a.start - b.start);
+
+    let lowWet = 0;
+    let bandWet = 0;
+    let lowCrunch = 0;
+    let bandCrunch = 0;
+    let thudPhase = 0;
+    let peak = 0;
+    const dampWet = 1 / p.wetQ;
+    const dampCrunch = 1 / p.crunchQ;
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      const noise = Math.random() * 2 - 1;
+      let wetEnv = 0;
+      let thudEnv = 0;
+      let wetFreq = p.wetFrom;
+      for (const chomp of chomps) {
+        const tau = t - chomp.start;
+        if (tau < 0 || tau >= chomp.dur) continue;
+        const u = tau / chomp.dur;
+        const wet =
+          Math.min(1, tau / p.attack) *
+          Math.exp(-tau / (chomp.dur * p.decayShape)) *
+          (0.62 + 0.38 * Math.sin(tau * p.squelchHz * Math.PI * 2 + chomp.phase)) *
+          chomp.amp;
+        if (wet > wetEnv) {
+          wetEnv = wet;
+          wetFreq = p.wetFrom + (p.wetTo - p.wetFrom) * u;
+        }
+        const th =
+          (1 - Math.exp(-tau / 0.004)) * Math.exp(-tau / p.thudDecay) * chomp.amp;
+        if (th > thudEnv) thudEnv = th;
+      }
+      let crunchEnv = 0;
+      for (const grain of grains) {
+        if (t < grain.start) break;
+        const u = (t - grain.start) / grain.dur;
+        if (u < 0 || u >= 1) continue;
+        const env = Math.pow(1 - u, 2.2) * grain.amp;
+        if (env > crunchEnv) crunchEnv = env;
+      }
+
+      const fWet = 2 * Math.sin(Math.PI * Math.min(sr * 0.45, wetFreq) / sr);
+      lowWet += fWet * bandWet;
+      const highWet = noise - lowWet - dampWet * bandWet;
+      bandWet += fWet * highWet;
+
+      const fcCrunch = Math.min(sr * 0.45, p.crunchFreq);
+      const fCrunch = 2 * Math.sin((Math.PI * fcCrunch) / sr);
+      lowCrunch += fCrunch * bandCrunch;
+      const highCrunch = noise - lowCrunch - dampCrunch * bandCrunch;
+      bandCrunch += fCrunch * highCrunch;
+
+      const thudFreq = p.thudFrom + (p.thudTo - p.thudFrom) * Math.min(1, t / p.duration);
+      thudPhase += (Math.PI * 2 * thudFreq) / sr;
+      let sample =
+        bandWet * wetEnv * p.wetLevel +
+        highCrunch * crunchEnv * p.crunchLevel +
+        Math.sin(thudPhase) * thudEnv * p.thudLevel;
+
+      let fade = 1;
+      if (t < 0.003) fade = t / 0.003;
+      const remain = p.duration - t;
+      if (remain < 0.025) fade *= Math.max(0, remain / 0.025);
+      sample *= fade;
+      out[i] = sample;
+      const mag = Math.abs(sample);
+      if (mag > peak) peak = mag;
+    }
+    if (peak > 0) {
+      const scale = p.peak / peak;
+      for (let i = 0; i < len; i++) out[i] *= scale;
+    }
+    return buffer;
   }
 
   /** Bright rising chime when a positive bonus orb is collected. */
