@@ -392,6 +392,30 @@ func TestHeadCollisionsOnlyCountInFrontHalf(t *testing.T) {
 	})
 }
 
+func TestHumanKillerGetsCombinedKillNotice(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	joinPlayer(a, 1, 0, conn)
+	a.tick = 20
+	v1 := a.newSnake(900, "Victim One", 0, true, Vec2{X: 100}, 0, 30)
+	v2 := a.newSnake(901, "Victim Two", 0, true, Vec2{X: 200}, 0, 30)
+	a.addSnake(v1)
+	a.addSnake(v2)
+	a.deaths[900] = 1
+	a.deaths[901] = 1
+	a.applyDeaths()
+	var notices []string
+	for _, m := range conn.msgs {
+		if len(m) > 0 && m[0] == protocol.MsgKillNotice {
+			r := &protocol.Reader{B: m, Off: 1}
+			notices = append(notices, r.Str())
+		}
+	}
+	if len(notices) != 1 || notices[0] != "Victim One, Victim Two" {
+		t.Fatalf("kill notices = %q, want one combined message %q", notices, "Victim One, Victim Two")
+	}
+}
+
 func TestHumanKillerGetsKillNotice(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	conn := &fakeConn{}

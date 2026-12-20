@@ -3,6 +3,7 @@ package game
 import (
 	"math"
 	"slices"
+	"strings"
 )
 
 // collisionScratch holds per-tick maps reused across ticks (no allocations in
@@ -63,6 +64,8 @@ type deathScratch struct {
 	ranks          map[uint32]uint8
 	board          []*Snake
 	victims        []uint32
+	killVictims    map[uint32][]string
+	killOrder      []uint32
 }
 
 func newDeathScratch() deathScratch {
@@ -73,6 +76,7 @@ func newDeathScratch() deathScratch {
 		killerSkins:    make(map[uint32]uint8, 16),
 		ranks:          make(map[uint32]uint8, 16),
 		board:          make([]*Snake, 0, 1024),
+		killVictims:    make(map[uint32][]string, 4),
 	}
 }
 
@@ -343,6 +347,11 @@ func (a *Arena) applyDeaths() {
 	clear(ds.killerSkins)
 	clear(ds.killerNets)
 	clear(ds.ranks)
+	for k, v := range ds.killVictims {
+		ds.killVictims[k] = v[:0]
+	}
+	clear(ds.killVictims)
+	ds.killOrder = ds.killOrder[:0]
 
 	for _, killerID := range a.deaths {
 		if killerID == 0 {
@@ -404,10 +413,14 @@ func (a *Arena) applyDeaths() {
 		killerSkin := ds.killerSkins[killerID]
 		a.removeSnake(victimID)
 
-		// Tell a human killer which snack they just eliminated.
+		// Collect victims per human killer so simultaneous kills arrive as a
+		// single message instead of overwriting each other in the UI toast.
 		if killerID != 0 && killerID != victimID {
 			if kp := a.players[killerID]; kp != nil && kp.Conn != nil {
-				kp.Conn.TrySend(encodeKillNotice(s.Name))
+				if _, ok := ds.killVictims[killerID]; !ok {
+					ds.killOrder = append(ds.killOrder, killerID)
+				}
+				ds.killVictims[killerID] = append(ds.killVictims[killerID], s.Name)
 			}
 		}
 
@@ -488,6 +501,14 @@ func (a *Arena) applyDeaths() {
 			// in the smaller, denser arena.
 			b.RespawnAt = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate))
 		}
+	}
+	for _, killerID := range ds.killOrder {
+		kp := a.players[killerID]
+		names := ds.killVictims[killerID]
+		if kp == nil || kp.Conn == nil || len(names) == 0 {
+			continue
+		}
+		kp.Conn.TrySend(encodeKillNotice(strings.Join(names, ", ")))
 	}
 }
 
