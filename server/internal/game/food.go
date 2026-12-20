@@ -2,6 +2,7 @@ package game
 
 import (
 	"math"
+	"slices"
 
 	"leasy/server/internal/protocol"
 )
@@ -454,19 +455,39 @@ func (a *Arena) removeExcessFood(budget int) {
 }
 
 // trimFoodOutsideArena removes pellets outside the current playable circle
-// (the zone line is arenaRadius). It is called when the arena shrinks.
+// (the zone line is arenaRadius). It is called when the arena shrinks, every
+// tick while it does, so it only looks at grid cells that reach past the
+// circle instead of at every pellet.
 func (a *Arena) trimFoodOutsideArena() {
 	limit2 := a.arenaRadius * a.arenaRadius
-	// Walk backwards: removeFood swaps the last pellet into the hole.
-	for i := len(a.foods) - 1; i >= 0; i-- {
-		if i >= len(a.foods) {
-			continue
-		}
-		f := a.foods[i]
-		if f.Pos.X*f.Pos.X+f.Pos.Y*f.Pos.Y > limit2 {
-			a.removeFood(f)
+	g := a.foodGrid
+	out := a.foodTrimScratch[:0]
+	for cy := 0; cy < g.n; cy++ {
+		y0 := g.origin + float64(cy)*g.cellSize
+		fy := max(math.Abs(y0), math.Abs(y0+g.cellSize))
+		for cx := 0; cx < g.n; cx++ {
+			// Border cells also hold pellets clamped in from beyond the grid.
+			border := cx == 0 || cy == 0 || cx == g.n-1 || cy == g.n-1
+			x0 := g.origin + float64(cx)*g.cellSize
+			fx := max(math.Abs(x0), math.Abs(x0+g.cellSize))
+			if !border && fx*fx+fy*fy <= limit2 {
+				continue // the whole cell is inside the circle
+			}
+			for _, f := range g.cells[cy*g.n+cx].foods {
+				if f.Pos.X*f.Pos.X+f.Pos.Y*f.Pos.Y > limit2 {
+					out = append(out, f)
+				}
+			}
 		}
 	}
+	// removeFood swaps the last pellet into the hole: removing in descending
+	// index order leaves a.foods exactly as a backward walk over it would.
+	slices.SortFunc(out, func(x, y *Food) int { return int(y.gidx) - int(x.gidx) })
+	for _, f := range out {
+		a.removeFood(f)
+	}
+	clear(out)
+	a.foodTrimScratch = out[:0]
 }
 
 // pickAmbientSpawnPos picks a uniformly random point in the playable disk and

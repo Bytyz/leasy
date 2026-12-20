@@ -145,6 +145,8 @@ type Arena struct {
 	// Joins and respawns each run safeSpawn; a reconnect wave (deploy,
 	// restart) would otherwise spend seconds of arena time in one tick.
 	// At most spawnsPerTick run per tick, the rest wait here in order.
+	foodTrimScratch []*Food // trimFoodOutsideArena
+
 	spawnQueue  []Event
 	spawnBudget int
 
