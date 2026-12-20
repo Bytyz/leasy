@@ -289,6 +289,21 @@ func (a *Arena) encodeOrbReverse(netID uint16, x, y, angle, freeze float64) []by
 	return w.B
 }
 
+// mayViewSnake reports whether viewer vs could plausibly see any part of
+// snake d (head, middle or tail inside its view radius plus a margin).
+func (a *Arena) mayViewSnake(vs *Snake, d *Snake) bool {
+	r := a.viewRadiusForSnake(vs) + 200
+	r2 := r * r
+	if dist2(vs.Head, d.Head) <= r2 {
+		return true
+	}
+	n := len(d.Segments)
+	if n == 0 {
+		return false
+	}
+	return dist2(vs.Head, d.Segments[n/2]) <= r2 || dist2(vs.Head, d.Segments[n-1]) <= r2
+}
+
 func (a *Arena) broadcastOrbReverse(s *Snake, targetHead Vec2, angle, freeze float64) {
 	if s == nil {
 		return
@@ -303,7 +318,7 @@ func (a *Arena) broadcastOrbReverse(s *Snake, targetHead Vec2, angle, freeze flo
 			continue
 		}
 		vs := a.snakes[p.ID]
-		if vs == nil || !p.Alive || !a.remoteDeathAudience(vs, s) {
+		if vs == nil || !p.Alive || !a.mayViewSnake(vs, s) {
 			continue
 		}
 		p.Conn.TrySend(msg)

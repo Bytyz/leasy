@@ -575,35 +575,48 @@ func TestParallelSnapshotsManyPlayers(t *testing.T) {
 	}
 }
 
-// ---- L5: deaths are only announced to viewers that could see them ----
+// ---- L5 / N19: deaths are only announced to viewers that saw the snake ----
 
-func TestRemoteDeathOnlyToNearbyViewers(t *testing.T) {
-	a := NewArena(testConfig(), nil)
+func TestRemoteDeathOnlyToViewersThatSawIt(t *testing.T) {
+	cfg := testConfig()
+	a := NewArena(cfg, nil)
 	nearConn, farConn := &fakeConn{}, &fakeConn{}
-	joinPlayer(a, 1, 0, nearConn)
-	joinPlayer(a, 2, 0, farConn)
+	near := joinPlayer(a, 1, 0, nearConn)
+	far := joinPlayer(a, 2, 0, farConn)
 	a.snakes[1].Head = Vec2{X: 0, Y: 0}
 	a.snakes[2].Head = Vec2{X: 0, Y: 1900}
 	for _, s := range []*Snake{a.snakes[1], a.snakes[2]} {
 		for i := range s.Segments {
 			s.Segments[i] = s.Head
 		}
+		s.bbMin, s.bbMax = s.Head, s.Head
 	}
 	victim := a.newSnake(300, "v", 0, true, Vec2{X: 100, Y: 0}, 0, 30)
 	a.addSnake(victim)
+	a.tick++
+	a.sendSnapshot(near)
+	a.sendSnapshot(far)
 	a.deaths[300] = 0
 	a.applyDeaths()
-	count := func(c *fakeConn) int {
-		n := 0
-		for _, m := range c.msgs {
-			if m[0] == protocol.MsgRemoteDeath {
-				n++
-			}
+	a.tick++
+	a.sendSnapshot(near)
+	a.sendSnapshot(far)
+	a.tick++
+	a.sendSnapshot(near) // listed once only
+	deaths := func(c *fakeConn) [][]uint16 {
+		_, snaps := decodeConn(t, cfg, c.msgs)
+		var out [][]uint16
+		for _, s := range snaps[len(snaps)-2:] {
+			out = append(out, s.deaths)
 		}
-		return n
+		return out
 	}
-	if count(nearConn) != 1 || count(farConn) != 0 {
-		t.Fatalf("remote death near=%d far=%d, want 1/0", count(nearConn), count(farConn))
+	vnet := a.netIDs.owner[300]
+	if got := deaths(nearConn); len(got[0]) != 1 || got[0][0] != vnet || len(got[1]) != 0 {
+		t.Fatalf("near viewer deaths %v, want [[%d] []]", got, vnet)
+	}
+	if got := deaths(farConn); len(got[0])+len(got[1]) != 0 {
+		t.Fatalf("far viewer deaths %v, want none", got)
 	}
 }
 

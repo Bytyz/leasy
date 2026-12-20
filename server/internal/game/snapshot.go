@@ -1,7 +1,6 @@
 package game
 
 import (
-	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -34,6 +33,7 @@ type knownSnake struct {
 	mass     uint32 // last sent mass: mass*10 (remote) or float32 bits (self)
 	score    uint32 // last sent self score
 	bodyLen  uint32 // last sent body length * 2 (remote)
+	hx, hy   uint16 // last sent quantized self head
 }
 
 // orbSlot is one entry of the viewer's orb table (see writeOrbs).
@@ -51,16 +51,65 @@ type orbSlot struct {
 // v18 delta encoding is relative to. Reset whenever the client is told to
 // reset (first snapshot, or after a snapshot was dropped).
 type viewerSync struct {
-	valid      bool
-	tick       uint32
-	ack        uint32
-	playRadius uint32 // float32 bits
-	rank       uint16
-	total      uint16
-	real       uint16
-	orbTotal   uint16
-	orbs       []orbSlot
-	lbNames    map[uint16]uint32 // leaderboard names sent: net ID -> ident
+	valid    bool
+	tick     uint32
+	ack      uint32
+	playR8   int32 // play radius in 1/8 units
+	rank     uint16
+	total    uint16
+	real     uint16
+	orbTotal uint16
+	orbs     []orbSlot
+	lbNames  map[uint16]uint32 // leaderboard names sent: net ID -> ident
+	slots    slotTable         // remote record slots (N15)
+}
+
+// slotTable maps net IDs to the one-byte record slots of one viewer. A slot
+// is bound on the wire (FlagBind) the first time it carries a net ID; when
+// all are taken the least recently used one not in the current snapshot is
+// rebound. Slot SlotUnbound is never stored.
+type slotTable struct {
+	net   [protocol.SlotUnbound]uint16
+	last  [protocol.SlotUnbound]uint32 // snapCount of the last record using it
+	used  [protocol.SlotUnbound]bool
+	byNet map[uint16]uint8
+}
+
+func (t *slotTable) reset() {
+	clear(t.byNet)
+	t.used = [protocol.SlotUnbound]bool{}
+}
+
+// slotFor returns netID's slot and whether the record must bind it.
+func (t *slotTable) slotFor(netID uint16, snap uint32) (uint8, bool) {
+	if t.byNet == nil {
+		t.byNet = make(map[uint16]uint8, 64)
+	}
+	if slot, ok := t.byNet[netID]; ok {
+		t.last[slot] = snap
+		return slot, false
+	}
+	pick := -1
+	for i := range t.used {
+		if !t.used[i] {
+			pick = i
+			break
+		}
+		if t.last[i] != snap && (pick < 0 || t.last[i] < t.last[pick]) {
+			pick = i
+		}
+	}
+	if pick < 0 {
+		return protocol.SlotUnbound, true
+	}
+	if t.used[pick] {
+		delete(t.byNet, t.net[pick])
+	}
+	t.used[pick] = true
+	t.net[pick] = netID
+	t.last[pick] = snap
+	t.byNet[netID] = uint8(pick)
+	return uint8(pick), true
 }
 
 // orbWire is an orb's quantized state, computed once per tick for all
@@ -81,6 +130,9 @@ type snapEncoder struct {
 	removes   []uint32
 	dropCells []int32
 	refs      []foodRef
+	deaths    []uint16 // net IDs for the SnapDeaths block
+	groups    []foodGroup
+	loose     []*Food
 	orbs      []int // indices into Arena.orbWire
 	orbNew    []int
 	orbUpd    []int
@@ -259,6 +311,8 @@ func (a *Arena) sendSnapshotWith(p *Player, enc *snapEncoder) bool {
 	}
 	protocol.PutBuffer(msg)
 	enc.dropped++
+	// The board it may have carried is resent with the next snapshot.
+	p.lbDue = p.lbDue || a.lbTop != nil
 	if greet {
 		enc.failed = append(enc.failed, p)
 	}
@@ -281,6 +335,9 @@ func (a *Arena) resetViewer(p *Player, enc *snapEncoder) {
 	clear(p.known)
 	sy := &p.sync
 	sy.orbs = sy.orbs[:0]
+	sy.slots.reset()
+	// The client drops its leaderboard name cache on reset too.
+	clear(sy.lbNames)
 	sy.valid = true
 }
 
@@ -363,9 +420,17 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	}
 
 	tick := uint32(a.tick)
-	playRadius := math.Float32bits(float32(a.arenaRadius))
-	if reset || playRadius != sy.playRadius {
+	playR8 := protocol.Q8(a.arenaRadius)
+	if reset || playR8 != sy.playR8 {
 		headerFlags |= protocol.SnapPlayRadius
+	}
+	enc.deaths = a.viewerDeaths(p, sy.tick, enc.deaths[:0], reset)
+	if len(enc.deaths) > 0 {
+		headerFlags |= protocol.SnapDeaths
+	}
+	if p.lbDue {
+		headerFlags |= protocol.SnapLeaderboard
+		p.lbDue = false
 	}
 	timers := a.viewerTimers(self)
 	var timerMask uint8
@@ -401,8 +466,12 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	}
 	sy.tick, sy.ack = tick, p.LastSeq
 	if headerFlags&protocol.SnapPlayRadius != 0 {
-		w.F32(math.Float32frombits(playRadius))
-		sy.playRadius = playRadius
+		if headerFlags&protocol.SnapAbsolute != 0 {
+			w.Uvarint(uint64(max(playR8, 0)))
+		} else {
+			w.SignedVarint(playR8 - sy.playR8)
+		}
+		sy.playR8 = max(playR8, 0)
 	}
 	if headerFlags&protocol.SnapTimers != 0 {
 		// Remaining time in ticks, only for the set bits, in timer order.
@@ -422,6 +491,15 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	if headerFlags&protocol.SnapOrbTotal != 0 {
 		w.Uvarint(uint64(orbTotal))
 		sy.orbTotal = orbTotal
+	}
+	if headerFlags&protocol.SnapDeaths != 0 {
+		w.Uvarint(uint64(len(enc.deaths)))
+		for _, id := range enc.deaths {
+			w.U16(id)
+		}
+	}
+	if headerFlags&protocol.SnapLeaderboard != 0 {
+		a.writeLeaderboard(w, p)
 	}
 
 	count := len(enc.cand)

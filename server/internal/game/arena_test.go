@@ -590,9 +590,8 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 				t.Fatalf("loser %d is still alive", loserID)
 			}
 			loserConn := conn1
-			winnerConn := conn2
 			if loserID == 2 {
-				loserConn, winnerConn = conn2, conn1
+				loserConn = conn2
 			}
 			wantName := "One"
 			if winnerID == 2 {
@@ -630,17 +629,13 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 				t.Fatalf("head-on death cause = %d, want %d", cause, wantCause)
 			}
 
-			sawPop := false
-			for _, msg := range winnerConn.msgs {
-				if len(msg) >= 3 && msg[0] == protocol.MsgRemoteDeath {
-					sawPop = true
-					if id := uint32(binary.LittleEndian.Uint16(msg[1:3])); id != loserID {
-						t.Fatalf("remote death id = %d, want %d", id, loserID)
-					}
-				}
+			// The pop animation rides in the viewers' next snapshots.
+			logged := false
+			for _, e := range a.deathLog {
+				logged = logged || (e.id == loserID && e.netID == a.netIDs.owner[loserID])
 			}
-			if !sawPop {
-				t.Fatal("winner did not receive RemoteDeath pop notification")
+			if !logged {
+				t.Fatalf("loser %d missing from the death log %+v", loserID, a.deathLog)
 			}
 		})
 	}

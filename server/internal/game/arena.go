@@ -94,6 +94,8 @@ type Player struct {
 	// snapshot regardless of its stagger slot (join, resume, respawn). If
 	// that one cannot be queued the player is disconnected.
 	greetPending bool
+	// lbDue asks the player's next snapshot to carry the leaderboard.
+	lbDue bool
 	// deathMsg is a Death message the full send queue refused; it is
 	// retried every tick (S12) and the player is only disconnected if the
 	// queue stays full for deathRetrySeconds.
@@ -152,6 +154,11 @@ type Arena struct {
 
 	// deathRetries lists players holding an unsent Death message.
 	deathRetries []uint32
+	// deathLog lists recent deaths for the snapshots' SnapDeaths blocks.
+	deathLog []deathLogEntry
+	// lbTop is the latest leaderboard, sent inside the snapshots of players
+	// with lbDue set (once a second, and right after join/respawn).
+	lbTop []lbEntry
 
 	players        map[uint32]*Player
 	snakes         map[uint32]*Snake
@@ -181,6 +188,7 @@ type Arena struct {
 	bodyEpochSeq     uint32
 	encoders         []*snapEncoder
 	visGrid          visGrid // snake bounding boxes for selectVisible
+	foodPosBits      uint8   // low coordinate bits of grouped food adds
 	dueScratch       []*Player
 
 	foods            []*Food
@@ -297,6 +305,7 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 	for i := 0; i < a.encoderCount(); i++ {
 		a.encoders = append(a.encoders, newSnapEncoder())
 	}
+	a.foodPosBits = foodPosBits(a.foodGrid.cellSize, a.quantRadius())
 	a.snapshotEvery = cfg.SnapshotEvery()
 	a.leaderboardEvery = maxInt(1, cfg.TickRate*rankUpdateSeconds) // UI values refresh every second
 	// The arena starts at the radius for the initial bot roster (bots count

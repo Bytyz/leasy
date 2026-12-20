@@ -6,13 +6,96 @@ import (
 	"leasy/server/internal/protocol"
 )
 
+// foodGroup is a run of enc.adds (sorted by cell, then ID) in one cell.
+type foodGroup struct {
+	cell       int32
+	start, end int
+}
+
+// foodPosBits picks how many low bits of each quantized coordinate a grouped
+// pellet carries: enough that every pellet of a cell lies within half the
+// window around the cell centre, with slack for the client's own rounding
+// of that centre. Sent in Welcome.
+func foodPosBits(cellSize, quantRadius float64) uint8 {
+	steps := cellSize / (2 * quantRadius / 65535)
+	if steps/2+foodCenterSlack+2 < 512 {
+		return 10
+	}
+	return 11 // wider cells (small arenas) fall back to escapes as needed
+}
+
+// foodCenterSlack is the q-step margin kept between a grouped pellet and the
+// edge of its reconstruction window.
+const foodCenterSlack = 16
+
 // writeFood writes pellet adds, whole cells that left the view and single
-// removed pellets.
+// removed pellets. Adds of a cell with at least FoodGroupMin new pellets are
+// sent as a group (cell index once, low coordinate bits per pellet: N17);
+// the rest go to a loose list with absolute positions.
 func (a *Arena) writeFood(w *protocol.Writer, enc *snapEncoder) {
 	radius := a.quantRadius()
-	// Sort by food ID so adds/removes can use small delta-varint IDs; order
-	// within each list is irrelevant to the client.
+	g := a.foodGrid
 	slices.SortFunc(enc.adds, func(x, y *Food) int {
+		switch {
+		case x.cell != y.cell:
+			return int(x.cell) - int(y.cell)
+		case x.ID < y.ID:
+			return -1
+		case x.ID > y.ID:
+			return 1
+		}
+		return 0
+	})
+	enc.groups = enc.groups[:0]
+	loose := enc.loose[:0]
+	for i := 0; i < len(enc.adds); {
+		j := i + 1
+		for j < len(enc.adds) && enc.adds[j].cell == enc.adds[i].cell {
+			j++
+		}
+		if j-i >= protocol.FoodGroupMin {
+			enc.groups = append(enc.groups, foodGroup{cell: enc.adds[i].cell, start: i, end: j})
+		} else {
+			loose = append(loose, enc.adds[i:j]...)
+		}
+		i = j
+	}
+
+	bits := a.foodPosBits
+	mask := uint32(1)<<bits - 1
+	half := 1 << (bits - 1)
+	w.Uvarint(uint64(len(enc.groups)))
+	prevCell := int32(0)
+	prevID := uint32(0)
+	for _, gr := range enc.groups {
+		w.Uvarint(uint64(gr.cell - prevCell))
+		prevCell = gr.cell
+		w.Uvarint(uint64(gr.end - gr.start))
+		cx, cy := int(gr.cell)%g.n, int(gr.cell)/g.n
+		qcx := int(protocol.Quantize(g.origin+(float64(cx)+0.5)*g.cellSize, radius))
+		qcy := int(protocol.Quantize(g.origin+(float64(cy)+0.5)*g.cellSize, radius))
+		for _, f := range enc.adds[gr.start:gr.end] {
+			w.SignedVarint(int32(f.ID - prevID))
+			prevID = f.ID
+			qx, qy := protocol.Quantize(f.Pos.X, radius), protocol.Quantize(f.Pos.Y, radius)
+			packed := uint32(foodColorKind(f))
+			dx, dy := int(qx)-qcx, int(qy)-qcy
+			lim := half - foodCenterSlack
+			if dx < -lim || dx >= lim || dy < -lim || dy >= lim {
+				// Clamped into a border cell from outside the grid.
+				w.U32(packed | protocol.FoodPackEscape)
+				w.U16(qx)
+				w.U16(qy)
+			} else {
+				packed |= (uint32(qx)&mask)<<protocol.FoodPackShift | (uint32(qy)&mask)<<(protocol.FoodPackShift+bits)
+				w.U32(packed)
+			}
+			w.Uvarint(uint64(foodWireValue(f.Value)))
+		}
+	}
+
+	// Loose adds: sorted by food ID so they can use small delta-varint IDs.
+	slices.SortFunc(loose, func(x, y *Food) int {
 		switch {
 		case x.ID < y.ID:
 			return -1
@@ -21,20 +104,22 @@ func (a *Arena) writeFood(w *protocol.Writer, enc *snapEncoder) {
 		}
 		return 0
 	})
-	w.Uvarint(uint64(len(enc.adds)))
+	w.Uvarint(uint64(len(loose)))
 	prev := uint32(0)
-	for _, f := range enc.adds {
+	for _, f := range loose {
 		w.Uvarint(uint64(f.ID - prev))
 		prev = f.ID
 		w.U16(protocol.Quantize(f.Pos.X, radius))
 		w.U16(protocol.Quantize(f.Pos.Y, radius))
-		// color (6 bits, max 39) + kind (2 bits) packed into one byte.
-		w.U8(((uint8(f.Kind) & 0x03) << 6) | (f.Color & 0x3f))
+		w.U8(foodColorKind(f))
 		w.Uvarint(uint64(foodWireValue(f.Value)))
 	}
+	clear(loose)
+	enc.loose = loose[:0]
+
 	slices.Sort(enc.dropCells)
 	w.Uvarint(uint64(len(enc.dropCells)))
-	prevCell := int32(0)
+	prevCell = 0
 	for _, c := range enc.dropCells {
 		w.Uvarint(uint64(c - prevCell))
 		prevCell = c
@@ -46,6 +131,11 @@ func (a *Arena) writeFood(w *protocol.Writer, enc *snapEncoder) {
 		w.Uvarint(uint64(id - prev))
 		prev = id
 	}
+}
+
+// foodColorKind packs color (6 bits, max 39) and kind (2 bits) in a byte.
+func foodColorKind(f *Food) uint8 {
+	return ((uint8(f.Kind) & 0x03) << 6) | (f.Color & 0x3f)
 }
 
 // diffFood brings the viewer's pellet set up to date cell by cell. Cells whose

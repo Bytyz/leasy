@@ -1,9 +1,9 @@
 // Binary wire format. Keep in sync with server/internal/protocol and
 // protocol/PROTOCOL.md.
 //
-// Protocol v18 is stateful: snapshots are deltas against the previous one on
-// the same connection (tick/ack, remote bodies, pellets by grid cell, orb
-// slots, names). ServerDecoder keeps that state and expands every snapshot
+// Protocol v19 is stateful: snapshots are deltas against the previous one on
+// the same connection (tick/ack, play radius, own head and score, remote
+// bodies, sizes and record slots, pellets by grid cell, orb slots, names). ServerDecoder keeps that state and expands every snapshot
 // back into absolute values; it mirrors the reference decoder in
 // server/internal/game/wire_decoder_test.go, and both are checked against
 // protocol/fixtures/fixture.json.
@@ -13,7 +13,7 @@ import { ORB_SPEED_MAX, snakeRadius } from './constants.ts';
 export { ORB_SPEED_MAX };
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 18;
+export const PROTOCOL_VERSION = 19;
 
 /** Death cause codes in MsgDeath. */
 export const DeathCause = {
@@ -32,10 +32,12 @@ export const Msg = {
   Emote: 0x07,
   Welcome: 0x81,
   Snapshot: 0x82,
+  /** No longer sent since v19 (rides in the snapshot: SnapLeaderboard). */
   Leaderboard: 0x83,
   Death: 0x84,
   Pong: 0x85,
   Error: 0x86,
+  /** No longer sent since v19 (rides in the snapshot: SnapDeaths). */
   RemoteDeath: 0x87,
   OrbBoom: 0x88,
   OrbReverse: 0x89,
@@ -43,40 +45,55 @@ export const Msg = {
   OrbPickup: 0x8B,
 } as const;
 
-// Snake record flags (uvarint).
+// Snake record flags (uvarint). Frequent bits sit in the low seven.
 export const FlagBoost = 1 << 0;
 export const FlagSelf = 1 << 1;
 export const FlagStopped = 1 << 2;
-/** The record carries skin + name; otherwise reuse the cached identity. */
-export const FlagIdentity = 1 << 3;
-/** The record carries a u8 emote id after the optional identity. */
-export const FlagEmote = 1 << 4;
+/** Spawn invulnerability is still active. */
+export const FlagProtected = 1 << 3;
+/** The server trail is shorter than the body: cut the trail to TrailLen. */
+export const FlagPinned = 1 << 4;
 /** The record carries the mass (and, for remote snakes, the body length). */
 export const FlagSize = 1 << 5;
-/** The remote body is sent in full (outline seed) instead of as a delta. */
+/**
+ * Remote: the body is sent in full (outline seed) and mass/length are
+ * absolute. Self: score and head are absolute (otherwise deltas).
+ */
 export const FlagSeed = 1 << 6;
 /** Active orb speed bonus: +20% / -20% of base speed. */
 export const FlagSpeedUp = 1 << 7;
 export const FlagSpeedDown = 1 << 8;
-/** Spawn invulnerability is still active. */
-export const FlagProtected = 1 << 9;
+/** The record carries skin + name; otherwise reuse the cached identity. */
+export const FlagIdentity = 1 << 9;
 /** Invisibility bonus is active (98% transparent). */
 export const FlagInvisible = 1 << 10;
 /** Control inversion bonus is active (show the 💫 icon above the head). */
 export const FlagInverted = 1 << 11;
-/** The server trail is shorter than the body: cut the trail to TrailLen. */
-export const FlagPinned = 1 << 12;
-/** Self record carries the player's score as a uvarint after the mass. */
+/** The record carries a u8 emote id after the optional identity. */
+export const FlagEmote = 1 << 12;
+/** Self record carries the player's score (absolute with FlagSeed). */
 export const FlagScore = 1 << 13;
+/** Remote record carries its u16 net ID after the slot: bind the slot. */
+export const FlagBind = 1 << 14;
+/** Remote record slot that binds nothing (all slots in use this snapshot). */
+export const SLOT_UNBOUND = 255;
 
 // Snapshot header flags (u8).
 export const SnapAbsolute = 1 << 0;
-/** Drop all per-connection sync state (pellets, bodies, orbs) first. */
+/** Drop all per-connection sync state (pellets, bodies, orbs, slots) first. */
 export const SnapReset = 1 << 1;
 export const SnapPlayRadius = 1 << 2;
 export const SnapTimers = 1 << 3;
 export const SnapRanks = 1 << 4;
 export const SnapOrbTotal = 1 << 5;
+/** Net IDs of snakes from the previous snapshot that died since. */
+export const SnapDeaths = 1 << 6;
+/** The top list follows. */
+export const SnapLeaderboard = 1 << 7;
+
+// Grouped food adds: u32 = color/kind byte | escape bit | low bits of qx, qy.
+const FOOD_PACK_ESCAPE = 1 << 8;
+const FOOD_PACK_SHIFT = 9;
 
 // Leaderboard entry flags (u8).
 export const LeaderName = 1 << 0;
@@ -105,6 +122,8 @@ export interface Welcome {
   foodOrigin: number;
   foodCellSize: number;
   foodCells: number;
+  /** Low coordinate bits of grouped food adds. */
+  foodPosBits: number;
   startMass: number;
   minBoostMass: number;
   baseSpeed: number;
@@ -205,6 +224,10 @@ export interface Snapshot {
   orbs: OrbState[];
   /** Total alive orbs on the whole map (not only the visible ones). */
   orbTotal: number;
+  /** Net IDs of snakes from the previous snapshot that died since (pop them). */
+  deaths: number[];
+  /** The top list, when this snapshot carries one. */
+  leaderboard: LeaderboardEntry[] | null;
 }
 
 export interface LeaderboardEntry {
@@ -234,11 +257,6 @@ export interface Death {
   rank: number;
   /** Death cause code, see DeathCause. */
   deathCause: number;
-}
-
-export interface RemoteDeath {
-  type: 'remoteDeath';
-  id: number;
 }
 
 export interface OrbBoom {
@@ -283,9 +301,7 @@ export interface ErrorMessage {
 export type ServerMessage =
   | Welcome
   | Snapshot
-  | Leaderboard
   | Death
-  | RemoteDeath
   | Pong
   | OrbBoom
   | OrbReverse
@@ -376,6 +392,13 @@ class Reader {
     this.offset += len;
     return this.decoder.decode(bytes);
   }
+}
+
+/** protocol.Quantize on the server (only used for a cell centre estimate). */
+function quantize(v: number, radius: number): number {
+  if (radius <= 0) return 0;
+  const t = Math.min(Math.max((v + radius) / (2 * radius), 0), 1);
+  return Math.floor(t * 65535 + 0.5);
 }
 
 /** Same float64 expression as protocol.Dequantize on the server. */
@@ -544,7 +567,13 @@ class BodyTrail {
 
 interface SyncedSnake {
   mass: number;
+  /** Remote: mass * 10 and body length * 2 as on the wire (delta bases). */
+  massQ: number;
+  lenQ: number;
   score: number;
+  /** Self: quantized head (delta base). */
+  hx: number;
+  hy: number;
   bodyLen: number;
   body: BodyTrail;
 }
@@ -579,10 +608,13 @@ export class ServerDecoder {
   private foodOrigin = 0;
   private foodCellSize = 1;
   private foodCells = 1;
+  private foodPosBits = 10;
+  private selfId = 0;
   private geometry: BodyGeometry = { radiusBase: 0, radiusScale: 0, spacingFactor: 1, maxSegments: 3 };
   private tick = 0;
   private ack = 0;
   private playRadius = 0;
+  private playR8 = 0;
   private rank = 0;
   private total = 0;
   private realPlayers = 0;
@@ -594,6 +626,8 @@ export class ServerDecoder {
   private cellFoods = new Map<number, Set<number>>();
   private orbSlots: OrbSlot[] = [];
   private leaderNames = new Map<number, string>();
+  /** Remote record slot -> net ID (-1 = unbound). */
+  private slots = new Int32Array(SLOT_UNBOUND).fill(-1);
 
   decode(buffer: ArrayBuffer): ServerMessage | null {
     const r = new Reader(buffer);
@@ -609,8 +643,6 @@ export class ServerDecoder {
         return done(this.welcome(r));
       case Msg.Snapshot:
         return done(this.snapshot(r));
-      case Msg.Leaderboard:
-        return done(this.leaderboard(r));
       case Msg.Death: {
         const victimId = r.u16();
         const killerId = r.u16();
@@ -622,8 +654,6 @@ export class ServerDecoder {
         const deathCause = r.u8();
         return done({ type: 'death', victimId, killerId, score, bestScore, newRecord, killerName, rank, deathCause });
       }
-      case Msg.RemoteDeath:
-        return done({ type: 'remoteDeath', id: r.u16() });
       case Msg.OrbBoom:
         return done({ type: 'orbBoom', x: r.f32(), y: r.f32(), radius: r.f32() });
       case Msg.OrbReverse:
@@ -641,12 +671,14 @@ export class ServerDecoder {
     }
   }
 
-  /** Drops the snapshot sync state (bodies, pellets, orbs). */
+  /** Drops the snapshot sync state (bodies, pellets, orbs, slots, board names). */
   reset(): void {
     this.snakes.clear();
     this.foodCellOf.clear();
     this.cellFoods.clear();
     this.orbSlots.length = 0;
+    this.slots.fill(-1);
+    this.leaderNames.clear();
   }
 
   private welcome(r: Reader): Welcome {
@@ -660,6 +692,7 @@ export class ServerDecoder {
     const foodOrigin = r.f64();
     const foodCellSize = r.f64();
     const foodCells = r.u16();
+    const foodPosBits = r.u8();
     const w: Welcome = {
       type: 'welcome',
       playerId,
@@ -672,6 +705,7 @@ export class ServerDecoder {
       foodOrigin,
       foodCellSize,
       foodCells,
+      foodPosBits,
       startMass: r.f32(),
       minBoostMass: r.f32(),
       baseSpeed: r.f32(),
@@ -692,6 +726,8 @@ export class ServerDecoder {
     this.foodOrigin = foodOrigin;
     this.foodCellSize = foodCellSize || 1;
     this.foodCells = Math.max(1, foodCells);
+    this.foodPosBits = foodPosBits;
+    this.selfId = playerId;
     this.geometry = {
       radiusBase: w.radiusBase,
       radiusScale: w.radiusScale,
@@ -727,7 +763,10 @@ export class ServerDecoder {
       this.tick = (this.tick + r.uvarint()) >>> 0;
       this.ack = (this.ack + r.svarint()) >>> 0;
     }
-    if ((flags & SnapPlayRadius) !== 0) this.playRadius = r.f32();
+    if ((flags & SnapPlayRadius) !== 0) {
+      this.playR8 = (flags & SnapAbsolute) !== 0 ? r.uvarint() : this.playR8 + r.svarint();
+      this.playRadius = this.playR8 / 8;
+    }
     const timers = new Array<number>(TIMER_COUNT).fill(0);
     if ((flags & SnapTimers) !== 0) {
       const mask = r.u8();
@@ -741,6 +780,11 @@ export class ServerDecoder {
       this.realPlayers = r.uvarint();
     }
     if ((flags & SnapOrbTotal) !== 0) this.orbTotal = r.uvarint();
+    const deaths: number[] = [];
+    if ((flags & SnapDeaths) !== 0) {
+      for (let i = 0, n = r.uvarint(); i < n; i++) deaths.push(r.u16());
+    }
+    const leaderboard = (flags & SnapLeaderboard) !== 0 ? this.leaderboard(r) : null;
 
     const snakeCount = r.uvarint();
     const snakes: SnakeState[] = [];
@@ -757,15 +801,10 @@ export class ServerDecoder {
     }
 
     const foodAdds: FoodState[] = [];
-    let id = 0;
-    for (let i = 0, n = r.uvarint(); i < n; i++) {
-      id += r.uvarint();
-      const qx = r.u16();
-      const qy = r.u16();
-      const packed = r.u8();
+    const addFood = (id: number, qx: number, qy: number, packed: number, value: number): number => {
       const x = dequantize(qx, this.radius);
       const y = dequantize(qy, this.radius);
-      foodAdds.push({ id, x, y, color: packed & 0x3f, kind: (packed >>> 6) & 0x03, value: r.uvarint() / 10 });
+      foodAdds.push({ id, x, y, color: packed & 0x3f, kind: (packed >>> 6) & 0x03, value });
       this.forgetFood(id);
       const cell = this.foodCell(x, y);
       this.foodCellOf.set(id, cell);
@@ -775,6 +814,50 @@ export class ServerDecoder {
         this.cellFoods.set(cell, set);
       }
       set.add(id);
+      return cell;
+    };
+    // Grouped adds: the cell index once, then the low bits of each
+    // coordinate, unwrapped around the cell centre.
+    const bits = this.foodPosBits;
+    const mask = (1 << bits) - 1;
+    const half = 1 << (bits - 1);
+    const unpack = (local: number, center: number): number => {
+      let d = (local - center) & mask;
+      if (d >= half) d -= mask + 1;
+      return center + d;
+    };
+    let id = 0;
+    let groupCell = 0;
+    for (let g = 0, groups = r.uvarint(); g < groups; g++) {
+      groupCell += r.uvarint();
+      const n = r.uvarint();
+      const cx = groupCell % this.foodCells;
+      const cy = Math.floor(groupCell / this.foodCells);
+      const qcx = quantize(this.foodOrigin + (cx + 0.5) * this.foodCellSize, this.radius);
+      const qcy = quantize(this.foodOrigin + (cy + 0.5) * this.foodCellSize, this.radius);
+      for (let i = 0; i < n; i++) {
+        id = (id + r.svarint()) >>> 0;
+        const packed = r.u32();
+        let qx: number;
+        let qy: number;
+        if ((packed & FOOD_PACK_ESCAPE) !== 0) {
+          qx = r.u16();
+          qy = r.u16();
+        } else {
+          qx = unpack((packed >>> FOOD_PACK_SHIFT) & mask, qcx);
+          qy = unpack((packed >>> (FOOD_PACK_SHIFT + bits)) & mask, qcy);
+        }
+        const cell = addFood(id, qx, qy, packed & 0xff, r.uvarint() / 10);
+        if (cell !== groupCell) throw new ProtocolError(`pellet ${id} outside its group cell ${groupCell}`);
+      }
+    }
+    id = 0;
+    for (let i = 0, n = r.uvarint(); i < n; i++) {
+      id += r.uvarint();
+      const qx = r.u16();
+      const qy = r.u16();
+      const packed = r.u8();
+      addFood(id, qx, qy, packed, r.uvarint() / 10);
     }
     const foodRemoves: number[] = [];
     let cell = 0;
@@ -833,6 +916,8 @@ export class ServerDecoder {
       foodRemoves,
       orbs,
       orbTotal: this.orbTotal,
+      deaths,
+      leaderboard,
     };
   }
 
@@ -860,8 +945,21 @@ export class ServerDecoder {
   }
 
   private decodeSnake(r: Reader): SnakeState {
-    const id = r.u16();
     const flags = r.uvarint();
+    const self = (flags & FlagSelf) !== 0;
+    let id: number;
+    if (self) {
+      id = this.selfId; // the self record carries no net ID (Welcome has it)
+    } else {
+      const slot = r.u8();
+      if ((flags & FlagBind) !== 0) {
+        id = r.u16();
+        if (slot !== SLOT_UNBOUND) this.slots[slot] = id;
+      } else {
+        id = slot === SLOT_UNBOUND ? -1 : this.slots[slot];
+        if (id < 0) throw new ProtocolError(`record uses unbound slot ${slot}`);
+      }
+    }
     if ((flags & FlagIdentity) !== 0) {
       const skin = r.u8();
       this.identities.set(id, { skin, name: r.str() });
@@ -870,25 +968,39 @@ export class ServerDecoder {
     const emote = (flags & FlagEmote) !== 0 ? r.u8() : null;
     let st = this.snakes.get(id);
     if (!st) {
-      st = { mass: 0, score: 0, bodyLen: 0, body: new BodyTrail() };
+      st = { mass: 0, massQ: 0, lenQ: 0, score: 0, hx: 0, hy: 0, bodyLen: 0, body: new BodyTrail() };
       this.snakes.set(id, st);
     }
-    const self = (flags & FlagSelf) !== 0;
+    const absolute = (flags & FlagSeed) !== 0;
     if ((flags & FlagSize) !== 0) {
       if (self) {
         st.mass = r.f32();
       } else {
-        st.mass = r.uvarint() / 10;
-        st.bodyLen = r.uvarint() / 2;
+        if (absolute) {
+          st.massQ = r.uvarint();
+          st.lenQ = r.uvarint();
+        } else {
+          st.massQ += r.svarint();
+          st.lenQ += r.svarint();
+        }
+        st.mass = st.massQ / 10;
+        st.bodyLen = st.lenQ / 2;
       }
     }
-    if ((flags & FlagScore) !== 0) st.score = r.uvarint();
+    if ((flags & FlagScore) !== 0) st.score = absolute ? r.uvarint() : (st.score + r.svarint()) >>> 0;
     const angle = dequantizeAngle(r.u16());
-    const seed = (flags & FlagSeed) !== 0;
+    const seed = !self && (flags & FlagSeed) !== 0;
     let head: Point = { x: 0, y: 0 };
     let points: Point[] = [];
     if (self) {
-      head = { x: dequantize(r.u16(), this.radius), y: dequantize(r.u16(), this.radius) };
+      if (absolute) {
+        st.hx = r.u16();
+        st.hy = r.u16();
+      } else {
+        st.hx = (st.hx + r.svarint()) & 0xffff;
+        st.hy = (st.hy + r.svarint()) & 0xffff;
+      }
+      head = { x: dequantize(st.hx, this.radius), y: dequantize(st.hy, this.radius) };
     } else {
       const b = st.body;
       if (seed) {
@@ -952,7 +1064,7 @@ export class ServerDecoder {
     };
   }
 
-  private leaderboard(r: Reader): Leaderboard {
+  private leaderboard(r: Reader): LeaderboardEntry[] {
     const count = r.u8();
     const entries: LeaderboardEntry[] = [];
     for (let i = 0; i < count; i++) {
@@ -969,7 +1081,7 @@ export class ServerDecoder {
       if ((flags & LeaderName) !== 0) this.leaderNames.set(id, r.str());
       entries.push({ id, score, hidden, x, y, name: this.leaderNames.get(id) ?? '' });
     }
-    return { type: 'leaderboard', entries };
+    return entries;
   }
 }
 

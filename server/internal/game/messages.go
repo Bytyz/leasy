@@ -2,10 +2,22 @@ package game
 
 import "leasy/server/internal/protocol"
 
-// sendLeaderboard sends the top 10 to every alive player (all=true, once a
-// second) or only to players that just joined/respawned (all=false). Dead
-// players and players in the menu keep the board they have. The order comes
-// from updateRanks, which ran earlier in the same tick.
+// lbEntry is one leaderboard row as of the board tick.
+type lbEntry struct {
+	id        uint32
+	netID     uint16
+	ident     uint32
+	name      string
+	score     uint32
+	x, y      uint16
+	invisible bool
+}
+
+// sendLeaderboard refreshes the top 10 and marks it due for every alive
+// player (all=true, once a second) or only for players that just joined or
+// respawned (all=false). It rides in each player's next snapshot (N18), so
+// dead players and players in the menu keep the board they have. The order
+// comes from updateRanks, which ran earlier in the same tick.
 func (a *Arena) sendLeaderboard(all bool) {
 	if !all && !a.greetsPending {
 		return
@@ -20,13 +32,23 @@ func (a *Arena) sendLeaderboard(all bool) {
 	if all {
 		a.trackBestRanks(top)
 	}
+	radius := a.quantRadius()
+	a.lbTop = a.lbTop[:0]
+	for _, s := range top {
+		a.lbTop = append(a.lbTop, lbEntry{
+			id:        s.ID,
+			netID:     s.netID,
+			ident:     s.ident,
+			name:      s.Name,
+			score:     s.Score(),
+			x:         protocol.Quantize(s.Head.X, radius),
+			y:         protocol.Quantize(s.Head.Y, radius),
+			invisible: a.tick < s.InvisUntil,
+		})
+	}
 	for _, p := range a.players {
-		if p.Conn == nil || !(p.greetPending || (all && p.Alive)) {
-			continue
-		}
-		if !p.Conn.TrySend(a.encodeLeaderboard(p, top)) {
-			// The client missed names it was assumed to have.
-			clear(p.sync.lbNames)
+		if p.Conn != nil && (p.greetPending || (all && p.Alive)) {
+			p.lbDue = true
 		}
 	}
 }
@@ -50,6 +72,7 @@ func (a *Arena) encodeWelcome(p *Player, s *Snake) []byte {
 	w.F64(a.foodGrid.origin)
 	w.F64(a.foodGrid.cellSize)
 	w.U16(uint16(a.foodGrid.n))
+	w.U8(a.foodPosBits) // low coordinate bits of grouped food adds
 	w.F32(float32(a.cfg.StartMass))
 	w.F32(float32(a.cfg.MinBoostMass))
 	w.F32(float32(a.cfg.BaseSpeed))
@@ -77,43 +100,41 @@ func (a *Arena) encodeOrbBoom(center Vec2, radius float64) []byte {
 	return w.B
 }
 
-// encodeLeaderboard builds the top list for one viewer. Names are sent only
-// the first time this viewer sees a net ID/identity on the board; positions
-// of invisible snakes are withheld (minimap).
-func (a *Arena) encodeLeaderboard(p *Player, snakes []*Snake) []byte {
-	w := protocol.NewCap(protocol.MsgLeaderboard, 256)
-	w.U8(uint8(len(snakes)))
+// writeLeaderboard writes the SnapLeaderboard block for one viewer. Names
+// are sent only the first time this viewer sees a net ID/identity on the
+// board; positions of invisible snakes are withheld (minimap).
+func (a *Arena) writeLeaderboard(w *protocol.Writer, p *Player) {
+	w.U8(uint8(len(a.lbTop)))
 	sy := &p.sync
 	if sy.lbNames == nil {
 		sy.lbNames = make(map[uint16]uint32, 16)
 	}
-	radius := a.quantRadius()
-	for _, s := range snakes {
+	if len(sy.lbNames) > 256 {
+		// Bound the cache; names are simply resent.
+		clear(sy.lbNames)
+	}
+	for i := range a.lbTop {
+		e := &a.lbTop[i]
 		flags := uint8(0)
-		if ident, ok := sy.lbNames[s.netID]; !ok || ident != s.ident {
+		if ident, ok := sy.lbNames[e.netID]; !ok || ident != e.ident {
 			flags |= protocol.LeaderName
-			sy.lbNames[s.netID] = s.ident
+			sy.lbNames[e.netID] = e.ident
 		}
-		hidden := a.tick < s.InvisUntil && s.ID != p.ID
+		hidden := e.invisible && e.id != p.ID
 		if hidden {
 			flags |= protocol.LeaderHidden
 		}
-		w.U16(s.netID)
+		w.U16(e.netID)
 		w.U8(flags)
-		w.Uvarint(uint64(s.Score()))
+		w.Uvarint(uint64(e.score))
 		if !hidden {
-			w.U16(protocol.Quantize(s.Head.X, radius))
-			w.U16(protocol.Quantize(s.Head.Y, radius))
+			w.U16(e.x)
+			w.U16(e.y)
 		}
 		if flags&protocol.LeaderName != 0 {
-			w.Str(s.Name)
+			w.Str(e.name)
 		}
 	}
-	if len(sy.lbNames) > 256 {
-		// Bound the cache; the next boards simply resend names.
-		clear(sy.lbNames)
-	}
-	return w.B
 }
 
 func encodeKillNotice(victimName string) []byte {
@@ -141,30 +162,9 @@ func (a *Arena) encodeDeath(victimNet, killerNet uint16, score, bestScore uint32
 	return w.B
 }
 
-func (a *Arena) encodeRemoteDeath(netID uint16) []byte {
-	w := protocol.NewCap(protocol.MsgRemoteDeath, 4)
-	w.U16(netID)
-	return w.B
-}
-
 func encodeError(code uint8, message string) []byte {
 	w := protocol.New(protocol.MsgError)
 	w.U8(code)
 	w.Str(message)
 	return w.B
-}
-
-// remoteDeathAudience reports whether viewer vs could plausibly see any part
-// of the dying snake d (head, middle or tail inside its view radius).
-func (a *Arena) remoteDeathAudience(vs *Snake, d *Snake) bool {
-	r := a.viewRadiusForSnake(vs) + 200
-	r2 := r * r
-	if dist2(vs.Head, d.Head) <= r2 {
-		return true
-	}
-	n := len(d.Segments)
-	if n == 0 {
-		return false
-	}
-	return dist2(vs.Head, d.Segments[n/2]) <= r2 || dist2(vs.Head, d.Segments[n-1]) <= r2
 }

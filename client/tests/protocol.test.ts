@@ -62,6 +62,7 @@ interface FixtureMsg {
   foodOrigin?: number;
   foodCellSize?: number;
   foodCells?: number;
+  foodPosBits?: number;
   tick?: number;
   rank?: number;
   total?: number;
@@ -79,6 +80,9 @@ interface FixtureMsg {
   antiZoomRemaining?: number;
   invertRemaining?: number;
   magnetRemaining?: number;
+  playRadius?: number;
+  deaths?: number[];
+  leaderboard?: boolean;
   entries?: FixtureLeader[];
   victimId?: number;
   killerId?: number;
@@ -137,6 +141,7 @@ test('client decoder matches server fixtures', () => {
         assert.equal(msg.foodOrigin, fx.foodOrigin);
         assert.equal(msg.foodCellSize, fx.foodCellSize);
         assert.equal(msg.foodCells, fx.foodCells);
+        assert.equal(msg.foodPosBits, fx.foodPosBits);
         break;
       }
       case 'snapshot': {
@@ -179,7 +184,33 @@ test('client decoder matches server fixtures', () => {
           }
           if (!s.self && s.points.length > 0) remoteBodies++;
         }
-        assert.deepEqual(msg.foodAdds.map((f) => f.id), fx.adds ?? [], `${at} adds`);
+        assert.deepEqual(msg.foodAdds.map((f) => f.id).sort((a, b) => a - b), fx.adds ?? [], `${at} adds`);
+        near(msg.playRadius, fx.playRadius ?? 0, `${at} playRadius`, 1e-9);
+        assert.deepEqual(msg.deaths, fx.deaths ?? [], `${at} deaths`);
+        if (fx.leaderboard) {
+          assert.ok(msg.leaderboard, `${at} leaderboard present`);
+          assert.deepEqual(
+            msg.leaderboard.map((e) => ({
+              id: e.id,
+              score: e.score,
+              hidden: e.hidden,
+              x: e.hidden ? 0 : requantize(e.x, radius),
+              y: e.hidden ? 0 : requantize(e.y, radius),
+              name: e.name,
+            })),
+            (fx.entries ?? []).map((e) => ({
+              id: e.id,
+              score: e.score,
+              hidden: e.hidden ?? false,
+              x: e.x ?? 0,
+              y: e.y ?? 0,
+              name: e.name,
+            })),
+            `${at} leaderboard`,
+          );
+        } else {
+          assert.equal(msg.leaderboard, null, `${at} no leaderboard`);
+        }
         assert.deepEqual([...msg.foodRemoves].sort((a, b) => a - b), fx.removes ?? [], `${at} removes`);
         const orbs = fx.orbs ?? [];
         assert.equal(msg.orbs.length, orbs.length, `${at} orb count`);
@@ -202,30 +233,6 @@ test('client decoder matches server fixtures', () => {
         near(msg.magnetRemaining, fx.magnetRemaining ?? 0, `${at} magnetRemaining`, 1e-4);
         break;
       }
-      case 'leaderboard': {
-        assert.equal(msg.type, 'leaderboard');
-        if (msg.type !== 'leaderboard') break;
-        assert.deepEqual(
-          msg.entries.map((e) => ({
-            id: e.id,
-            score: e.score,
-            hidden: e.hidden,
-            x: e.hidden ? 0 : requantize(e.x, radius),
-            y: e.hidden ? 0 : requantize(e.y, radius),
-            name: e.name,
-          })),
-          (fx.entries ?? []).map((e) => ({
-            id: e.id,
-            score: e.score,
-            hidden: e.hidden ?? false,
-            x: e.x ?? 0,
-            y: e.y ?? 0,
-            name: e.name,
-          })),
-          at,
-        );
-        break;
-      }
       case 'death':
         assert.equal(msg.type, 'death');
         if (msg.type !== 'death') break;
@@ -234,11 +241,6 @@ test('client decoder matches server fixtures', () => {
         assert.equal(msg.score, fx.score ?? 0);
         assert.equal(msg.killerName, fx.name ?? '');
         assert.equal(msg.deathCause, fx.deathCause ?? 0);
-        break;
-      case 'remoteDeath':
-        assert.equal(msg.type, 'remoteDeath');
-        if (msg.type !== 'remoteDeath') break;
-        assert.equal(msg.id, fx.snakeId ?? 0);
         break;
       case 'orbBoom':
         assert.equal(msg.type, 'orbBoom');
@@ -316,10 +318,20 @@ test('a body delta without a prior seed is a protocol error', () => {
   const welcome = fixtures.find((f) => f.kind === 'welcome');
   assert.ok(welcome);
   decoder.decode(toArrayBuffer(welcome.data));
-  // Snapshot: absolute header, one remote snake (net id 1) with a 1-point
-  // body delta and no seed.
-  const bytes = new Uint8Array([0x82, 0x01, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+  // Snapshot: absolute header, one remote snake bound to slot 0 as net id 1
+  // (flags = FlagBind) with a 1-point body delta and no seed.
+  const bytes = new Uint8Array([0x82, 0x01, 0x00, 0x00, 0x01, 0x80, 0x80, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00]);
   assert.throws(() => decoder.decode(bytes.buffer), /unknown snake/);
+});
+
+test('a record on a slot that was never bound is a protocol error', () => {
+  const decoder = new ServerDecoder();
+  const welcome = fixtures.find((f) => f.kind === 'welcome');
+  assert.ok(welcome);
+  decoder.decode(toArrayBuffer(welcome.data));
+  // One remote record (flags 0) on slot 3 without FlagBind.
+  const bytes = new Uint8Array([0x82, 0x01, 0x00, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00, 0x00]);
+  assert.throws(() => decoder.decode(bytes.buffer), /unbound slot 3/);
 });
 
 test('input and hello frames have the server layout', () => {

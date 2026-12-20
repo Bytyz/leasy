@@ -4,7 +4,7 @@
 Квантованные координаты — `uint16` в диапазоне `[-arenaRadius, +arenaRadius]`,
 угол — `uint16` в диапазоне `[0, 2π)`.
 
-**Версия протокола: 18** (`ProtocolVersion` в `server/internal/protocol`,
+**Версия протокола: 19** (`ProtocolVersion` в `server/internal/protocol`,
 `PROTOCOL_VERSION` в `client/src/net/protocol.ts`).
 
 Код-эталон: `server/internal/protocol/protocol.go` (константы), кодировщики в
@@ -23,9 +23,10 @@ cd ../client && npm test      # TS-декодер должен совпасть 
 скорости хвоста, повороты, палитра скинов); клиентский тест сверяет с ним
 `client/src/net/constants.ts`.
 
-**Снапшоты v18 зависят от состояния соединения.** Каждый снапшот — дельта
-к предыдущему, отправленному по тому же сокету: тик и `ackSeq`, тела чужих
-змей (след головы), еда по ячейкам, таблица слотов шариков, имена. Клиент
+**Снапшоты v19 зависят от состояния соединения.** Каждый снапшот — дельта
+к предыдущему, отправленному по тому же сокету: тик и `ackSeq`, игровой
+радиус, голова и счёт своей змеи, слоты записей, масса и длина чужих змей,
+их тела (след головы), еда по ячейкам, таблица слотов шариков, имена. Клиент
 держит это состояние в `ServerDecoder` (новый на каждый сокет) и
 разворачивает снапшот обратно в абсолютные значения. Первый снапшот нового
 соединения и снапшот после неотправленного кадра (например, при переполненном
@@ -53,7 +54,7 @@ cd ../client && npm test      # TS-декодер должен совпасть 
 | Поле | Тип |
 |---|---|
 | type | u8 |
-| version | u8 (= 18) |
+| version | u8 (= 19) |
 | tokenLength | u16 |
 | token | UTF-8 |
 
@@ -66,7 +67,7 @@ cd ../client && npm test      # TS-декодер должен совпасть 
 | flags | u8 (bit0 boost) | 7 |
 
 Отправляется **только при изменении** угла (≥ ~0.13°) или буста, не чаще
-30 раз в секунду, плюс heartbeat раз в 250 мс. Сервер хранит только
+30 раз в секунду, плюс heartbeat раз в секунду (и сразу после `Respawn`). Сервер хранит только
 последний ввод (атомарный слот сессии) и применяет его раз в тик, если `seq`
 вырос; последний применённый `seq` возвращается в снапшоте как `ackSeq`.
 
@@ -136,6 +137,7 @@ f64 arenaRadius         // точная граница квантования к
 f64 foodOrigin          // геометрия сетки еды: клиент вычисляет ячейку
 f64 foodCellSize        //   гранулы по её позиции той же float64-формулой
 u16 foodCells           //   (cells × cells ячеек)
+u8  foodPosBits         // младшие биты координат в группах новой еды (10 или 11)
 f32 startMass
 f32 minBoostMass
 f32 baseSpeed
@@ -149,55 +151,70 @@ f32 segmentsPerMass
 u16 baseSegments
 u16 maxSegments
 f32 playRadius          // текущий игровой радиус зоны
-u8  protocolVersion     // = 18
+u8  protocolVersion     // = 19
 ```
 
 ### `0x82 Snapshot`
 ```
 u8  type
 u8  flags               // bit0 absolute, bit1 reset, bit2 playRadius,
-                        // bit3 timers, bit4 ranks, bit5 orbTotal
+                        // bit3 timers, bit4 ranks, bit5 orbTotal,
+                        // bit6 deaths, bit7 leaderboard
 if absolute:            // первый снапшот соединения или после reset
   uvarint tick
   uvarint ackSeq
 else:
   uvarint dTick         // tick − предыдущий tick
   svarint dAck          // ackSeq − предыдущий ackSeq (int32 с переполнением)
-if playRadius:          // только при изменении (и после reset)
-  f32 playRadius
+if playRadius:          // только при изменении (и после reset); r8 = round(радиус × 8)
+  if absolute: uvarint r8
+  else:        svarint dR8
 if timers:              // нет флага = все таймеры нулевые
   u8  timerMask
   // uvarint оставшихся ТИКОВ для каждого выставленного бита, по порядку:
   //   bit0 stop, bit1 stopCooldown, bit2 bonus, bit3 invis, bit4 zoom,
   //   bit5 antiZoom, bit6 invert, bit7 magnet; секунды = тики / tickRate
-if ranks:               // только при изменении (и после reset)
+if ranks:               // при изменении (и после reset); total и realPlayers
+                        // обновляются раз в секунду, новичок получает
+                        // предварительное место до ближайшего пересчёта
   uvarint rank          // место своей змеи среди всех живых (люди + боты)
   uvarint total         // всего живых змей (включая ботов)
   uvarint realPlayers   // живых людей
 if orbTotal:            // только при изменении (и после reset)
   uvarint orbTotal      // всего живых шариков на карте
+if deaths:              // змеи из предыдущего снапшота, погибшие с тех пор
+  uvarint n
+  repeat n: u16 netId   // клиент проигрывает «лопание» до применения снапшота
+if leaderboard:         // раз в секунду живым и сразу после входа/респавна
+  u8  count
+  repeat count:         // формат записи — см. «Лидерборд» ниже
 uvarint snakeCount
 repeat snakeCount:      // см. «Змеи» ниже
-  u16 netId
-  uvarint flags         // bit0 boost, bit1 self, bit2 slowed, bit3 identity,
-                        // bit4 emote, bit5 size, bit6 seed, bit7 speedUp,
-                        // bit8 speedDown, bit9 protected, bit10 invisible,
-                        // bit11 inverted, bit12 pinned, bit13 score
+  uvarint flags         // bit0 boost, bit1 self, bit2 slowed, bit3 protected,
+                        // bit4 pinned, bit5 size, bit6 seed, bit7 speedUp,
+                        // bit8 speedDown, bit9 identity, bit10 invisible,
+                        // bit11 inverted, bit12 emote, bit13 score, bit14 bind
+  if !self:
+    u8  slot            // слот записи этого зрителя (0..254; 255 = без слота)
+    if bind: u16 netId  // слот связывается с netId (255: только этот раз)
+                        // без bind netId берётся из ранее связанного слота
   if identity:
     u8  skin
     str name
   if emote:
     u8  emoteId         // 0..9 (клавиши 1..9, 0)
-  if self:
+  if self:              // своя змея без netId: клиент знает его из Welcome
     if size: f32 mass
-    if score: uvarint score  // счёт может быть больше 50,000
+    if score:
+      if seed: uvarint score   // seed у своей змеи = абсолютные значения
+      else:    svarint dScore
     u16 angle
-    u16 headX           // квантованные координаты
-    u16 headY
+    if seed: u16 headX, u16 headY      // квантованные координаты
+    else:    svarint dHeadX, dHeadY    // дельта от прошлого снапшота
   else:
     if size:
-      uvarint mass10    // масса × 10
-      uvarint bodyLen2  // длина тела вдоль следа × 2
+      if seed: uvarint mass10, uvarint bodyLen2   // масса × 10, длина × 2
+      else:    svarint dMass10, dBodyLen2         // дельты от прошлого снапшота
     u16 angle
     if seed:            // тело целиком (новая змея, ресинк, разворот, ...)
       svarint headX8, headY8        // голова, 1/8 единицы
@@ -214,9 +231,19 @@ repeat snakeCount:      // см. «Змеи» ниже
     if pinned:
       uvarint trailLen2             // след сервера короче тела: обрезать
                                     //   след клиента до этой длины
-uvarint foodAddCount
-repeat foodAddCount:    // отсортированы по id; id — дельта от предыдущего
-  uvarint idDelta
+uvarint foodGroupCount  // ячейки, где у зрителя ≥ 3 новых гранул
+repeat foodGroupCount:  // по возрастанию индекса ячейки
+  uvarint cellDelta     // индекс ячейки − индекс предыдущей группы (от 0)
+  uvarint n
+  repeat n:             // внутри группы по возрастанию id
+    svarint idDelta     // id − id предыдущей гранулы во всех группах (от 0)
+    u32 packed          // bits 0-7 colorKind, bit 8 escape,
+                        // далее foodPosBits младших бит qx, затем qy
+    if escape: u16 x, u16 y        // гранула далеко от центра ячейки
+    uvarint value10
+uvarint foodAddCount    // остальные новые гранулы, по возрастанию id
+repeat foodAddCount:
+  uvarint idDelta       // id — дельта от предыдущего
   u16 x
   u16 y
   u8  colorKind         // младшие 6 бит = color (0..39), старшие 2 бита = kind
@@ -247,6 +274,20 @@ repeat orbNewCount:
   u16 velAngle          // направление скорости, 0..65535 = 0..2π
   u8  velSpeed          // скорость / 300 × 255
 ```
+
+**Координаты гранул в группе.** Клиент берёт центр ячейки
+`(origin + (cx + 0.5)·cellSize, origin + (cy + 0.5)·cellSize)`, квантует его
+(`qc`) и восстанавливает координату по младшим битам: `d = (low − qc) mod
+2^bits`, при `d ≥ 2^(bits−1)` вычесть `2^bits`, `q = qc + d`. Сервер
+кладёт в группу только гранулы, отстоящие от центра не дальше
+`2^(bits−1) − 16` шагов, остальные помечает `escape` с абсолютными
+координатами (гранулы, прижатые к краю сетки).
+
+**Слоты записей.** У каждого зрителя 255 слотов. Чужая змея получает слот
+при первом появлении (запись с `bind`); дальше её записи несут только слот.
+Когда слоты кончаются, сервер перепривязывает давно не использованный слот,
+не занятый в текущем снапшоте; если заняты все — запись идёт со слотом 255 и
+своим `netId`. `reset` очищает таблицу слотов (и кэш имён лидерборда).
 
 Снапшот собирается индивидуально под игрока (параллельно на всех ядрах).
 
@@ -293,9 +334,8 @@ repeat orbNewCount:
   слот и приходит целиком, дальше — только дельты позиции и скорости, при
   исчезновении — номер освободившегося слота. Клиент держит таблицу и
   отдаёт игре полный список видимых шариков.
-### `0x83 Leaderboard`
+### Лидерборд (блок `leaderboard` снапшота)
 ```
-u8  type
 u8  count
 repeat count:
   u16 netId
@@ -305,9 +345,11 @@ repeat count:
     u16 x
     u16 y
   if name:              // имя приходит один раз на соединение и кэшируется
-    str name            //   клиентом по netId
+    str name            //   клиентом по netId (сбрасывается при reset)
 ```
-Отправляется живым игрокам раз в секунду (и сразу после входа/респавна).
+Список строится раз в секунду; он уходит в ближайшем снапшоте каждого
+живого игрока и в первом снапшоте после входа/респавна. До v19 это было
+отдельное сообщение `0x83`.
 
 ### `0x84 Death`
 ```
@@ -338,16 +380,13 @@ u8  code              // 1 arena full, 2 bad token / already connected,
 str message
 ```
 
-### `0x87 RemoteDeath`
-```
-u8  type
-u16 snakeId           // погибшая змея (netId)
-```
-Отправляется только игрокам, которые могли видеть змею (голова, середина или
-хвост в их радиусе видимости), кроме самой жертвы (ей приходит `0x84 Death`).
-Клиент, если эта змея есть в его видимой сцене, запускает анимацию «лопания»
-вдоль её последнего тела и убирает её; неизвестные id игнорируются. Так чужая
-смерть отличается от простого выхода из радиуса интереса.
+### Чужие смерти (блок `deaths` снапшота)
+С v19 отдельного сообщения `0x87 RemoteDeath` нет. Сервер ведёт журнал
+смертей за последние 3 секунды; в снапшот зрителя попадают змеи, которые
+были в его предыдущем снапшоте и погибли с тех пор (сама жертва получает
+`0x84 Death`). Клиент сначала проигрывает «лопание» вдоль последнего тела
+этих змей, потом применяет снапшот. Так чужая смерть отличается от простого
+выхода из радиуса интереса.
 
 ### `0x88 OrbBoom`
 ```
@@ -357,7 +396,7 @@ f32 y
 f32 radius            // радиус взрыва = 3 × радиус головы
 ```
 Рассылается игрокам, в чьей зоне видимости находится взрыв. Клиент запускает
-анимацию взрыва и звук; у задетых змей приходит обычный `Death`/`RemoteDeath`,
+анимацию взрыва и звук; у задетых змей приходит обычный `Death` или запись в блоке `deaths`,
 а у жертвы в `Death.killerName` — `Boom-shakalaka!`.
 
 ### `0x89 OrbReverse`

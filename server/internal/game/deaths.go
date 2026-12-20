@@ -63,6 +63,7 @@ func (a *Arena) applyDeaths() {
 	if len(a.deaths) == 0 {
 		return
 	}
+	a.pruneDeathLog()
 	ds := &a.deathScratch
 	clear(ds.killerNames)
 	clear(ds.killerProfiles)
@@ -143,22 +144,9 @@ func (a *Arena) applyDeaths() {
 			}
 		}
 
-		// Viewers that could see the snake play the pop animation. The victim
-		// gets the full Death message instead.
-		var popMsg []byte
-		for pid, viewer := range a.players {
-			if pid == victimID || viewer.Conn == nil {
-				continue
-			}
-			vs := a.snakes[pid]
-			if vs == nil || !a.remoteDeathAudience(vs, s) {
-				continue
-			}
-			if popMsg == nil {
-				popMsg = a.encodeRemoteDeath(a.snakeNetID(s))
-			}
-			viewer.Conn.TrySend(popMsg)
-		}
+		// Viewers whose last snapshot carried the snake play its pop
+		// animation: the next snapshot of each lists it (SnapDeaths, N18/N19).
+		a.deathLog = append(a.deathLog, deathLogEntry{tick: a.tick, id: victimID, netID: a.snakeNetID(s)})
 
 		if p := a.players[victimID]; p != nil {
 			p.Alive = false
@@ -342,4 +330,55 @@ func (a *Arena) spawnCorpseFood(s *Snake) {
 		// skins leave a matching mix of pellets (dark accents are excluded).
 		a.spawnFood(scatterPos(Vec2{X: x, Y: y}), value, a.randomSkinFoodColor(s.Skin), FoodCorpse)
 	}
+}
+
+// deathLogEntry is one death for the snapshot SnapDeaths blocks.
+type deathLogEntry struct {
+	tick  uint64
+	id    uint32
+	netID uint16
+}
+
+// deathLogSeconds bounds how far back a viewer's next snapshot can look for
+// deaths (a viewer whose snapshots stall longer just sees snakes vanish).
+const deathLogSeconds = 3
+
+func (a *Arena) pruneDeathLog() {
+	keep := a.tick - min(a.tick, a.cfg.secondsToTicks(deathLogSeconds))
+	i := 0
+	for i < len(a.deathLog) && a.deathLog[i].tick < keep {
+		i++
+	}
+	if i > 0 {
+		n := copy(a.deathLog, a.deathLog[i:])
+		a.deathLog = a.deathLog[:n]
+	}
+}
+
+// viewerDeaths appends the net IDs of snakes that died since the viewer's
+// previous snapshot (tick prevTick) and were in that snapshot. The log is in
+// tick order, so only its tail is scanned.
+func (a *Arena) viewerDeaths(p *Player, prevTick uint32, dst []uint16, reset bool) []uint16 {
+	if reset || len(a.deathLog) == 0 {
+		return dst
+	}
+	log := a.deathLog
+	// From the previous snapshot's tick on (inclusive: a death applied after
+	// a snapshot of the same tick is still news). The known check below
+	// keeps any death from being listed twice.
+	i, _ := slices.BinarySearchFunc(log, prevTick, func(e deathLogEntry, t uint32) int {
+		if uint32(e.tick) < t {
+			return -1
+		}
+		return 1
+	})
+	for _, e := range log[i:] {
+		if e.id == p.ID {
+			continue // the victim gets its own Death message
+		}
+		if k, ok := p.known[e.netID]; ok && k.seen == p.snapCount-1 {
+			dst = append(dst, e.netID)
+		}
+	}
+	return dst
 }

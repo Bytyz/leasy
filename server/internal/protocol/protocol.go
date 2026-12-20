@@ -39,7 +39,7 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 18
+const ProtocolVersion = 19
 
 // Death cause codes in MsgDeath.
 const (
@@ -64,8 +64,10 @@ const (
 
 // Server -> client message types.
 const (
-	MsgWelcome     = 0x81
-	MsgSnapshot    = 0x82
+	MsgWelcome  = 0x81
+	MsgSnapshot = 0x82
+	// MsgLeaderboard (0x83) and MsgRemoteDeath (0x87) are no longer sent
+	// since v19: both ride in the snapshot (SnapLeaderboard, SnapDeaths).
 	MsgLeaderboard = 0x83
 	MsgDeath       = 0x84
 	MsgPong        = 0x85
@@ -93,41 +95,52 @@ const (
 )
 
 // Snake record flags in a snapshot (uvarint). The bits that are set on most
-// records sit in the low seven bits so the common case costs one byte.
+// records sit in the low seven bits so the common case costs one byte; rare
+// ones (identity, emote, bind) live above.
 const (
 	FlagBoost   = 1 << 0
 	FlagSelf    = 1 << 1
 	FlagStopped = 1 << 2
-	// FlagIdentity: the record carries skin and name. Otherwise the client
-	// reuses what it cached for this net ID.
-	FlagIdentity = 1 << 3
-	// FlagEmote: the record carries a u8 emote id after the optional identity.
-	FlagEmote = 1 << 4
+	// FlagProtected: spawn invulnerability is still active.
+	FlagProtected = 1 << 3
+	// FlagPinned: the server's trail is shorter than the body (the tail is
+	// pinned at its oldest point after fast growth). A uvarint trail length
+	// (1/2 units) follows the body; the client cuts its trail to it.
+	FlagPinned = 1 << 4
 	// FlagSize: the record carries the mass (and, for remote snakes, the body
 	// length); otherwise they are unchanged since the viewer's last snapshot.
 	FlagSize = 1 << 5
-	// FlagSeed: the remote body is sent in full (outline seed) instead of as
-	// the trail points appended since the viewer's last snapshot.
+	// FlagSeed: on a remote record the body is sent in full (outline seed)
+	// instead of the trail points appended since the viewer's last snapshot,
+	// and mass/length are absolute instead of deltas. On the self record it
+	// marks absolute score and head (otherwise deltas from the last snapshot).
 	FlagSeed = 1 << 6
 	// FlagSpeedUp / FlagSpeedDown: active orb speed bonus (+/-20% base speed).
 	FlagSpeedUp   = 1 << 7
 	FlagSpeedDown = 1 << 8
-	// FlagProtected: spawn invulnerability is still active.
-	FlagProtected = 1 << 9
+	// FlagIdentity: the record carries skin and name. Otherwise the client
+	// reuses what it cached for this net ID.
+	FlagIdentity = 1 << 9
 	// FlagInvisible: the snake is 98% transparent while the bonus is active.
 	FlagInvisible = 1 << 10
 	// FlagInverted: left/right control inversion bonus is active (the client
 	// displays the 💫 icon above the snake's head).
 	FlagInverted = 1 << 11
-	// FlagPinned: the server's trail is shorter than the body (the tail is
-	// pinned at its oldest point after fast growth). A uvarint trail length
-	// (1/2 units) follows the body; the client cuts its trail to it.
-	FlagPinned = 1 << 12
-	// FlagScore: a self record carries the player's score as a uvarint after
-	// the optional f32 mass. Sent when the score changes; the score keeps
+	// FlagEmote: the record carries a u8 emote id after the optional identity.
+	FlagEmote = 1 << 12
+	// FlagScore: a self record carries the player's score (absolute with
+	// FlagSeed, else a delta). Sent when the score changes; the score keeps
 	// growing past maxSnakeLength even when mass is at the size cap.
 	FlagScore = 1 << 13
+	// FlagBind: a remote record carries its u16 net ID after the slot byte;
+	// the client binds the slot to it (slot SlotUnbound binds nothing).
+	FlagBind = 1 << 14
 )
+
+// SlotUnbound is the remote record slot used when every per-viewer slot is
+// taken by snakes of the same snapshot: the net ID follows (FlagBind) and
+// the client stores no mapping.
+const SlotUnbound = 255
 
 // Snapshot header flags (u8).
 const (
@@ -146,6 +159,23 @@ const (
 	SnapRanks = 1 << 4
 	// SnapOrbTotal: the arena-wide alive orb count follows.
 	SnapOrbTotal = 1 << 5
+	// SnapDeaths: net IDs of snakes from the viewer's previous snapshot that
+	// died since follow (the client plays their pop animation).
+	SnapDeaths = 1 << 6
+	// SnapLeaderboard: the top list follows (once a second and on
+	// join/respawn).
+	SnapLeaderboard = 1 << 7
+)
+
+// Food add packing (u32 per grouped pellet, see the snapshot food block):
+// bits 0-7 color/kind byte, bit 8 escape (absolute u16 x and y follow), then
+// the low FoodPosBits of qx and of qy.
+const (
+	FoodPackEscape = 1 << 8
+	FoodPackShift  = 9
+	// FoodGroupMin is the smallest per-cell add count sent as a group; fewer
+	// pellets go to the loose list with absolute positions.
+	FoodGroupMin = 3
 )
 
 // SnapFoodReset is the v14 name of SnapReset.

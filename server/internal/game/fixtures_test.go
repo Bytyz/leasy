@@ -68,6 +68,7 @@ type fixtureMsg struct {
 	FoodOrigin   float64 `json:"foodOrigin,omitempty"`
 	FoodCellSize float64 `json:"foodCellSize,omitempty"`
 	FoodCells    int     `json:"foodCells,omitempty"`
+	FoodPosBits  uint8   `json:"foodPosBits,omitempty"`
 
 	// snapshot
 	Tick              uint32         `json:"tick,omitempty"`
@@ -87,8 +88,11 @@ type fixtureMsg struct {
 	AntiZoomRemaining float32        `json:"antiZoomRemaining,omitempty"`
 	InvertRemaining   float32        `json:"invertRemaining,omitempty"`
 	MagnetRemaining   float32        `json:"magnetRemaining,omitempty"`
+	PlayRadius        float64        `json:"playRadius,omitempty"`
+	Deaths            []uint16       `json:"deaths,omitempty"`
+	HasLeaderboard    bool           `json:"leaderboard,omitempty"`
 
-	// leaderboard
+	// leaderboard (inside a snapshot since v19)
 	Entries []fixtureLeader `json:"entries,omitempty"`
 
 	// death / remote death / orb messages
@@ -160,6 +164,7 @@ func describeFixtures(t *testing.T, cfg Config, msgs [][]byte) []fixtureMsg {
 			fm.FoodOrigin = d.origin
 			fm.FoodCellSize = d.cellSize
 			fm.FoodCells = d.cellsN
+			fm.FoodPosBits = d.posBits
 		case protocol.MsgSnapshot:
 			s, err := d.decode(m)
 			if err != nil {
@@ -184,13 +189,10 @@ func describeFixtures(t *testing.T, cfg Config, msgs [][]byte) []fixtureMsg {
 			fm.AntiZoomRemaining = s.antiZoomRemaining
 			fm.InvertRemaining = s.invertRemaining
 			fm.MagnetRemaining = s.magnetRemaining
-		case protocol.MsgLeaderboard:
-			entries, err := d.leaderboard(m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fm.Kind = "leaderboard"
-			for _, e := range entries {
+			fm.PlayRadius = s.playRadius
+			fm.Deaths = s.deaths
+			fm.HasLeaderboard = s.hasLeaders
+			for _, e := range s.leaders {
 				fm.Entries = append(fm.Entries, fixtureLeader{ID: e.id, Score: e.score, Hidden: e.hidden, X: e.x, Y: e.y, Name: e.name})
 			}
 		case protocol.MsgDeath:
@@ -203,9 +205,6 @@ func describeFixtures(t *testing.T, cfg Config, msgs [][]byte) []fixtureMsg {
 			fm.Name = r.Str()
 			r.U8() // rank
 			fm.DeathCause = r.U8()
-		case protocol.MsgRemoteDeath:
-			fm.Kind = "remoteDeath"
-			fm.SnakeID = r.U16()
 		case protocol.MsgOrbBoom:
 			fm.Kind = "orbBoom"
 			fm.X, fm.Y, fm.Radius = r.F32(), r.F32(), r.F32()
@@ -308,10 +307,21 @@ func buildFixtureStream(t *testing.T) (Config, [][]byte) {
 	a.sendSnapshot(p)
 	_ = far
 	a.sendLeaderboard(true)
-	a.sendLeaderboard(true) // names omitted the second time
+	a.sendSnapshot(p) // leaderboard rides in the snapshot
+	a.sendLeaderboard(true)
+	a.sendSnapshot(p) // names omitted the second time
+	// Back in view of a visible other, which then dies: the next snapshot
+	// lists it in its deaths block.
+	self.Head.X += 900
+	other.InvisUntil = 0
+	advance(3)
+	a.sendSnapshot(p)
+	a.deaths[other.ID] = 0
+	advance(3)
+	a.applyDeaths()
+	a.sendSnapshot(p)
 	conn.msgs = append(conn.msgs,
 		a.encodeDeath(self.netID, other.netID, 1234, 2000, true, "Ölaf", 3, protocol.DeathCauseHeadOnSmaller),
-		a.encodeRemoteDeath(other.netID),
 		a.encodeOrbBoom(Vec2{X: 12.5, Y: -7.25}, 120),
 		a.encodeOrbReverse(self.netID, 12.5, -7.25, 2.4, 1.0),
 		encodeKillNotice("Victim"),
@@ -347,8 +357,12 @@ func TestProtocolFixtures(t *testing.T) {
 	if err := json.Unmarshal(committed, &msgs); err != nil {
 		t.Fatal(err)
 	}
-	var seeds, deltas, drops, orbs, hidden int
+	var seeds, deltas, drops, orbs, hidden, deaths, boards int
 	for _, m := range msgs {
+		deaths += len(m.Deaths)
+		if m.HasLeaderboard {
+			boards++
+		}
 		for _, s := range m.Snakes {
 			if !s.Self && s.Seed {
 				seeds++
@@ -368,7 +382,8 @@ func TestProtocolFixtures(t *testing.T) {
 			}
 		}
 	}
-	if seeds < 2 || deltas < 3 || drops < 2 || orbs < 2 || hidden < 1 {
-		t.Fatalf("fixture coverage: seeds=%d deltas=%d drops=%d orbs=%d hidden=%d", seeds, deltas, drops, orbs, hidden)
+	if seeds < 2 || deltas < 3 || drops < 2 || orbs < 2 || hidden < 1 || deaths < 1 || boards < 2 {
+		t.Fatalf("fixture coverage: seeds=%d deltas=%d drops=%d orbs=%d hidden=%d deaths=%d boards=%d",
+			seeds, deltas, drops, orbs, hidden, deaths, boards)
 	}
 }

@@ -61,7 +61,7 @@ const FATAL_CLOSE_CODES = new Set([1008 /* policy */, 1003 /* unsupported */]);
 
 // Input is sent when it changes, and at least this often as a heartbeat.
 const INPUT_CHECK_MS = 33;
-const INPUT_HEARTBEAT_MS = 250;
+const INPUT_HEARTBEAT_MS = 1000;
 const ANGLE_EPSILON = 24; // in 1/65536 turns (~0.13°)
 
 export class GameClient {
@@ -161,6 +161,9 @@ export class GameClient {
   }
 
   respawn(skin: number): void {
+    // The new snake must get the current steering right away, not at the
+    // next heartbeat: force the next input check to send.
+    this.sentAngleQ = -1;
     this.send(encodeRespawn(skin));
   }
 
@@ -204,16 +207,14 @@ export class GameClient {
         this.startTimers();
         break;
       case 'snapshot':
+        // Pops first: they animate the last body the client has, which the
+        // snapshot (no longer carrying those snakes) would drop.
+        for (const id of message.deaths) this.callbacks.onRemoteDeath(id);
         this.callbacks.onSnapshot(message);
-        break;
-      case 'leaderboard':
-        this.callbacks.onLeaderboard(message);
+        if (message.leaderboard) this.callbacks.onLeaderboard({ type: 'leaderboard', entries: message.leaderboard });
         break;
       case 'death':
         this.callbacks.onDeath(message);
-        break;
-      case 'remoteDeath':
-        this.callbacks.onRemoteDeath(message.id);
         break;
       case 'orbBoom':
         this.callbacks.onOrbBoom(message);

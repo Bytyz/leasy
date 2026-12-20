@@ -17,13 +17,18 @@ func writeIdentityAndEmote(w *protocol.Writer, s *Snake, flags uint64) {
 	}
 }
 
-// writeSelf writes the viewer's own snake: no body (the client predicts it),
-// exact f32 mass and score when they changed, and the quantized authoritative
-// head.
+// writeSelf writes the viewer's own snake: no net ID (the client has it
+// from Welcome) and no body (the client predicts it), exact f32 mass and the
+// score when they changed, and the quantized authoritative head. Score and
+// head are deltas from the previous snapshot unless the record is fresh
+// (FlagSeed: first snapshot, or the previous one did not carry the snake).
 func (a *Arena) writeSelf(w *protocol.Writer, p *Player, s *Snake) {
 	flags := a.snakeFlags(s) | protocol.FlagSelf
 	k, had := p.known[s.netID]
 	fresh := !had || k.seen != p.snapCount-1
+	if fresh {
+		flags |= protocol.FlagSeed
+	}
 	if !had || k.ident != s.ident {
 		flags |= protocol.FlagIdentity
 	}
@@ -35,20 +40,29 @@ func (a *Arena) writeSelf(w *protocol.Writer, p *Player, s *Snake) {
 	if fresh || score != k.score {
 		flags |= protocol.FlagScore
 	}
-	w.U16(s.netID)
+	radius := a.quantRadius()
+	hx, hy := protocol.Quantize(s.Head.X, radius), protocol.Quantize(s.Head.Y, radius)
 	w.Uvarint(flags)
 	writeIdentityAndEmote(w, s, flags)
 	if flags&protocol.FlagSize != 0 {
 		w.F32(math.Float32frombits(massBits))
 	}
 	if flags&protocol.FlagScore != 0 {
-		w.Uvarint(uint64(score))
+		if fresh {
+			w.Uvarint(uint64(score))
+		} else {
+			w.SignedVarint(int32(score - k.score))
+		}
 	}
-	radius := a.quantRadius()
 	w.U16(protocol.QuantizeAngle(s.Angle))
-	w.U16(protocol.Quantize(s.Head.X, radius))
-	w.U16(protocol.Quantize(s.Head.Y, radius))
-	p.known[s.netID] = knownSnake{ident: s.ident, seen: p.snapCount, mass: massBits, score: score}
+	if fresh {
+		w.U16(hx)
+		w.U16(hy)
+	} else {
+		w.SignedVarint(int32(hx) - int32(k.hx))
+		w.SignedVarint(int32(hy) - int32(k.hy))
+	}
+	p.known[s.netID] = knownSnake{ident: s.ident, seen: p.snapCount, mass: massBits, score: score, hx: hx, hy: hy}
 }
 
 // maxTrailDelta caps how many new trail points a body delta may carry; a
@@ -81,7 +95,7 @@ func (a *Arena) planBody(p *Player, s *Snake, level int, enc *snapEncoder) (cost
 	return 24 + 3*len(l.pts)/2, l, 0
 }
 
-// writeRemote writes another snake. The body travels as its head trail: a
+// writeRemote writes another snake under its one-byte viewer slot (N15). The body travels as its head trail: a
 // seed (Q8 head and previous trail point, then the outline back to the end of
 // the kept trail on the Q2 grid with the true arc length it spans) or a
 // delta (new Q8 trail points as second-order residuals). The client rebuilds
@@ -104,12 +118,26 @@ func (a *Arena) writeRemote(w *protocol.Writer, p *Player, c *renderSnake) {
 	if s.TrailLen < s.BodyLen-1e-6 {
 		flags |= protocol.FlagPinned
 	}
-	w.U16(s.netID)
+	slot, bind := p.sync.slots.slotFor(s.netID, p.snapCount)
+	if bind {
+		flags |= protocol.FlagBind
+	}
 	w.Uvarint(flags)
+	w.U8(slot)
+	if bind {
+		w.U16(s.netID)
+	}
 	writeIdentityAndEmote(w, s, flags)
 	if flags&protocol.FlagSize != 0 {
-		w.Uvarint(uint64(mq))
-		w.Uvarint(uint64(lq))
+		// A delta record always follows a snapshot that carried the snake
+		// (planBody), so the client has the previous values.
+		if seed {
+			w.Uvarint(uint64(mq))
+			w.Uvarint(uint64(lq))
+		} else {
+			w.SignedVarint(int32(mq) - int32(k.mass))
+			w.SignedVarint(int32(lq) - int32(k.bodyLen))
+		}
 	}
 	w.U16(protocol.QuantizeAngle(s.Angle))
 

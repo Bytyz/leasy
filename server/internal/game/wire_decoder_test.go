@@ -3,12 +3,13 @@ package game
 import (
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 
 	"leasy/server/internal/protocol"
 )
 
-// wireDecoder is the reference decoder for protocol v18, written the way the
+// wireDecoder is the reference decoder for protocol v19, written the way the
 // browser client decodes (client/src/net/protocol.ts): it keeps the
 // per-connection state the delta encoding relies on and rebuilds remote
 // bodies from their head trails.
@@ -23,7 +24,10 @@ type wireBody struct {
 
 type wireSnake struct {
 	mass    float64
+	massQ   uint32 // remote: mass*10 as on the wire (delta base)
+	lenQ    uint32 // remote: body length*2 as on the wire (delta base)
 	score   uint32
+	hx, hy  uint16 // self: quantized head (delta base)
 	bodyLen float64
 	body    wireBody
 }
@@ -51,7 +55,11 @@ type wireDecoder struct {
 	origin     float64
 	cellSize   float64
 	cellsN     int
+	posBits    uint8
 	tick       uint32
+	playR8     int32
+	slots      [protocol.SlotUnbound]uint16
+	slotOK     [protocol.SlotUnbound]bool
 	ack        uint32
 	rank       uint16
 	total      uint16
@@ -120,6 +128,10 @@ type decodedSnapshot struct {
 	updates           []foodRef
 	orbs              []decodedOrb
 	orbTotal          uint16
+	playRadius        float64
+	deaths            []uint16
+	leaders           []decodedLeader
+	hasLeaders        bool
 	size              int
 }
 
@@ -143,6 +155,7 @@ func (d *wireDecoder) welcome(msg []byte) error {
 	d.origin = r.F64()
 	d.cellSize = r.F64()
 	d.cellsN = int(r.U16())
+	d.posBits = r.U8()
 	for i := 0; i < 10; i++ { // startMass .. segmentsPerMass
 		r.F32()
 	}
@@ -164,6 +177,8 @@ func (d *wireDecoder) reset() {
 	clear(d.snakes)
 	clear(d.foods)
 	d.orbs = d.orbs[:0]
+	d.slotOK = [protocol.SlotUnbound]bool{}
+	clear(d.lbNames)
 }
 
 func (d *wireDecoder) quantRadius() float64 {
@@ -206,8 +221,13 @@ func (d *wireDecoder) decode(msg []byte) (out decodedSnapshot, err error) {
 	}
 	out.tick = d.tick
 	if flags&protocol.SnapPlayRadius != 0 {
-		r.F32()
+		if flags&protocol.SnapAbsolute != 0 {
+			d.playR8 = int32(r.Uvarint())
+		} else {
+			d.playR8 += r.SignedVarint()
+		}
 	}
+	out.playRadius = float64(d.playR8) / 8
 	var timers [timerCount]float32
 	if flags&protocol.SnapTimers != 0 {
 		mask := r.U8()
@@ -232,6 +252,16 @@ func (d *wireDecoder) decode(msg []byte) (out decodedSnapshot, err error) {
 		d.orbTotal = uint16(r.Uvarint())
 	}
 	out.rank, out.total, out.realPlayers, out.orbTotal = d.rank, d.total, d.real, d.orbTotal
+	if flags&protocol.SnapDeaths != 0 {
+		n := int(r.Uvarint())
+		for i := 0; i < n; i++ {
+			out.deaths = append(out.deaths, r.U16())
+		}
+	}
+	if flags&protocol.SnapLeaderboard != 0 {
+		out.hasLeaders = true
+		out.leaders = d.leaderEntries(r)
+	}
 
 	n := int(r.Uvarint())
 	present := make(map[uint16]bool, n)
@@ -251,18 +281,55 @@ func (d *wireDecoder) decode(msg []byte) (out decodedSnapshot, err error) {
 		}
 	}
 
+	groups := int(r.Uvarint())
+	out.addValues = map[uint32]uint16{}
+	addFood := func(id uint32, qx, qy uint16, v uint16) {
+		out.adds = append(out.adds, id)
+		out.addValues[id] = v
+		d.foods[id] = wireFood{cell: d.foodCell(qx, qy), value: v}
+	}
+	cellIdx := int32(0)
+	prevID := uint32(0)
+	mask := int32(1)<<d.posBits - 1
+	half := int32(1) << (d.posBits - 1)
+	unpack := func(local, center int32) uint16 {
+		delta := (local - center) & mask
+		if delta >= half {
+			delta -= mask + 1
+		}
+		return uint16(center + delta)
+	}
+	for i := 0; i < groups; i++ {
+		cellIdx += int32(r.Uvarint())
+		n := int(r.Uvarint())
+		cx, cy := int(cellIdx)%d.cellsN, int(cellIdx)/d.cellsN
+		qcx := int32(protocol.Quantize(d.origin+(float64(cx)+0.5)*d.cellSize, d.quantRadius()))
+		qcy := int32(protocol.Quantize(d.origin+(float64(cy)+0.5)*d.cellSize, d.quantRadius()))
+		for j := 0; j < n; j++ {
+			prevID += uint32(r.SignedVarint())
+			packed := r.U32()
+			var qx, qy uint16
+			if packed&protocol.FoodPackEscape != 0 {
+				qx, qy = r.U16(), r.U16()
+			} else {
+				qx = unpack(int32(packed>>protocol.FoodPackShift)&mask, qcx)
+				qy = unpack(int32(packed>>(protocol.FoodPackShift+uint32(d.posBits)))&mask, qcy)
+			}
+			addFood(prevID, qx, qy, uint16(r.Uvarint()))
+			if c := d.foods[prevID].cell; c != cellIdx {
+				return out, fmt.Errorf("grouped pellet %d lands in cell %d, group cell %d", prevID, c, cellIdx)
+			}
+		}
+	}
 	adds := int(r.Uvarint())
-	out.addValues = make(map[uint32]uint16, adds)
 	prev := uint32(0)
 	for i := 0; i < adds; i++ {
 		prev += uint32(r.Uvarint())
 		qx, qy := r.U16(), r.U16()
 		r.U8()
-		v := uint16(r.Uvarint())
-		out.adds = append(out.adds, prev)
-		out.addValues[prev] = v
-		d.foods[prev] = wireFood{cell: d.foodCell(qx, qy), value: v}
+		addFood(prev, qx, qy, uint16(r.Uvarint()))
 	}
+	slices.Sort(out.adds)
 	drops := int(r.Uvarint())
 	cell := int32(0)
 	dropSet := map[int32]bool{}
@@ -336,9 +403,26 @@ func (d *wireDecoder) decode(msg []byte) (out decodedSnapshot, err error) {
 
 func (d *wireDecoder) decodeSnake(r *protocol.Reader) (decodedSnake, error) {
 	var s decodedSnake
-	id := r.U16()
-	s.id = uint32(id)
 	s.flags = r.Uvarint()
+	self := s.flags&protocol.FlagSelf != 0
+	var id uint16
+	if self {
+		id = d.playerID
+	} else {
+		slot := r.U8()
+		if s.flags&protocol.FlagBind != 0 {
+			id = r.U16()
+			if slot != protocol.SlotUnbound {
+				d.slots[slot], d.slotOK[slot] = id, true
+			}
+		} else {
+			if slot == protocol.SlotUnbound || !d.slotOK[slot] {
+				return s, fmt.Errorf("record uses unbound slot %d", slot)
+			}
+			id = d.slots[slot]
+		}
+	}
+	s.id = uint32(id)
 	if s.flags&protocol.FlagIdentity != 0 {
 		s.identity = true
 		r.U8()
@@ -354,23 +438,40 @@ func (d *wireDecoder) decodeSnake(r *protocol.Reader) (decodedSnake, error) {
 		st = &wireSnake{}
 		d.snakes[id] = st
 	}
-	self := s.flags&protocol.FlagSelf != 0
+	absolute := s.flags&protocol.FlagSeed != 0
 	if s.flags&protocol.FlagSize != 0 {
 		if self {
 			st.mass = float64(r.F32())
 		} else {
-			st.mass = float64(r.Uvarint()) / 10
-			st.bodyLen = float64(r.Uvarint()) / 2
+			if absolute {
+				st.massQ = uint32(r.Uvarint())
+				st.lenQ = uint32(r.Uvarint())
+			} else {
+				st.massQ = uint32(int32(st.massQ) + r.SignedVarint())
+				st.lenQ = uint32(int32(st.lenQ) + r.SignedVarint())
+			}
+			st.mass = float64(st.massQ) / 10
+			st.bodyLen = float64(st.lenQ) / 2
 		}
 	}
 	if s.flags&protocol.FlagScore != 0 {
-		st.score = uint32(r.Uvarint())
+		if absolute {
+			st.score = uint32(r.Uvarint())
+		} else {
+			st.score += uint32(r.SignedVarint())
+		}
 	}
 	s.mass, s.score, s.bodyLen = st.mass, st.score, st.bodyLen
 	s.angle = protocol.DequantizeAngle(r.U16())
 	if self {
+		if absolute {
+			st.hx, st.hy = r.U16(), r.U16()
+		} else {
+			st.hx = uint16(int32(st.hx) + r.SignedVarint())
+			st.hy = uint16(int32(st.hy) + r.SignedVarint())
+		}
 		radius := d.quantRadius()
-		s.head = Vec2{protocol.Dequantize(r.U16(), radius), protocol.Dequantize(r.U16(), radius)}
+		s.head = Vec2{protocol.Dequantize(st.hx, radius), protocol.Dequantize(st.hy, radius)}
 		return s, nil
 	}
 	b := &st.body
@@ -563,8 +664,8 @@ func (b *wireBody) sample(spacing, bodyLen float64, maxSegments int) []Vec2 {
 	return out
 }
 
-func (d *wireDecoder) leaderboard(msg []byte) ([]decodedLeader, error) {
-	r := &protocol.Reader{B: msg, Off: 1}
+// leaderEntries reads a SnapLeaderboard block.
+func (d *wireDecoder) leaderEntries(r *protocol.Reader) []decodedLeader {
 	n := int(r.U8())
 	out := make([]decodedLeader, 0, n)
 	for i := 0; i < n; i++ {
@@ -581,10 +682,7 @@ func (d *wireDecoder) leaderboard(msg []byte) ([]decodedLeader, error) {
 		e.name = d.lbNames[e.id]
 		out = append(out, e)
 	}
-	if r.Remaining() != 0 {
-		return out, fmt.Errorf("leaderboard has %d trailing bytes", r.Remaining())
-	}
-	return out, nil
+	return out
 }
 
 // decodeConn replays every message a fakeConn received through one decoder
@@ -608,10 +706,8 @@ func decodeConn(t *testing.T, cfg Config, msgs [][]byte) (*wireDecoder, []decode
 				t.Fatalf("message %d: %v", i, err)
 			}
 			snaps = append(snaps, s)
-		case protocol.MsgLeaderboard:
-			if _, err := d.leaderboard(m); err != nil {
-				t.Fatalf("message %d: %v", i, err)
-			}
+		case protocol.MsgLeaderboard, protocol.MsgRemoteDeath:
+			t.Fatalf("message %d: type %#x is no longer sent (v19)", i, m[0])
 		}
 	}
 	return d, snaps
