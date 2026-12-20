@@ -567,8 +567,8 @@ h1 span {
 }
 
 .server-globe {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   flex: 0 0 auto;
   fill: none;
   stroke: currentColor;
@@ -595,7 +595,7 @@ h1 span {
   position: fixed;
   left: 50%;
   z-index: 30;
-  width: min(440px, calc(100vw - 40px));
+  width: min(410px, -40px + 100vw);
   max-height: calc(100vh - 24px);
   overflow-y: auto;
   padding: 12px;
@@ -1566,11 +1566,6 @@ h1 span {
 
   .play-row .server-button {
     padding: 0 9px;
-  }
-
-  .server-globe {
-    width: 15px;
-    height: 15px;
   }
 
   .server-popover {
