@@ -71,6 +71,77 @@ func (c *fakeConn) TrySend(msg []byte) bool {
 }
 func (c *fakeConn) Close() { c.closed = true }
 
+type zoneTestConn struct{}
+
+func (zoneTestConn) TrySend([]byte) bool { return true }
+func (zoneTestConn) Close()              {}
+
+func TestArenaRadiusExpandsWithPlayerCountsInOneSession(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxPlayers = 1000
+	cfg.Bots = 0
+	cfg.ArenaRadius = 16000
+	cfg.TickRate = 10
+	cfg.SnapshotRate = 1
+	cfg.Seed = 4242
+	a := NewArena(cfg, nil)
+
+	stages := []struct {
+		players int
+		want    float64
+	}{
+		{10, 2000},
+		{50, 4000},
+		{100, 6000},
+		{300, 16000 * (0.5 + 0.7*150.0/850.0)},
+		{500, 16000 * (0.5 + 0.7*350.0/850.0)},
+		{1000, 19200},
+	}
+	conn := &zoneTestConn{}
+	var nextID uint32
+	prevTarget := 1000.0
+	for _, stage := range stages {
+		for nextID < uint32(stage.players) {
+			nextID++
+			a.handleJoin(Event{
+				Type:  EventJoin,
+				ID:    nextID,
+				Name:  "p",
+				Skin:  uint8(nextID % SkinCount),
+				Conn:  conn,
+				Input: &InputSlot{},
+			})
+		}
+		// The test measures zone sizing only; keep every joined snake alive.
+		for _, s := range a.snakes {
+			s.ProtectUntil = math.MaxUint64
+		}
+		if got := a.aliveSnakeCount(); got != stage.players {
+			t.Fatalf("%d joined: alive snakes = %d", stage.players, got)
+		}
+		if got := a.targetArenaRadius(); math.Abs(got-stage.want) > 1e-6 {
+			t.Fatalf("%d players target = %.4f, want %.4f", stage.players, got, stage.want)
+		}
+		expectedSeconds := (stage.want - prevTarget) / (cfg.ArenaRadius * arenaGrowRatePerSec)
+		maxTicks := int(math.Ceil(expectedSeconds*float64(cfg.TickRate))) + 3
+		ticks := 0
+		for math.Abs(a.arenaRadius-stage.want) > 1e-6 && ticks < maxTicks {
+			a.step()
+			ticks++
+		}
+		if math.Abs(a.arenaRadius-stage.want) > 1e-3 {
+			t.Fatalf("%d players radius = %.4f after %d ticks, want %.4f", stage.players, a.arenaRadius, ticks, stage.want)
+		}
+		elapsed := float64(ticks) / float64(cfg.TickRate)
+		t.Logf("players=%d snakes=%d radius=%.2f target=%.2f growth=%.2fs expected=%.2fs",
+			stage.players, a.aliveSnakeCount(), a.arenaRadius, stage.want, elapsed, expectedSeconds)
+		if elapsed > expectedSeconds+2.0/float64(cfg.TickRate) {
+			t.Fatalf("%d players grew in %.2fs, want <= %.2fs", stage.players, elapsed, expectedSeconds+2.0/float64(cfg.TickRate))
+		}
+		prevTarget = stage.want
+	}
+}
+
 func TestArenaRadiusScaling(t *testing.T) {
 	c := testConfig()
 	c.MaxPlayers = 1000
