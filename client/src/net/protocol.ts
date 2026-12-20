@@ -1,7 +1,7 @@
 // Binary wire format. Keep in sync with server/internal/protocol and
 // protocol/PROTOCOL.md.
 //
-// Protocol v17 is stateful: snapshots are deltas against the previous one on
+// Protocol v18 is stateful: snapshots are deltas against the previous one on
 // the same connection (tick/ack, remote bodies, pellets by grid cell, orb
 // slots, names). ServerDecoder keeps that state and expands every snapshot
 // back into absolute values; it mirrors the reference decoder in
@@ -13,7 +13,7 @@ import { ORB_SPEED_MAX, snakeRadius } from './constants.ts';
 export { ORB_SPEED_MAX };
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 17;
+export const PROTOCOL_VERSION = 18;
 
 /** Death cause codes in MsgDeath. */
 export const DeathCause = {
@@ -265,6 +265,8 @@ export interface KillNotice {
 export interface OrbPickup {
   type: 'orbPickup';
   orbType: number;
+  /** Actual score change for cake/poop; 0 for other orbs. */
+  scoreDelta: number;
 }
 
 export interface Pong {
@@ -629,7 +631,7 @@ export class ServerDecoder {
       case Msg.KillNotice:
         return done({ type: 'killNotice', victimName: r.str() });
       case Msg.OrbPickup:
-        return done({ type: 'orbPickup', orbType: r.u8() });
+        return done({ type: 'orbPickup', orbType: r.u8(), scoreDelta: r.svarint() });
       case Msg.Pong:
         return done({ type: 'pong', clientTime: r.f64() });
       case Msg.Error:

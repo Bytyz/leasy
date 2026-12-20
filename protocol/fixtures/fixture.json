@@ -1,9 +1,9 @@
 [
   {
     "kind": "welcome",
-    "data": "gQcAAAAAAB4KAAFwAAAAAADAokAAAAAAAGCowAAAAAAAAHlAEAAAAPBBAACgQQAANEMAAKBDuB6FQM3MTD0AAOBAZmaGP5qZGT/NzIw+DgCgAAAAekQR",
+    "data": "gQcAAAAAAB4KAAFwAAAAAADAokAAAAAAAGCowAAAAAAAAHlAEAAAAPBBAACgQQAANEMAAKBDuB6FQM3MTD0AAOBAZmaGP5qZGT/NzIw+DgCgAAAAekQS",
     "playerId": 7,
-    "protocolVersion": 17,
+    "protocolVersion": 18,
     "arenaRadius": 2400,
     "foodOrigin": -3120,
     "foodCellSize": 400,
@@ -3640,7 +3640,8 @@
   },
   {
     "kind": "orbPickup",
-    "data": "iwc=",
-    "orbType": 7
+    "data": "iwfQDw==",
+    "orbType": 7,
+    "scoreDelta": 1000
   }
 ]

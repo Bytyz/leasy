@@ -265,13 +265,7 @@ func (a *Arena) detectOrbHits() {
 			continue
 		}
 		o.Alive = false
-		// Let the human collector play positive/negative pickup feedback.
-		// Bombs already have their own explosion sound.
-		if o.Type != OrbTypeBomb {
-			if p := a.players[hit.ID]; p != nil && p.Conn != nil {
-				p.Conn.TrySend(encodeOrbPickup(o.Type))
-			}
-		}
+		beforeScore := hit.Score()
 		switch o.Type {
 		case OrbTypeBomb:
 			a.explodeBomb(hit)
@@ -295,6 +289,18 @@ func (a *Arena) detectOrbHits() {
 			a.applyOrbAntiZoom(hit)
 		case OrbTypeInvert:
 			a.applyOrbInvert(hit)
+		}
+		// Let the human collector play positive/negative pickup feedback and
+		// report the actual size delta for cake/poop. Bombs already have their
+		// own explosion sound and death handling.
+		if o.Type != OrbTypeBomb {
+			var scoreDelta int32
+			if o.Type == OrbTypeCake || o.Type == OrbTypePoop {
+				scoreDelta = int32(int64(hit.Score()) - int64(beforeScore))
+			}
+			if p := a.players[hit.ID]; p != nil && p.Conn != nil {
+				p.Conn.TrySend(encodeOrbPickup(o.Type, scoreDelta))
+			}
 		}
 	}
 }

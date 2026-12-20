@@ -8,7 +8,7 @@ import (
 	"leasy/server/internal/protocol"
 )
 
-// wireDecoder is the reference decoder for protocol v17, written the way the
+// wireDecoder is the reference decoder for protocol v18, written the way the
 // browser client decodes (client/src/net/protocol.ts): it keeps the
 // per-connection state the delta encoding relies on and rebuilds remote
 // bodies from their head trails.

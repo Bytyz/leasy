@@ -357,6 +357,8 @@ function makeClient(): GameClient {
     },
     onOrbPickup(pickup) {
       game.noteOrbPickup(pickup.orbType);
+      if (pickup.orbType === 7) ui?.orbSizeNotice(true, pickup.scoreDelta);
+      else if (pickup.orbType === 8) ui?.orbSizeNotice(false, pickup.scoreDelta);
       // Positive: speed, reverse, invisibility, zoom, magnet, cake.
       // Negative: slow, poop, anti-zoom, control inversion.
       // Bombs already play the explosion sound.

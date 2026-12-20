@@ -252,12 +252,13 @@ func (a *Arena) explodeBomb(hit *Snake) {
 	a.broadcastOrbBoom(center, blastR)
 }
 
-// encodeOrbPickup tells the collecting player which orb type was picked up.
-func encodeOrbPickup(typ uint8) []byte {
-	b := make([]byte, 2)
-	b[0] = protocol.MsgOrbPickup
-	b[1] = typ
-	return b
+// encodeOrbPickup tells the collecting player which orb type was picked up and
+// the actual score delta for cake/poop (0 for every other type).
+func encodeOrbPickup(typ uint8, scoreDelta int32) []byte {
+	w := protocol.New(protocol.MsgOrbPickup)
+	w.U8(typ)
+	w.SignedVarint(scoreDelta)
+	return w.B
 }
 
 // encodeOrbReverse tells clients that snakeID will flip head<->tail: the head

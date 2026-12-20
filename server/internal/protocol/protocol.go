@@ -39,7 +39,7 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 17
+const ProtocolVersion = 18
 
 // Death cause codes in MsgDeath.
 const (
@@ -77,7 +77,8 @@ const (
 	MsgOrbReverse = 0x89
 	// MsgKillNotice: [0x8A][str victimName] sent to the human killer.
 	MsgKillNotice = 0x8A
-	// MsgOrbPickup: [0x8B][u8 orbType] sent to the human collector.
+	// MsgOrbPickup: [0x8B][u8 orbType][svarint scoreDelta] sent to the human
+	// collector; scoreDelta is the actual score change for cake/poop, else 0.
 	MsgOrbPickup = 0x8B
 )
 

@@ -733,6 +733,16 @@ export class UI {
     this.showToast(`Killed ${victimName}`, 'kill', 5000);
   }
 
+  orbSizeNotice(isCake: boolean, delta: number): void {
+    const label = isCake ? 'Cake' : 'Poop';
+    const amount = Math.abs(Math.trunc(delta)).toLocaleString('en-US');
+    const message =
+      delta === 0
+        ? `${label}: no change`
+        : `${label}: ${delta > 0 ? '+' : '-'}${amount}`;
+    this.showToast(message, isCake ? 'info' : '', 4000);
+  }
+
   private showToast(
     message: string,
     kind: '' | 'info' | 'kill' | 'rank' | 'top1',

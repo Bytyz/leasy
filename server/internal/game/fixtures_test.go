@@ -103,6 +103,7 @@ type fixtureMsg struct {
 	SnakeID    uint16  `json:"snakeId,omitempty"`
 	Freeze     float32 `json:"freeze,omitempty"`
 	OrbType    uint8   `json:"orbType,omitempty"`
+	ScoreDelta int32   `json:"scoreDelta,omitempty"`
 	Name       string  `json:"name,omitempty"`
 }
 
@@ -218,6 +219,7 @@ func describeFixtures(t *testing.T, cfg Config, msgs [][]byte) []fixtureMsg {
 		case protocol.MsgOrbPickup:
 			fm.Kind = "orbPickup"
 			fm.OrbType = r.U8()
+			fm.ScoreDelta = r.SignedVarint()
 		default:
 			continue
 		}
@@ -313,7 +315,7 @@ func buildFixtureStream(t *testing.T) (Config, [][]byte) {
 		a.encodeOrbBoom(Vec2{X: 12.5, Y: -7.25}, 120),
 		a.encodeOrbReverse(self.netID, 12.5, -7.25, 2.4, 1.0),
 		encodeKillNotice("Victim"),
-		encodeOrbPickup(OrbTypeCake),
+		encodeOrbPickup(OrbTypeCake, 1000),
 	)
 	return cfg, conn.msgs
 }

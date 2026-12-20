@@ -976,15 +976,61 @@ func TestOrbPickupNoticeSentToHumanCollector(t *testing.T) {
 	a.detectOrbHits()
 	found := false
 	for _, m := range conn.msgs {
-		if len(m) == 2 && m[0] == protocol.MsgOrbPickup {
+		if len(m) > 2 && m[0] == protocol.MsgOrbPickup {
 			found = true
-			if m[1] != OrbTypeCake {
-				t.Fatalf("orb pickup type = %d, want %d", m[1], OrbTypeCake)
+			r := &protocol.Reader{B: m, Off: 1}
+			if typ := r.U8(); typ != OrbTypeCake {
+				t.Fatalf("orb pickup type = %d, want %d", typ, OrbTypeCake)
+			}
+			if delta := r.SignedVarint(); delta != 300 {
+				t.Fatalf("cake pickup delta = %d, want 300", delta)
 			}
 		}
 	}
 	if !found {
 		t.Fatal("collector did not receive OrbPickup message")
+	}
+}
+
+func TestCakeAndPoopPickupScoreDelta(t *testing.T) {
+	cases := []struct {
+		typ  uint8
+		mass float64
+		want int32
+	}{
+		{OrbTypeCake, 30, 300},
+		{OrbTypeCake, 4950, 500},
+		{OrbTypeCake, 5000, 0},
+		{OrbTypePoop, 30, -100},
+		{OrbTypePoop, 600, -1000},
+		{OrbTypePoop, 20, 0},
+	}
+	for _, tc := range cases {
+		a := NewArena(testConfig(), nil)
+		conn := &fakeConn{}
+		joinPlayer(a, 1, 0, conn)
+		s := a.snakes[1]
+		a.tick = 100
+		s.ProtectUntil = 0
+		s.Head = Vec2{X: 0, Y: 0}
+		s.Angle = 0
+		s.Segments = []Vec2{s.Head}
+		s.Mass = tc.mass
+		a.segGrid.reset()
+		a.indexSnake(s)
+		a.orbs = []*Orb{{ID: 95, Pos: s.Head, Type: tc.typ, Alive: true}}
+		a.detectOrbHits()
+		got := int32(999999)
+		for _, m := range conn.msgs {
+			if len(m) > 2 && m[0] == protocol.MsgOrbPickup {
+				r := &protocol.Reader{B: m, Off: 1}
+				r.U8()
+				got = r.SignedVarint()
+			}
+		}
+		if got != tc.want {
+			t.Fatalf("type %d mass %v: pickup delta = %d, want %d", tc.typ, tc.mass, got, tc.want)
+		}
 	}
 }
 

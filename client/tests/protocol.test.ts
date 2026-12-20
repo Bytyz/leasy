@@ -2,7 +2,7 @@
 // (server/internal/game/fixtures_test.go) and checks that the TypeScript
 // decoder agrees with protocol/fixtures/fixture.json, which the Go reference
 // decoder (server/internal/game/wire_decoder_test.go) wrote from the same
-// bytes. The stream is stateful (protocol v17), so one decoder reads it all.
+// bytes. The stream is stateful (protocol v18), so one decoder reads it all.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -91,6 +91,7 @@ interface FixtureMsg {
   radius?: number;
   snakeId?: number;
   orbType?: number;
+  scoreDelta?: number;
   name?: string;
 }
 
@@ -264,6 +265,7 @@ test('client decoder matches server fixtures', () => {
         assert.equal(msg.type, 'orbPickup');
         if (msg.type !== 'orbPickup') break;
         assert.equal(msg.orbType, fx.orbType ?? 0);
+        assert.equal(msg.scoreDelta, fx.scoreDelta ?? 0);
         break;
       default:
         assert.fail(`unknown fixture kind ${fx.kind}`);
