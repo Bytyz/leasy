@@ -34,12 +34,14 @@ export class ArenaBackdrop {
   draw(radius: number, arenaRadius: number | undefined): void {
     this.drawBackground(radius, arenaRadius);
     this.drawBorder(radius);
+    this.drawHazard(radius);
     this.drawnRadius = radius;
   }
 
   // The server updates the playable circle as players join and leave. The
-  // border follows every change; the filled background/grid is rebuilt only
-  // once the change is visible to avoid needless Graphics rebuilds.
+  // border and the red hazard tint behind it follow every smoothed change;
+  // the filled background/grid is rebuilt only once the change is visible
+  // to avoid needless Graphics rebuilds.
   resize(radius: number, arenaRadius: number | undefined): void {
     const redrawThreshold = Math.max(16, radius * 0.0025);
     if (Math.abs(radius - this.drawnRadius) >= redrawThreshold) {
@@ -47,6 +49,7 @@ export class ArenaBackdrop {
       this.drawnRadius = radius;
     }
     this.drawBorder(radius);
+    this.drawHazard(radius);
   }
 
   updateSweep(now: number): void {
@@ -77,12 +80,16 @@ export class ArenaBackdrop {
     g.stroke({ width: 2, color: 0x8bf2ec, alpha: 0.16 });
 
     // Keep the radar map visible beyond the playable-zone border; the red
-    // hazard tint is drawn as an annulus on top of it, below the snakes.
+    // hazard tint is drawn as an annulus on top of it, below the snakes, and
+    // updated every frame with the border (see drawHazard).
     this.radarMask.clear().circle(0, 0, this.radarRadius).fill(0xffffff);
-    this.hazard.clear();
+  }
+
+  private drawHazard(radius: number): void {
+    const g = this.hazard;
+    g.clear();
     if (this.radarRadius > radius) {
-      this.hazard
-        .circle(0, 0, this.radarRadius)
+      g.circle(0, 0, this.radarRadius)
         .fill({ color: 0xff2646, alpha: 0.16 })
         .circle(0, 0, radius)
         .cut();

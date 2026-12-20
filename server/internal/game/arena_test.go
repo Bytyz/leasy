@@ -200,19 +200,18 @@ func TestArenaRadiusScaling(t *testing.T) {
 	delete(a.snakes, 1001)
 	delete(a.snakes, 1002)
 
-	// Growth ramps up over 0.4 s: 320 units during the ramp, then 0.6 s at
-	// the 1,600/s cruise speed.
+	// Growth ramps up over 2 s: 200 units during the first second.
 	setSnakes(150)
 	a.arenaRadius = 1000
 	a.arenaRadiusVel = 0
 	a.updateArenaRadius(1.0)
-	if math.Abs(a.arenaRadius-2280) > 1e-6 {
-		t.Fatalf("radius after growth = %v, want 2280", a.arenaRadius)
+	if math.Abs(a.arenaRadius-1200) > 1e-6 {
+		t.Fatalf("radius after growth = %v, want 1200", a.arenaRadius)
 	}
-	if math.Abs(a.arenaRadiusVel-1600) > 1e-6 {
-		t.Fatalf("radius velocity after growth = %v, want 1600", a.arenaRadiusVel)
+	if math.Abs(a.arenaRadiusVel-400) > 1e-6 {
+		t.Fatalf("radius velocity after growth = %v, want 400", a.arenaRadiusVel)
 	}
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 20 && math.Abs(a.arenaRadius-8000) > 1e-9; i++ {
 		a.updateArenaRadius(1.0)
 	}
 	if math.Abs(a.arenaRadius-8000) > 1e-9 {
@@ -222,19 +221,18 @@ func TestArenaRadiusScaling(t *testing.T) {
 		t.Fatalf("radius velocity at target = %v, want 0", a.arenaRadiusVel)
 	}
 
-	// Shrink is capped by 0.4 * BaseSpeed (72 units/s), not the nominal 1%.
-	// It also eases in over 0.4 s: 14,4 units during the ramp, then 0.6 s at
-	// 72/s.
+	// Shrink is capped by 0.2 * BaseSpeed (36 units/s), not the nominal 0.5%.
+	// It eases in over 2 s: 9 units during the first second.
 	setSnakes(2)
 	a.arenaRadiusVel = 0
 	a.updateArenaRadius(1.0)
-	if math.Abs(a.arenaRadius-7942.4) > 1e-6 {
-		t.Fatalf("radius after shrink = %v, want 7942.4", a.arenaRadius)
+	if math.Abs(a.arenaRadius-7991) > 1e-6 {
+		t.Fatalf("radius after shrink = %v, want 7991", a.arenaRadius)
 	}
-	if math.Abs(a.arenaRadiusVel+72) > 1e-6 {
-		t.Fatalf("radius velocity after shrink = %v, want -72", a.arenaRadiusVel)
+	if math.Abs(a.arenaRadiusVel+18) > 1e-6 {
+		t.Fatalf("radius velocity after shrink = %v, want -18", a.arenaRadiusVel)
 	}
-	for i := 0; i < 200; i++ {
+	for i := 0; i < 300 && math.Abs(a.arenaRadius-1000) > 1e-9; i++ {
 		a.updateArenaRadius(1.0)
 	}
 	if math.Abs(a.arenaRadius-1000) > 1e-9 {
@@ -281,7 +279,7 @@ func TestArenaRadiusMovesWithSmoothedInertia(t *testing.T) {
 	a.arenaRadiusVel = 0
 	a.updateArenaRadius(dt)
 	firstStep := a.arenaRadius - 1000
-	const maxStep = 1600 * dt
+	const maxStep = 800 * dt
 	if firstStep <= 0 || firstStep >= maxStep/4 {
 		t.Fatalf("first growth step = %v, want positive and well below full-speed step %v", firstStep, maxStep)
 	}
@@ -312,11 +310,11 @@ func TestArenaRadiusMovesWithSmoothedInertia(t *testing.T) {
 	setSnakes(150)
 	a.arenaRadius = 4000
 	a.arenaRadiusVel = 0
-	for i := 0; i < 33; i++ { // >0.4 s: at full growth speed
+	for i := 0; i < 130; i++ { // >2 s: at full growth speed
 		a.updateArenaRadius(dt)
 	}
-	if math.Abs(a.arenaRadiusVel-1600) > 1e-6 {
-		t.Fatalf("growth velocity before reversal = %v, want 1600", a.arenaRadiusVel)
+	if math.Abs(a.arenaRadiusVel-800) > 1e-6 {
+		t.Fatalf("growth velocity before reversal = %v, want 800", a.arenaRadiusVel)
 	}
 	setSnakes(2) // target 1000, below the current radius
 	before := a.arenaRadius
@@ -324,10 +322,10 @@ func TestArenaRadiusMovesWithSmoothedInertia(t *testing.T) {
 	if a.arenaRadius <= before {
 		t.Fatalf("zone stopped instantly on reversal: radius %v -> %v", before, a.arenaRadius)
 	}
-	if a.arenaRadiusVel <= 0 || a.arenaRadiusVel >= 1600 {
-		t.Fatalf("reversal velocity = %v, want positive but below 1600", a.arenaRadiusVel)
+	if a.arenaRadiusVel <= 0 || a.arenaRadiusVel >= 800 {
+		t.Fatalf("reversal velocity = %v, want positive but below 800", a.arenaRadiusVel)
 	}
-	for i := 0; i < 100 && a.arenaRadiusVel >= 0; i++ {
+	for i := 0; i < 200 && a.arenaRadiusVel >= 0; i++ {
 		a.updateArenaRadius(dt)
 	}
 	if a.arenaRadiusVel >= 0 {
@@ -1807,14 +1805,14 @@ func TestFoodOutsideZoneLineRemoved(t *testing.T) {
 	if fallingOut == nil {
 		t.Fatal("spawn failed")
 	}
-	for i := 0; i < 60 && a2.arenaRadius > 1299.5; i++ {
+	for i := 0; i < 120 && fallingOut.Alive; i++ {
 		a2.step()
 	}
-	if a2.arenaRadius > 1299.5 {
-		t.Fatalf("zone did not shrink past the pellet: radius=%v", a2.arenaRadius)
-	}
 	if fallingOut.Alive {
-		t.Fatal("pellet outside the shrunken zone was not removed on tick")
+		t.Fatalf("pellet outside the shrunken zone was not removed on tick: radius=%v pellet=%v", a2.arenaRadius, fallingOut.Pos.X)
+	}
+	if a2.arenaRadius >= fallingOut.Pos.X {
+		t.Fatalf("pellet was removed while still inside: radius=%v pellet=%v", a2.arenaRadius, fallingOut.Pos.X)
 	}
 }
 

@@ -342,15 +342,15 @@ const (
 	// radius grows linearly to 120% at MaxPlayers (1000).
 	arenaMaxRadiusRatio   = 1.2
 	arenaRadiusFullSnakes = 150
-	arenaGrowRatePerSec   = 0.10 // fraction of configured radius per second
-	arenaShrinkRatePerSec = 0.01 // fraction of configured radius per second
+	arenaGrowRatePerSec   = 0.05  // fraction of configured radius per second
+	arenaShrinkRatePerSec = 0.005 // fraction of configured radius per second
 	// The wall never closes in faster than this share of base speed, so a
 	// snake heading inward always outruns it.
-	arenaShrinkMaxSpeedShare = 0.4
+	arenaShrinkMaxSpeedShare = 0.2
 	// Time to accelerate from rest to full speed (or brake back to rest):
-	// gives the zone a slight, smooth inertia instead of snapping at joins
+	// gives the zone a smooth, readable inertia instead of snapping at joins
 	// and stops.
-	arenaRadiusInertiaSeconds = 0.4
+	arenaRadiusInertiaSeconds = 2.0
 	arenaRadiusStepSeconds    = 1.0 / 60.0
 )
 
