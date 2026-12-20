@@ -314,7 +314,7 @@ func (s *Server) resolveProfile(name string, skin uint8, token string) (uint32, 
 	return id, profiles.Profile{ID: id}, s.issueProfileToken(id)
 }
 
-func (s *Server) handleRecords(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleRecords(w http.ResponseWriter, r *http.Request) {
 	type record struct {
 		Name  string `json:"name"`
 		Score uint32 `json:"score"`
@@ -328,7 +328,13 @@ func (s *Server) handleRecords(w http.ResponseWriter, _ *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	// Same data for everybody: let Cloudflare/browsers absorb repeat requests.
-	w.Header().Set("Cache-Control", "public, max-age=10")
+	// A cross-origin answer carries a per-origin Access-Control-Allow-Origin,
+	// and Cloudflare ignores Vary: Origin, so only the browser may cache it.
+	if r.Header.Get("Origin") != "" {
+		w.Header().Set("Cache-Control", "private, max-age=10")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=10")
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"records": records})
 }
 

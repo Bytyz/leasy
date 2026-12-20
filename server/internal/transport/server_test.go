@@ -431,3 +431,26 @@ func TestHealthHidesStatsFromProxiedRequests(t *testing.T) {
 		t.Fatal("stats exposed to a remote peer")
 	}
 }
+
+// S19: a cross-origin records answer carries a per-origin ACAO; Cloudflare
+// ignores Vary: Origin, so it must not be cached publicly.
+func TestRecordsCacheControlByOrigin(t *testing.T) {
+	opts := DefaultOptions()
+	opts.CORSOrigins = []string{"https://leasy.fun"}
+	_, srv := testServer(t, opts)
+	handler := srv.Handler()
+	for _, tc := range []struct{ origin, want string }{
+		{"", "public, max-age=10"},
+		{"https://leasy.fun", "private, max-age=10"},
+	} {
+		r := httptest.NewRequest("GET", "/api/records", nil)
+		if tc.origin != "" {
+			r.Header.Set("Origin", tc.origin)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != tc.want {
+			t.Fatalf("origin %q: code=%d Cache-Control=%q, want %q", tc.origin, w.Code, w.Header().Get("Cache-Control"), tc.want)
+		}
+	}
+}
