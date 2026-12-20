@@ -10,6 +10,7 @@ import (
 // snapshot, that the remote bodies a client rebuilds from trail deltas and
 // seeds match the server's collision spine.
 func TestBodySyncMatchesServer(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig()
 	cfg.Bots = 40
 	cfg.ArenaRadius = 2500

@@ -3,9 +3,13 @@ package game
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"hash"
+	"maps"
 	"math"
 	"os"
+	"slices"
+	"sync"
 	"testing"
 )
 
@@ -23,9 +27,10 @@ func (c *hashConn) TrySend(msg []byte) bool {
 func (c *hashConn) Close() {}
 
 // runSnapshotHash plays a busy deterministic session and returns one digest
-// over every message each player received (combined in player order).
-func runSnapshotHash(t *testing.T, players, ticks int) string {
-	t.Helper()
+// over every message each player received (combined in player order), then
+// over the world state: snakes by ID (net ID, head, mass, length) and the
+// food counters. It runs off the test goroutine, so it reports no errors.
+func runSnapshotHash(players, ticks int) (digest string, msgs int) {
 	cfg := testConfig()
 	cfg.MaxPlayers = players
 	cfg.Bots = 60
@@ -52,31 +57,44 @@ func runSnapshotHash(t *testing.T, players, ticks int) string {
 		a.step()
 	}
 	total := sha256.New()
-	msgs := 0
 	for _, c := range conns {
 		total.Write(c.h.Sum(nil))
 		msgs += c.n
 	}
-	if msgs == 0 {
-		t.Fatal("no messages sent")
+	ids := slices.Sorted(maps.Keys(a.snakes))
+	for _, id := range ids {
+		s := a.snakes[id]
+		fmt.Fprintf(total, "%d %d %.9f %.9f %.9f %.9f|", id, s.netID, s.Head.X, s.Head.Y, s.Mass, s.BodyLen)
 	}
-	return hex.EncodeToString(total.Sum(nil))
+	fmt.Fprintf(total, "food=%d next=%d deaths=%d", a.foodAlive, a.nextFoodID, a.deathsTotal)
+	return hex.EncodeToString(total.Sum(nil)), msgs
 }
 
-// The snapshot encoder must be deterministic for a seeded arena: the same
-// session gives the same bytes. SNAPSHOT_HASH=<digest> additionally pins the
-// digest, to check that an optimization changed no byte (compare before and
+// A seeded arena is deterministic: the same session gives the same snapshot
+// bytes and the same world. SNAPSHOT_HASH=<digest> additionally pins the
+// digest, to check that an optimization changed nothing (compare before and
 // after; the value changes legitimately with any wire or gameplay change).
 func TestSnapshotBytesDeterministic(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow")
 	}
-	first := runSnapshotHash(t, 120, 300)
-	if second := runSnapshotHash(t, 120, 300); first != second {
-		t.Fatalf("snapshot bytes differ between identical runs: %s vs %s", first, second)
+	t.Parallel()
+	// The two runs are independent arenas: run them side by side.
+	var wg sync.WaitGroup
+	var digests [2]string
+	var msgs [2]int
+	for i := range digests {
+		wg.Go(func() { digests[i], msgs[i] = runSnapshotHash(120, 300) })
 	}
-	if want := os.Getenv("SNAPSHOT_HASH"); want != "" && want != first {
-		t.Fatalf("snapshot digest %s, want %s", first, want)
+	wg.Wait()
+	if msgs[0] == 0 {
+		t.Fatal("no messages sent")
 	}
-	t.Logf("snapshot digest %s", first)
+	if digests[0] != digests[1] || msgs[0] != msgs[1] {
+		t.Fatalf("identical runs differ: %s (%d msgs) vs %s (%d msgs)", digests[0], msgs[0], digests[1], msgs[1])
+	}
+	if want := os.Getenv("SNAPSHOT_HASH"); want != "" && want != digests[0] {
+		t.Fatalf("digest %s, want %s", digests[0], want)
+	}
+	t.Logf("snapshot digest %s", digests[0])
 }

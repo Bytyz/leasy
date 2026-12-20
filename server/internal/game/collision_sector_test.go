@@ -31,50 +31,6 @@ func TestHeadSectorIs120DegreesTowardEyes(t *testing.T) {
 	}
 }
 
-func TestHeadOnHeavierAlwaysWins(t *testing.T) {
-	cases := []struct {
-		name             string
-		leftMass         float64
-		rightMass        float64
-		wantLeftSurvivor bool
-	}{
-		{name: "left much heavier", leftMass: 500, rightMass: 30, wantLeftSurvivor: true},
-		{name: "right much heavier", leftMass: 30, rightMass: 500, wantLeftSurvivor: false},
-		{name: "right slightly heavier", leftMass: 40, rightMass: 60, wantLeftSurvivor: false},
-		{name: "left slightly heavier", leftMass: 60, rightMass: 40, wantLeftSurvivor: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			for seed := int64(1); seed <= 20; seed++ {
-				cfg := testConfig()
-				cfg.Seed = seed
-				a := NewArena(cfg, nil)
-				left := a.newSnake(1, "left", 0, false, Vec2{X: -5, Y: 0}, 0, tc.leftMass)
-				right := a.newSnake(2, "right", 0, false, Vec2{X: 5, Y: 0}, math.Pi, tc.rightMass)
-				left.ProtectUntil, right.ProtectUntil = 0, 0
-				a.snakes = map[uint32]*Snake{1: left, 2: right}
-				a.players = map[uint32]*Player{}
-				a.bots = map[uint32]*Bot{}
-				a.tick = 1
-				a.rebuildOrder()
-				a.segGrid.reset()
-				a.indexSnake(left)
-				a.indexSnake(right)
-				clear(a.deaths)
-				a.detectCollisions()
-				a.applyDeaths()
-				leftAlive, rightAlive := a.snakes[1] != nil, a.snakes[2] != nil
-				if leftAlive == rightAlive {
-					t.Fatalf("seed %d: alive left=%v right=%v, want exactly the heavier snake", seed, leftAlive, rightAlive)
-				}
-				if leftAlive != tc.wantLeftSurvivor {
-					t.Fatalf("seed %d: leftAlive=%v, want %v (mass %.0f vs %.0f)", seed, leftAlive, tc.wantLeftSurvivor, tc.leftMass, tc.rightMass)
-				}
-			}
-		})
-	}
-}
-
 func TestVisibleOverlapCapAtContact(t *testing.T) {
 	type tc struct {
 		name        string

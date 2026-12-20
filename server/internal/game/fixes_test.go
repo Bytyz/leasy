@@ -550,6 +550,7 @@ func TestFoodSyncMatchesWorldAndRecoversFromDrops(t *testing.T) {
 // ---- P1: parallel snapshot encoding is race free (run with -race) ----
 
 func TestParallelSnapshotsManyPlayers(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig()
 	cfg.MaxPlayers = 400
 	cfg.ArenaRadius = 4000

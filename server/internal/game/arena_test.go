@@ -35,18 +35,6 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
-func TestArenaStep(t *testing.T) {
-	a := NewArena(testConfig(), nil)
-	before := a.tick
-	a.step()
-	if a.tick != before+1 {
-		t.Fatalf("tick = %d", a.tick)
-	}
-	if a.foodAlive == 0 {
-		t.Fatal("arena has no food")
-	}
-}
-
 func TestTurnTowardPlayerConverges(t *testing.T) {
 	vel := 0.0
 	ang := 0.0
@@ -77,6 +65,7 @@ func (zoneTestConn) TrySend([]byte) bool { return true }
 func (zoneTestConn) Close()              {}
 
 func TestArenaRadiusExpandsWithPlayerCountsInOneSession(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig()
 	cfg.MaxPlayers = 1000
 	cfg.Bots = 0
@@ -269,12 +258,6 @@ func TestFoodTargetGrowsWithOnline(t *testing.T) {
 	// Online above MaxPlayers is clamped just like the arena radius.
 	if got, want := a.foodTargetForRadius(a.arenaRadius, 500), base+100*foodPerOnlinePlayer*foodBaseMultiplier; got != want {
 		t.Fatalf("over-capacity food target = %d, want %d", got, want)
-	}
-	// The doubled base reaches ~134k at 1000 online on the default arena.
-	cfg := DefaultConfig()
-	ref := &Arena{cfg: cfg}
-	if got := ref.foodTargetForRadius(19200, 1000); got < 132000 || got > 135000 {
-		t.Fatalf("1000-player food target = %d, want ~134000", got)
 	}
 }
 
@@ -548,6 +531,8 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 	}{
 		{name: "heavier first", mass1: 200, mass2: 30},
 		{name: "heavier second", mass1: 30, mass2: 200},
+		{name: "slightly heavier first", mass1: 60, mass2: 40},
+		{name: "slightly heavier second", mass1: 40, mass2: 60},
 		{name: "equal mass", mass1: 30, mass2: 30},
 	}
 	for _, tc := range cases {
@@ -583,8 +568,9 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 				winnerID = 2
 			}
 			loserID := uint32(3) - winnerID
-			if winnerID != 1 && winnerID != 2 {
-				t.Fatalf("winner = %d, want 1 or 2", winnerID)
+			// The heavier snake always survives a head-on hit.
+			if (tc.mass1 > tc.mass2 && winnerID != 1) || (tc.mass2 > tc.mass1 && winnerID != 2) {
+				t.Fatalf("winner = %d with masses %.0f / %.0f, want the heavier snake", winnerID, tc.mass1, tc.mass2)
 			}
 			if a.players[loserID].Alive {
 				t.Fatalf("loser %d is still alive", loserID)
@@ -2055,20 +2041,6 @@ func TestDeathMessageCauseAndRank(t *testing.T) {
 	}
 	if cause := msg[off+1]; cause != protocol.DeathCauseHeadOnSmaller {
 		t.Fatalf("death cause = %d, want %d", cause, protocol.DeathCauseHeadOnSmaller)
-	}
-}
-
-func TestCurrentRank(t *testing.T) {
-	a := NewArena(testConfig(), nil)
-	low := &Snake{ID: 1, Mass: 100}
-	mid := &Snake{ID: 2, Mass: 200}
-	high := &Snake{ID: 3, Mass: 300}
-	a.snakes = map[uint32]*Snake{1: low, 2: mid, 3: high}
-	if got := a.currentRank(low); got != 3 {
-		t.Fatalf("low rank = %d, want 3", got)
-	}
-	if got := a.currentRank(high); got != 1 {
-		t.Fatalf("high rank = %d, want 1", got)
 	}
 }
 

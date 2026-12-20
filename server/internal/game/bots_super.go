@@ -148,8 +148,10 @@ func (a *Arena) evalSuperPath(s *Snake, candidateAngle, targetSpeed float64) sup
 			if reach <= 0 {
 				continue
 			}
-			bx := math.Max(0, math.Max(ob.minX-x, x-ob.maxX))
-			by := math.Max(0, math.Max(ob.minY-y, y-ob.maxY))
+			// Builtin max inlines; math.Max is an assembly call per use and
+			// dominated the super bots' tick (same result for these finite values).
+			bx := max(0, ob.minX-x, x-ob.maxX)
+			by := max(0, ob.minY-y, y-ob.maxY)
 			if bx*bx+by*by >= reach*reach {
 				continue
 			}

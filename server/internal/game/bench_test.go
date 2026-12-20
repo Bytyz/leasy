@@ -2,7 +2,6 @@ package game
 
 import (
 	"fmt"
-	"hash/fnv"
 	"io"
 	"log/slog"
 	"math"
@@ -78,34 +77,3 @@ func (discard) TrySend(b []byte) bool {
 	return true
 }
 func (discard) Close() {}
-
-// TestSeedIsDeterministic: the same seed and inputs give the same world.
-func TestSeedIsDeterministic(t *testing.T) {
-	run := func() uint64 {
-		cfg := testConfig()
-		cfg.Bots = 25
-		a := NewArena(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-		for i := 0; i < 20; i++ {
-			a.handleJoin(Event{Type: EventJoin, ID: uint32(i + 1), Name: fmt.Sprint(i), Conn: discard{}, Input: &InputSlot{}})
-		}
-		for i := 0; i < 30*20; i++ {
-			driveHumans(a, i)
-			a.step()
-		}
-		h := fnv.New64a()
-		ids := make([]uint32, 0, len(a.snakes))
-		for id := range a.snakes {
-			ids = append(ids, id)
-		}
-		slices.Sort(ids)
-		for _, id := range ids {
-			s := a.snakes[id]
-			fmt.Fprintf(h, "%d %d %.9f %.9f %.9f %.9f|", id, s.netID, s.Head.X, s.Head.Y, s.Mass, s.BodyLen)
-		}
-		fmt.Fprintf(h, "food=%d next=%d deaths=%d", a.foodAlive, a.nextFoodID, a.deathsTotal)
-		return h.Sum64()
-	}
-	if x, y := run(), run(); x != y {
-		t.Fatalf("same seed, different worlds: %x vs %x", x, y)
-	}
-}
