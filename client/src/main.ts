@@ -605,6 +605,16 @@ async function play(name: string, skin: number): Promise<void> {
 }
 
 function respawn(): void {
+  const server = currentServer();
+  const name = lastPlay?.name ?? ui.name;
+  const skin = ui.selectedSkin;
+  // The dead snake still lives on its original connection. If the player
+  // picked another server on the respawn screen, open a fresh connection to
+  // the selected one instead of respawning on the old map.
+  if (!client || client.serverId !== server.id) {
+    void play(name, skin);
+    return;
+  }
   enterGameFullscreen();
   clearDeathUiTimer();
   audio.ensure();
@@ -614,7 +624,7 @@ function respawn(): void {
   game.markRespawning();
   resetInputState();
   applyControl();
-  client?.respawn(ui.selectedSkin);
+  client.respawn(skin);
 }
 
 function exitToMenu(): void {

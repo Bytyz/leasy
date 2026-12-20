@@ -410,10 +410,6 @@
             </section>
           </details>
         </div>
-        <div id="server-popover" class="server-popover hidden" role="dialog" aria-label="Choose server">
-          <div class="server-popover-title">SERVERS</div>
-          <div id="server-list" class="server-list" role="radiogroup" aria-label="Game servers"></div>
-        </div>
       </div>
 
       <div id="death" class="overlay hidden">
@@ -432,10 +428,24 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5" /></svg>
             </button>
           </div>
-          <button id="respawn" class="play-btn" type="button">RESPAWN</button>
+          <div class="play-row">
+            <button id="respawn" class="play-btn" type="button">RESPAWN</button>
+            <button id="respawn-server-button" class="server-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="server-popover" aria-label="Select server">
+              <svg class="server-globe" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z" />
+              </svg>
+              <span id="respawn-server-ping" class="server-ping">- ms</span>
+            </button>
+          </div>
           <button id="death-menu" class="ghost-btn" type="button">MENU</button>
           <div class="controls">A new spawn is a new snake · you can change the skin above</div>
         </div>
+      </div>
+
+      <div id="server-popover" class="server-popover hidden" role="dialog" aria-label="Choose server">
+        <div class="server-popover-title">SERVERS</div>
+        <div id="server-list" class="server-list" role="radiogroup" aria-label="Game servers"></div>
       </div>
 
       <div id="toasts" class="toasts" role="status" aria-live="polite"></div>

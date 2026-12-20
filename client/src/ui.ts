@@ -85,12 +85,15 @@ export class UI {
   private menuLogo = byId<HTMLHeadingElement>('menu-logo');
   private serverButton = byId<HTMLButtonElement>('server-button');
   private serverPingEl = byId<HTMLSpanElement>('server-ping');
+  private respawnServerButton = byId<HTMLButtonElement>('respawn-server-button');
+  private respawnServerPingEl = byId<HTMLSpanElement>('respawn-server-ping');
   private serverPopover = byId<HTMLDivElement>('server-popover');
   private serverList = byId<HTMLDivElement>('server-list');
   private servers: GameServer[] = [];
   private selectedServerId = '';
   private serverPings = new Map<string, number | null>();
   private serverPopoverOpen = false;
+  private serverPopoverAnchor: HTMLButtonElement | null = null;
   private scoreEl = byId<HTMLDivElement>('score');
   private rankEl = byId<HTMLDivElement>('rank');
   private orbCountEl = byId<HTMLDivElement>('orb-count');
@@ -162,22 +165,26 @@ export class UI {
         window.location.reload();
       }
     });
-    this.serverButton.addEventListener('click', (event) => {
-      event.stopPropagation();
-      const next = !this.serverPopoverOpen;
-      this.setServerPopoverOpen(next);
-      if (next) this.handlers.onOpenServers();
-    });
+    this.bindServerButton(this.serverButton);
+    this.bindServerButton(this.respawnServerButton);
     document.addEventListener('pointerdown', (event) => {
       if (!this.serverPopoverOpen) return;
       const target = event.target;
-      if (target instanceof Node && (this.serverPopover.contains(target) || this.serverButton.contains(target))) return;
+      if (
+        target instanceof Node &&
+        (this.serverPopover.contains(target) ||
+          this.serverButton.contains(target) ||
+          this.respawnServerButton.contains(target))
+      ) {
+        return;
+      }
       this.setServerPopoverOpen(false);
     });
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && this.serverPopoverOpen) {
+        const anchor = this.serverPopoverAnchor ?? this.serverButton;
         this.setServerPopoverOpen(false);
-        this.serverButton.focus();
+        if (anchor.offsetParent !== null) anchor.focus();
       }
     });
     window.addEventListener('resize', () => {
@@ -590,7 +597,7 @@ export class UI {
     this.servers = servers;
     this.selectedServerId = selectedId;
     this.renderServerList();
-    this.updateServerButton();
+    this.updateServerButtons();
   }
 
   setSelectedServer(serverId: string): void {
@@ -601,7 +608,7 @@ export class UI {
       row.classList.toggle('selected', selected);
       row.setAttribute('aria-checked', String(selected));
     }
-    this.updateServerButton();
+    this.updateServerButtons();
   }
 
   setServerPing(serverId: string, ms: number | null): void {
@@ -616,7 +623,19 @@ export class UI {
         if (ping) this.applyPing(ping, ms);
       }
     }
-    if (serverId === this.selectedServerId) this.updateServerButton();
+    if (serverId === this.selectedServerId) this.updateServerButtons();
+  }
+
+  private bindServerButton(button: HTMLButtonElement): void {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (this.serverPopoverOpen && this.serverPopoverAnchor === button) {
+        this.setServerPopoverOpen(false);
+        return;
+      }
+      this.setServerPopoverOpen(true, button);
+      this.handlers.onOpenServers();
+    });
   }
 
   private renderServerList(): void {
@@ -680,32 +699,50 @@ export class UI {
     element.classList.toggle('offline', ms === null);
   }
 
-  private updateServerButton(): void {
+  private updateServerButtons(): void {
     const value = this.serverPings.get(this.selectedServerId);
     const label = serverPingText(value);
-    this.serverPingEl.textContent = label;
-    this.serverButton.classList.toggle('bad', serverPingBad(value));
-    this.serverButton.classList.toggle('offline', value === null);
+    const bad = serverPingBad(value);
+    const offline = value === null;
     const server = this.servers.find((candidate) => candidate.id === this.selectedServerId);
     const aria = server ? `Select server. ${server.name}, ${label}` : 'Select server';
-    this.serverButton.setAttribute('aria-label', aria);
-    this.serverButton.title = server ? `${server.name} · ${label}` : 'Select server';
-  }
-
-  private setServerPopoverOpen(open: boolean): void {
-    if (open === this.serverPopoverOpen) return;
-    this.serverPopoverOpen = open;
-    this.serverButton.setAttribute('aria-expanded', String(open));
-    if (open) {
-      this.serverPopover.classList.remove('hidden');
-      this.positionServerPopover();
-    } else {
-      this.serverPopover.classList.add('hidden');
+    const title = server ? `${server.name} · ${label}` : 'Select server';
+    for (const [button, pingEl] of [
+      [this.serverButton, this.serverPingEl],
+      [this.respawnServerButton, this.respawnServerPingEl],
+    ] as const) {
+      pingEl.textContent = label;
+      button.classList.toggle('bad', bad);
+      button.classList.toggle('offline', offline);
+      button.setAttribute('aria-label', aria);
+      button.title = title;
     }
   }
 
+  private setServerPopoverOpen(open: boolean, anchor?: HTMLButtonElement): void {
+    if (open) {
+      const nextAnchor = anchor ?? this.serverPopoverAnchor ?? this.serverButton;
+      if (this.serverPopoverOpen && this.serverPopoverAnchor === nextAnchor) return;
+      this.serverPopoverOpen = true;
+      this.serverPopoverAnchor = nextAnchor;
+      for (const button of [this.serverButton, this.respawnServerButton]) {
+        button.setAttribute('aria-expanded', String(button === nextAnchor));
+      }
+      this.serverPopover.classList.remove('hidden');
+      this.positionServerPopover();
+      return;
+    }
+    this.serverPopoverOpen = false;
+    this.serverPopoverAnchor = null;
+    for (const button of [this.serverButton, this.respawnServerButton]) {
+      button.setAttribute('aria-expanded', 'false');
+    }
+    this.serverPopover.classList.add('hidden');
+  }
+
   private positionServerPopover(): void {
-    const rect = this.serverButton.getBoundingClientRect();
+    const anchor = this.serverPopoverAnchor ?? this.serverButton;
+    const rect = anchor.getBoundingClientRect();
     const popover = this.serverPopover;
     const margin = 12;
     const height = popover.offsetHeight;
@@ -887,6 +924,7 @@ export class UI {
   }
 
   hideDeath(): void {
+    this.setServerPopoverOpen(false);
     this.cancelDeathFade();
     this.resetRankMilestones();
     if (this.death.classList.contains('hidden')) return;
