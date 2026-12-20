@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Звуки рта — LEasy Snake</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background:
+      radial-gradient(circle at 50% 20%, rgba(255, 60, 90, .16), transparent 45%),
+      radial-gradient(circle at 50% 100%, rgba(24, 42, 78, .55), transparent 60%),
+      #060a13;
+    color: #f4f8ff;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+  .card {
+    width: min(560px, 100%);
+    padding: 30px 28px 24px;
+    border-radius: 24px;
+    border: 1px solid rgba(134, 165, 215, .24);
+    background: linear-gradient(160deg, rgba(17, 28, 50, .94), rgba(8, 13, 25, .97));
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .05);
+    text-align: center;
+  }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -.02em; }
+  h1 span { color: #ff5f7c; }
+  .sub { margin: 8px 0 22px; color: #8fa1c2; font-size: 13px; line-height: 1.45; }
+  .buttons { display: grid; gap: 12px; }
+  button {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    padding: 16px 18px;
+    border-radius: 16px;
+    border: 1px solid rgba(134, 165, 215, .22);
+    background: rgba(4, 9, 18, .62);
+    color: #f4f8ff;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: transform .12s, background .15s, border-color .15s;
+  }
+  button:hover { background: rgba(20, 32, 54, .86); border-color: rgba(148, 180, 230, .45); }
+  button:active { transform: scale(.99); }
+  button:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 2px; }
+  .key {
+    flex: 0 0 34px;
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, .07);
+    color: #ffd166;
+    font-weight: 800;
+    font-size: 13px;
+  }
+  .icon { font-size: 24px; width: 30px; text-align: center; }
+  .text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .text b { font-size: 15px; }
+  .text small { color: #8fa1c2; font-size: 12px; }
+  .status {
+    min-height: 18px;
+    margin-top: 18px;
+    font-size: 12px;
+    color: #8fa1c2;
+  }
+  .status.ok { color: #5ce2b2; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Звуки <span>рта</span></h1>
+    <p class="sub">Нажмите кнопку или клавишу 1–3, чтобы прослушать звук из игры.</p>
+    <div class="buttons">
+      <button type="button" data-sound="appear">
+        <span class="key">1</span>
+        <span class="icon">🦷</span>
+        <span class="text"><b>Появление рта</b><small>Короткий низкий growl при вырастании рта</small></span>
+      </button>
+      <button type="button" data-sound="chew">
+        <span class="key">2</span>
+        <span class="icon">👄</span>
+        <span class="text"><b>Жевание</b><small>Три низких чавка с хрустом</small></span>
+      </button>
+      <button type="button" data-sound="death">
+        <span class="key">3</span>
+        <span class="icon">💀</span>
+        <span class="text"><b>Умирание</b><small>Общий звук смерти игрока</small></span>
+      </button>
+    </div>
+    <div id="status" class="status">Звук включён</div>
+  </main>
+  <script type="module">
+    import { AudioManager } from '/src/game/audio.ts';
+
+    const audio = new AudioManager();
+    const status = document.getElementById('status');
+    const names = { appear: 'Появление рта', chew: 'Жевание', death: 'Умирание' };
+
+    function play(kind) {
+      audio.ensure();
+      if (kind === 'appear') audio.mouthAppear();
+      else if (kind === 'chew') audio.mouthChew('kill');
+      else if (kind === 'death') audio.death();
+      status.textContent = `Играет: ${names[kind]}`;
+      status.classList.add('ok');
+    }
+
+    for (const button of document.querySelectorAll('[data-sound]')) {
+      button.addEventListener('click', () => play(button.dataset.sound));
+    }
+    window.addEventListener('keydown', (event) => {
+      if (event.repeat) return;
+      if (event.key === '1') play('appear');
+      else if (event.key === '2') play('chew');
+      else if (event.key === '3') play('death');
+    });
+  </script>
+</body>
+</html>
