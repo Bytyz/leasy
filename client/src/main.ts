@@ -29,6 +29,7 @@ let servers: GameServer[] = [];
 let selectedServerId = '';
 let pingInFlight = false;
 let pingTimer: number | null = null;
+const serverStatus = new Map<string, number | null>();
 let connecting = false;
 let pointerAngle = 0;
 let mouseBoost = false;
@@ -239,13 +240,22 @@ async function probeServerPings(): Promise<void> {
   pingInFlight = true;
   try {
     const snapshot = servers.slice();
-    await Promise.all(
-      snapshot.map(async (server) => {
-        const ms = await probeServerPing(server, location.origin, import.meta.env.DEV);
-        if (!serverById(server.id)) return;
-        ui?.setServerPing(server.id, ms);
-      }),
+    const results = await Promise.all(
+      snapshot.map(async (server) => ({
+        id: server.id,
+        ms: await probeServerPing(server, location.origin, import.meta.env.DEV),
+      })),
     );
+    for (const { id, ms } of results) {
+      if (!serverById(id)) continue;
+      serverStatus.set(id, ms);
+      ui?.setServerPing(id, ms);
+    }
+    // Never leave the menu pointing at an offline map when another is up.
+    if (!client && !ui?.isInGame && serverStatus.get(selectedServerId) === null) {
+      const fallback = servers.find((server) => typeof serverStatus.get(server.id) === 'number');
+      if (fallback && fallback.id !== selectedServerId) selectServer(fallback.id);
+    }
   } finally {
     pingInFlight = false;
   }

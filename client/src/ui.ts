@@ -605,18 +605,28 @@ export class UI {
   }
 
   setServerPing(serverId: string, ms: number | null): void {
+    const previous = this.serverPings.get(serverId);
     this.serverPings.set(serverId, ms);
-    for (const row of this.serverList.querySelectorAll<HTMLButtonElement>('.server-option')) {
-      if (row.dataset.serverId !== serverId) continue;
-      const ping = row.querySelector<HTMLElement>('.server-option-ping');
-      if (ping) this.applyPing(ping, ms);
+    if ((previous === null) !== (ms === null)) {
+      this.renderServerList();
+    } else {
+      for (const row of this.serverList.querySelectorAll<HTMLButtonElement>('.server-option')) {
+        if (row.dataset.serverId !== serverId) continue;
+        const ping = row.querySelector<HTMLElement>('.server-option-ping');
+        if (ping) this.applyPing(ping, ms);
+      }
     }
     if (serverId === this.selectedServerId) this.updateServerButton();
   }
 
   private renderServerList(): void {
     const fragment = document.createDocumentFragment();
+    let shown = 0;
     for (const server of this.servers) {
+      const pingValue = this.serverPings.get(server.id);
+      // Offline servers are hidden from the selector completely.
+      if (pingValue === null) continue;
+      shown++;
       const selected = server.id === this.selectedServerId;
       const row = document.createElement('button');
       row.type = 'button';
@@ -641,7 +651,7 @@ export class UI {
 
       const ping = document.createElement('span');
       ping.className = 'server-option-ping';
-      this.applyPing(ping, this.serverPings.get(server.id));
+      this.applyPing(ping, pingValue);
 
       const check = document.createElement('span');
       check.className = 'server-option-check';
@@ -654,6 +664,12 @@ export class UI {
         this.handlers.onSelectServer(server.id);
       });
       fragment.appendChild(row);
+    }
+    if (shown === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'server-empty';
+      empty.textContent = 'No servers online';
+      fragment.appendChild(empty);
     }
     this.serverList.replaceChildren(fragment);
   }

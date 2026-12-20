@@ -79,6 +79,9 @@ test('ping probe reports offline on errors or non-OK responses', async () => {
 
   const notOk = (async () => new Response('nope', { status: 503 })) as typeof fetch;
   assert.equal(await probeServerPing(superServer, 'https://leasy.fun', false, { fetchImpl: notOk }), null);
+
+  const wrongPayload = (async () => new Response('{"ok":false}', { status: 200 })) as typeof fetch;
+  assert.equal(await probeServerPing(superServer, 'https://leasy.fun', false, { fetchImpl: wrongPayload }), null);
 });
 
 test('server directory falls back to the default when servers.json is unavailable', async () => {

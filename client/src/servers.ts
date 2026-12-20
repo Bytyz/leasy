@@ -125,7 +125,8 @@ export async function probeServerPing(
       signal: controller?.signal,
     });
     if (!response.ok) return null;
-    await response.text();
+    const data = (await response.json()) as { ok?: unknown };
+    if (!data || data.ok !== true) return null;
     return Math.max(0, now() - started);
   } catch {
     return null;
