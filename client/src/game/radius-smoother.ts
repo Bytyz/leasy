@@ -10,6 +10,11 @@ export const RADIUS_FOLLOW_OMEGA = 8; // rad/s: residual correction stiffness
 const TARGET_VELOCITY_TAU = 0.12; // seconds
 // Extrapolate at most this far past the latest snapshot if packets are late.
 const EXTRAPOLATION_LIMIT = 0.25; // seconds
+// The server zone moves at most ArenaRadius/60 per second (267 u/s at the
+// default 16000). Larger snapshot-to-snapshot changes are instant snaps (the
+// start-up warm-up, a queued join wave): feeding them forward as a velocity
+// would extrapolate far past the new radius, so only the spring eases them.
+export const MAX_TARGET_VELOCITY = 600; // units per second
 const SNAP_DISTANCE = 0.05;
 const SNAP_SPEED = 0.5;
 
@@ -48,7 +53,10 @@ export class RadiusSmoother {
     if (this.lastTargetTime > 0) {
       const span = (now - this.lastTargetTime) / 1000;
       if (span > 1e-4) {
-        const rawVelocity = (target - this.target) / span;
+        const rawVelocity = Math.max(
+          -MAX_TARGET_VELOCITY,
+          Math.min(MAX_TARGET_VELOCITY, (target - this.target) / span),
+        );
         const blend = 1 - Math.exp(-span / TARGET_VELOCITY_TAU);
         this.targetVelocity += (rawVelocity - this.targetVelocity) * blend;
       }

@@ -82,3 +82,25 @@ test('radius smoother stays stable for long frames and stale targets', () => {
   smoother.reset(800);
   assert.equal(smoother.step(0.016, 20000), 800);
 });
+
+test('radius smoother eases an instant zone snap without overshooting', () => {
+  // The server snaps the zone at start-up and for queued join waves: one
+  // snapshot jumps 1000 -> 19200. The display must glide there, not fly past
+  // it by extrapolating the jump as a velocity.
+  const smoother = new RadiusSmoother(1000);
+  let now = 1000;
+  smoother.setTarget(1000, now);
+  smoother.step(1 / 60, now);
+  let previous = smoother.radius;
+  let settledAt = -1;
+  for (let frame = 0; frame < 180; frame++) {
+    now += 1000 / 60;
+    if (frame % 6 === 0) smoother.setTarget(19200, now);
+    const next = smoother.step(1 / 60, now);
+    assert.ok(next >= previous - 1e-9, `snap reversed: ${previous} -> ${next}`);
+    assert.ok(next <= 19200 + 5, `snap overshot: ${next}`);
+    if (settledAt < 0 && Math.abs(next - 19200) < 1) settledAt = frame;
+    previous = next;
+  }
+  assert.ok(settledAt >= 0 && settledAt < 120, `settled at frame ${settledAt}`);
+});
