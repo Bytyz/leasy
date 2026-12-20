@@ -1,10 +1,10 @@
 // Binary wire format. Keep in sync with server/internal/protocol and
 // protocol/PROTOCOL.md.
 //
-// Protocol v18 is stateful: snapshots are deltas against the previous one on
+// Protocol v19 is stateful: snapshots are deltas against the previous one on
 // the same connection (tick/ack, remote bodies, pellets by grid cell, orb
-// slots, names). ServerDecoder keeps that state and expands every snapshot
-// back into absolute values; it mirrors the reference decoder in
+// slots, mouths, names). ServerDecoder keeps that state and expands every
+// snapshot back into absolute values; it mirrors the reference decoder in
 // server/internal/game/wire_decoder_test.go, and both are checked against
 // protocol/fixtures/fixture.json.
 
@@ -13,13 +13,14 @@ import { ORB_SPEED_MAX, snakeRadius } from './constants.ts';
 export { ORB_SPEED_MAX };
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 18;
+export const PROTOCOL_VERSION = 19;
 
 /** Death cause codes in MsgDeath. */
 export const DeathCause = {
   None: 0,
   HeadOnSmaller: 1,
   HeadOnEqual: 2,
+  Mouth: 3,
 } as const;
 
 export const Msg = {
@@ -168,6 +169,18 @@ export interface OrbState {
   vy: number;
 }
 
+export interface MouthState {
+  id: number;
+  x: number;
+  y: number;
+  /** True during the 5s red ripple warning, false for an active mouth. */
+  warning: boolean;
+  /** Remaining warning time in seconds (0 for active mouths). */
+  remaining: number;
+  /** Increments when the mouth catches a snake (triggers chewing). */
+  chewSeq: number;
+}
+
 export interface Snapshot {
   type: 'snapshot';
   tick: number;
@@ -205,6 +218,8 @@ export interface Snapshot {
   orbs: OrbState[];
   /** Total alive orbs on the whole map (not only the visible ones). */
   orbTotal: number;
+  /** Stationary ground mouths (warning ripples and active hazards). */
+  mouths: MouthState[];
 }
 
 export interface LeaderboardEntry {
@@ -559,6 +574,16 @@ interface OrbSlot {
   speed: number;
 }
 
+interface MouthSlot {
+  used: boolean;
+  id: number;
+  x: number;
+  y: number;
+  state: number;
+  remain: number;
+  chew: number;
+}
+
 /** Body sampling geometry from the Welcome message. */
 interface BodyGeometry {
   radiusBase: number;
@@ -593,6 +618,7 @@ export class ServerDecoder {
   private foodCellOf = new Map<number, number>();
   private cellFoods = new Map<number, Set<number>>();
   private orbSlots: OrbSlot[] = [];
+  private mouthSlots: MouthSlot[] = [];
   private leaderNames = new Map<number, string>();
 
   decode(buffer: ArrayBuffer): ServerMessage | null {
@@ -647,6 +673,7 @@ export class ServerDecoder {
     this.foodCellOf.clear();
     this.cellFoods.clear();
     this.orbSlots.length = 0;
+    this.mouthSlots.length = 0;
   }
 
   private welcome(r: Reader): Welcome {
@@ -811,6 +838,20 @@ export class ServerDecoder {
       });
     }
 
+    this.decodeMouths(r);
+    const mouths: MouthState[] = [];
+    for (const m of this.mouthSlots) {
+      if (!m.used) continue;
+      mouths.push({
+        id: m.id,
+        x: dequantize(m.x, this.radius),
+        y: dequantize(m.y, this.radius),
+        warning: m.state === 0,
+        remaining: m.remain / this.tickRate,
+        chewSeq: m.chew,
+      });
+    }
+
     return {
       type: 'snapshot',
       tick: this.tick,
@@ -833,7 +874,40 @@ export class ServerDecoder {
       foodRemoves,
       orbs,
       orbTotal: this.orbTotal,
+      mouths,
     };
+  }
+
+  private decodeMouths(r: Reader): void {
+    const slots = this.mouthSlots;
+    const live = (si: number, what: string): MouthSlot => {
+      const m = slots[si];
+      if (!m || !m.used) throw new ProtocolError(`mouth slot ${si} ${what} but unused`);
+      return m;
+    };
+    for (let i = 0, n = r.uvarint(); i < n; i++) live(r.uvarint(), 'removed').used = false;
+    for (let i = 0, n = r.uvarint(); i < n; i++) {
+      const m = live(r.uvarint(), 'updated');
+      m.x = (m.x + r.svarint()) & 0xffff;
+      m.y = (m.y + r.svarint()) & 0xffff;
+      m.state = r.u8();
+      m.remain = r.uvarint();
+      m.chew = r.u8();
+    }
+    for (let i = 0, n = r.uvarint(); i < n; i++) {
+      const si = r.uvarint();
+      while (slots.length <= si) slots.push({ used: false, id: 0, x: 0, y: 0, state: 0, remain: 0, chew: 0 });
+      if (slots[si].used) throw new ProtocolError(`mouth slot ${si} reused while in use`);
+      slots[si] = {
+        used: true,
+        id: r.uvarint(),
+        x: r.u16(),
+        y: r.u16(),
+        state: r.u8(),
+        remain: r.uvarint(),
+        chew: r.u8(),
+      };
+    }
   }
 
   private decodeOrbs(r: Reader): void {

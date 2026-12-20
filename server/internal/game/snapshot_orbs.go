@@ -49,6 +49,83 @@ func (a *Arena) prepareOrbWire() {
 	a.orbWireTick = a.tick + 1
 }
 
+// writeMouths syncs the viewer's persistent mouth table: freed slots, moved
+// or phase/chew-changed mouths, then newly appearing warnings/mouths.
+func (a *Arena) writeMouths(w *protocol.Writer, p *Player, enc *snapEncoder) {
+	sy := &p.sync
+	cnt := p.snapCount
+	if sy.mouthIndex == nil {
+		sy.mouthIndex = make(map[uint32]int, len(a.mouths))
+	}
+	enc.mouthGone = enc.mouthGone[:0]
+	enc.mouthUpd = enc.mouthUpd[:0]
+	enc.mouthNew = enc.mouthNew[:0]
+	for wi := range a.mouthWire {
+		mw := &a.mouthWire[wi]
+		id := mw.mouth.ID
+		if si, ok := sy.mouthIndex[id]; ok && si < len(sy.mouths) && sy.mouths[si].used {
+			sl := &sy.mouths[si]
+			sl.seen = cnt
+			if sl.x != mw.x || sl.y != mw.y || sl.state != mw.state || sl.remain != mw.remain || sl.chew != mw.chew {
+				enc.mouthUpd = append(enc.mouthUpd, mouthChange{slot: si, wire: wi})
+			}
+		} else {
+			enc.mouthNew = append(enc.mouthNew, wi)
+		}
+	}
+	for si := range sy.mouths {
+		if sy.mouths[si].used && sy.mouths[si].seen != cnt {
+			enc.mouthGone = append(enc.mouthGone, si)
+		}
+	}
+	w.Uvarint(uint64(len(enc.mouthGone)))
+	for _, si := range enc.mouthGone {
+		sl := &sy.mouths[si]
+		w.Uvarint(uint64(si))
+		delete(sy.mouthIndex, sl.id)
+		sl.used = false
+	}
+	w.Uvarint(uint64(len(enc.mouthUpd)))
+	for _, c := range enc.mouthUpd {
+		sl := &sy.mouths[c.slot]
+		mw := &a.mouthWire[c.wire]
+		w.Uvarint(uint64(c.slot))
+		w.SignedVarint(int32(mw.x) - int32(sl.x))
+		w.SignedVarint(int32(mw.y) - int32(sl.y))
+		w.U8(mw.state)
+		w.Uvarint(uint64(mw.remain))
+		w.U8(mw.chew)
+		sl.x, sl.y, sl.state, sl.remain, sl.chew = mw.x, mw.y, mw.state, mw.remain, mw.chew
+	}
+	w.Uvarint(uint64(len(enc.mouthNew)))
+	for _, wi := range enc.mouthNew {
+		mw := &a.mouthWire[wi]
+		si := -1
+		for i := range sy.mouths {
+			if !sy.mouths[i].used {
+				si = i
+				break
+			}
+		}
+		if si < 0 {
+			sy.mouths = append(sy.mouths, mouthSlot{})
+			si = len(sy.mouths) - 1
+		}
+		sy.mouths[si] = mouthSlot{
+			id: mw.mouth.ID, used: true, seen: cnt,
+			x: mw.x, y: mw.y, state: mw.state, remain: mw.remain, chew: mw.chew,
+		}
+		sy.mouthIndex[mw.mouth.ID] = si
+		w.Uvarint(uint64(si))
+		w.Uvarint(uint64(mw.mouth.ID))
+		w.U16(mw.x)
+		w.U16(mw.y)
+		w.U8(mw.state)
+		w.Uvarint(uint64(mw.remain))
+		w.U8(mw.chew)
+	}
+}
+
 // writeOrbs syncs the viewer's orb table: freed slots, changed known orbs
 // as small deltas, then newly visible orbs in full.
 func (a *Arena) writeOrbs(w *protocol.Writer, p *Player, enc *snapEncoder) {

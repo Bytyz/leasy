@@ -1,5 +1,5 @@
 import { SKINS, cssColor, skinIndexAt } from './game/config';
-import type { LeaderboardEntry } from './net/protocol';
+import { DeathCause, type LeaderboardEntry } from './net/protocol';
 import type { GameServer } from './servers';
 
 // All in-game HUD values refresh together once every second.
@@ -849,14 +849,17 @@ export class UI {
   ): void {
     this.deathScore.textContent = score.toLocaleString('en-US');
     const headOn = deathCause === 1 || deathCause === 2;
-    this.deathKicker.textContent =
-      killerName === 'Boom-shakalaka!'
-        ? 'Blown up by a bomb'
-        : killerName
-          ? headOn
-            ? `You crashed head-on into ${killerName}`
-            : `You crashed into ${killerName}`
-          : 'You crashed into the zone';
+    const deathKicker =
+      deathCause === DeathCause.Mouth
+        ? 'Eaten by a mouth'
+        : killerName === 'Boom-shakalaka!'
+          ? 'Blown up by a bomb'
+          : killerName
+            ? headOn
+              ? `You crashed head-on into ${killerName}`
+              : `You crashed into ${killerName}`
+            : 'You crashed into the zone';
+    this.deathKicker.textContent = deathKicker;
     if (headOn) {
       this.deathReason.textContent =
         deathCause === 1

@@ -1,0 +1,237 @@
+package game
+
+import (
+	"math"
+	"testing"
+
+	"leasy/server/internal/protocol"
+)
+
+func TestMouthCountScalesWithLiveSnakes(t *testing.T) {
+	a := &Arena{}
+	names := []struct {
+		n    int
+		want int
+	}{
+		{0, 0}, {1, 1}, {10, 1}, {11, 2}, {20, 2}, {21, 3},
+		{99, 10}, {100, 10}, {101, 11}, {150, 15}, {1000, 100},
+	}
+	for _, tc := range names {
+		a.snakes = make(map[uint32]*Snake, tc.n)
+		for i := 0; i < tc.n; i++ {
+			a.snakes[uint32(i+1)] = &Snake{ID: uint32(i + 1)}
+		}
+		if got := a.targetMouthCount(); got != tc.want {
+			t.Fatalf("targetMouthCount(%d snakes) = %d, want %d", tc.n, got, tc.want)
+		}
+	}
+
+	cfg := testConfig()
+	cfg.Bots = 150
+	arena := NewArena(cfg, nil)
+	arena.updateMouths()
+	if len(arena.mouths) != 15 {
+		t.Fatalf("initial mouths = %d, want 15", len(arena.mouths))
+	}
+	for _, m := range arena.mouths {
+		if m.State != mouthStateWarning {
+			t.Fatalf("new mouth state = %d, want warning", m.State)
+		}
+		if dist := math.Hypot(m.Pos.X, m.Pos.Y); dist > arena.arenaRadius-arena.mouthRadius()+1e-6 {
+			t.Fatalf("mouth spawned outside playable circle: dist=%v radius=%v mouthR=%v", dist, arena.arenaRadius, arena.mouthRadius())
+		}
+	}
+	// Drop 10 snakes: the regular roster shrinks by one mouth.
+	removed := 0
+	for id := range arena.snakes {
+		arena.removeSnake(id)
+		removed++
+		if removed == 10 {
+			break
+		}
+	}
+	arena.updateMouths()
+	if len(arena.mouths) != 14 {
+		t.Fatalf("mouths after removing 10 snakes = %d, want 14", len(arena.mouths))
+	}
+}
+
+func TestMouthRadiusMatchesMaxMassSnakeHead(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	want := radiusForMass(a.cfg, maxSnakeMass)
+	if got := a.mouthRadius(); math.Abs(got-want) > 1e-12 {
+		t.Fatalf("mouth radius = %v, want %v", got, want)
+	}
+	if math.Abs(want-maxBodyRadius) > 1e-9 {
+		t.Fatalf("max-mass head radius = %v, want cap %v", want, maxBodyRadius)
+	}
+}
+
+func TestMouthWarningAppearsAndRelocates(t *testing.T) {
+	cfg := testConfig()
+	cfg.Bots = 10 // one mouth (ceil(10/10))
+	cfg.TickRate = 30
+	cfg.Seed = 42
+	a := NewArena(cfg, nil)
+	a.tick = 100
+	a.updateMouths()
+	if len(a.mouths) != 1 {
+		t.Fatalf("mouths = %d, want 1", len(a.mouths))
+	}
+	m := a.mouths[0]
+	if m.State != mouthStateWarning {
+		t.Fatalf("initial state = %d, want warning", m.State)
+	}
+	if want := uint64(100 + 30*mouthWarningSeconds); m.Until != want {
+		t.Fatalf("warning until = %d, want %d", m.Until, want)
+	}
+	firstID, firstPos := m.ID, m.Pos
+
+	a.tick = m.Until - 1
+	a.updateMouths()
+	if a.mouths[0].State != mouthStateWarning {
+		t.Fatal("mouth appeared before the 5-second warning ended")
+	}
+	a.tick = m.Until
+	a.updateMouths()
+	m = a.mouths[0]
+	if m.State != mouthStateActive {
+		t.Fatal("mouth did not activate after warning")
+	}
+	lifeTicks := m.Until - a.tick
+	if lifeTicks < uint64(mouthLifeMinSeconds*cfg.TickRate) ||
+		lifeTicks > uint64(mouthLifeMaxSeconds*cfg.TickRate) {
+		t.Fatalf("active lifetime ticks = %d, want %d..%d", lifeTicks,
+			mouthLifeMinSeconds*cfg.TickRate, mouthLifeMaxSeconds*cfg.TickRate)
+	}
+	activePos := m.Pos
+	if activePos != firstPos {
+		t.Fatal("mouth moved between warning and active phase")
+	}
+
+	a.tick = m.Until
+	a.updateMouths()
+	if len(a.mouths) != 1 {
+		t.Fatalf("mouths after relocation = %d, want 1", len(a.mouths))
+	}
+	next := a.mouths[0]
+	if next.State != mouthStateWarning {
+		t.Fatalf("state after relocation = %d, want warning", next.State)
+	}
+	if next.ID == firstID {
+		t.Fatal("relocated mouth kept its old ID")
+	}
+	if want := a.tick + uint64(cfg.TickRate*mouthWarningSeconds); next.Until != want {
+		t.Fatalf("relocated warning until = %d, want %d", next.Until, want)
+	}
+}
+
+func TestMouthKillsTouchingSnakeAndChews(t *testing.T) {
+	cfg := testConfig()
+	cfg.Bots = 0
+	cfg.Seed = 42
+	a := NewArena(cfg, nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	s := a.snakes[1]
+	s.ProtectUntil = 0
+	a.tick = 10
+	mouth := &Mouth{ID: 77, Pos: Vec2{X: 0, Y: 0}, State: mouthStateActive, Until: 1000}
+	a.mouths = []*Mouth{mouth}
+
+	// Body-only contact: head is far outside the mouth, a middle segment
+	// crosses it.
+	s.Head = Vec2{X: 400, Y: 0}
+	s.Segments = []Vec2{s.Head, {X: 210, Y: 0}, {X: 0, Y: 0}, {X: -200, Y: 0}}
+	a.segGrid.reset()
+	a.rebuildOrder()
+	a.indexSnake(s)
+	clear(a.deaths)
+	a.detectMouthHits()
+	if _, dead := a.deaths[1]; !dead {
+		t.Fatal("snake touching a mouth with its body did not die")
+	}
+	if got := a.deathCauses[1]; got != protocol.DeathCauseMouth {
+		t.Fatalf("death cause = %d, want mouth", got)
+	}
+	if mouth.ChewSeq != 1 {
+		t.Fatalf("chew sequence = %d, want 1", mouth.ChewSeq)
+	}
+
+	// Resolve the death through the normal pipeline and check the Death
+	// message carries the mouth cause and label.
+	a.applyDeaths()
+	if p.Alive {
+		t.Fatal("victim still marked alive after applyDeaths")
+	}
+	var deathMsg []byte
+	for _, msg := range conn.msgs {
+		if len(msg) > 0 && msg[0] == protocol.MsgDeath {
+			deathMsg = msg
+		}
+	}
+	if deathMsg == nil {
+		t.Fatal("no Death message sent to the victim")
+	}
+	r := &protocol.Reader{B: deathMsg, Off: 1}
+	r.U16() // victim net id
+	r.U16() // killer net id
+	r.U32() // score
+	r.U32() // best score
+	r.U8()  // new record
+	name := r.Str()
+	r.U8() // rank
+	cause := r.U8()
+	if name != "Mouth" || cause != protocol.DeathCauseMouth {
+		t.Fatalf("Death message name=%q cause=%d, want Mouth/%d", name, cause, protocol.DeathCauseMouth)
+	}
+}
+
+func TestMouthSkipsProtectedAndDistantSnakes(t *testing.T) {
+	cfg := testConfig()
+	cfg.Bots = 0
+	cfg.Seed = 42
+	a := NewArena(cfg, nil)
+	safe := joinPlayer(a, 1, 0, &fakeConn{})
+	prot := joinPlayer(a, 2, 0, &fakeConn{})
+	safeSnake, protSnake := a.snakes[1], a.snakes[2]
+	safeSnake.ProtectUntil = 0
+	protSnake.ProtectUntil = a.tick + 999
+	safeSnake.Head = Vec2{X: 500, Y: 0}
+	safeSnake.Segments = []Vec2{safeSnake.Head}
+	protSnake.Head = Vec2{X: 0, Y: 0}
+	protSnake.Segments = []Vec2{protSnake.Head}
+	_ = safe
+	_ = prot
+	a.mouths = []*Mouth{{ID: 1, Pos: Vec2{X: 0, Y: 0}, State: mouthStateActive, Until: 1000}}
+	a.segGrid.reset()
+	a.rebuildOrder()
+	a.indexSnake(safeSnake)
+	a.indexSnake(protSnake)
+	clear(a.deaths)
+	a.detectMouthHits()
+	if len(a.deaths) != 0 {
+		t.Fatalf("deaths = %v, want none (safe=distant, protected=protected)", a.deaths)
+	}
+	if a.mouths[0].ChewSeq != 0 {
+		t.Fatal("mouth chewed without a victim")
+	}
+}
+
+func TestMouthsOnlyKillDuringActivePhase(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	p := joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	s.ProtectUntil = 0
+	s.Head = Vec2{}
+	s.Segments = []Vec2{{}}
+	a.mouths = []*Mouth{{ID: 1, Pos: Vec2{}, State: mouthStateWarning, Until: a.tick + 100}}
+	a.segGrid.reset()
+	a.rebuildOrder()
+	a.indexSnake(s)
+	clear(a.deaths)
+	a.detectMouthHits()
+	if p == nil || len(a.deaths) != 0 {
+		t.Fatalf("warning mouth killed snake: deaths=%v", a.deaths)
+	}
+}

@@ -2,7 +2,7 @@
 // (server/internal/game/fixtures_test.go) and checks that the TypeScript
 // decoder agrees with protocol/fixtures/fixture.json, which the Go reference
 // decoder (server/internal/game/wire_decoder_test.go) wrote from the same
-// bytes. The stream is stateful (protocol v18), so one decoder reads it all.
+// bytes. The stream is stateful (protocol v19), so one decoder reads it all.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -44,6 +44,15 @@ interface FixtureOrb {
   vy: number;
 }
 
+interface FixtureMouth {
+  id: number;
+  x: number;
+  y: number;
+  warning?: boolean;
+  remaining?: number;
+  chew?: number;
+}
+
 interface FixtureLeader {
   id: number;
   score: number;
@@ -71,6 +80,7 @@ interface FixtureMsg {
   adds?: number[];
   removes?: number[];
   orbs?: FixtureOrb[];
+  mouths?: FixtureMouth[];
   orbTotal?: number;
   stopRemaining?: number;
   bonusRemaining?: number;
@@ -193,6 +203,17 @@ test('client decoder matches server fixtures', () => {
           near(o.vy, e.vy, `${at} orb ${j} vy`);
         }
         assert.equal(msg.orbTotal, fx.orbTotal ?? 0, `${at} orbTotal`);
+        const mouths = fx.mouths ?? [];
+        assert.equal(msg.mouths.length, mouths.length, `${at} mouth count`);
+        for (const [j, m] of msg.mouths.entries()) {
+          const e = mouths[j];
+          assert.equal(m.id, e.id, `${at} mouth ${j} id`);
+          assert.equal(requantize(m.x, radius), e.x, `${at} mouth ${j} x`);
+          assert.equal(requantize(m.y, radius), e.y, `${at} mouth ${j} y`);
+          assert.equal(m.warning, e.warning ?? false, `${at} mouth ${j} warning`);
+          near(m.remaining, e.remaining ?? 0, `${at} mouth ${j} remaining`, 1e-4);
+          assert.equal(m.chewSeq, e.chew ?? 0, `${at} mouth ${j} chewSeq`);
+        }
         near(msg.stopRemaining, fx.stopRemaining ?? 0, `${at} stopRemaining`, 1e-4);
         near(msg.bonusRemaining, fx.bonusRemaining ?? 0, `${at} bonusRemaining`, 1e-4);
         near(msg.invisRemaining, fx.invisRemaining ?? 0, `${at} invisRemaining`, 1e-4);

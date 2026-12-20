@@ -48,8 +48,24 @@ type orbSlot struct {
 	speed uint8
 }
 
+// mouthSlot is one entry of the viewer's mouth table (see writeMouths).
+type mouthSlot struct {
+	id     uint32
+	used   bool
+	seen   uint32
+	x, y   uint16
+	state  uint8
+	remain uint32
+	chew   uint8
+}
+
+type mouthChange struct {
+	slot int
+	wire int
+}
+
 // viewerSync holds the per-connection header/orb/leaderboard state that the
-// v18 delta encoding is relative to. Reset whenever the client is told to
+// v19 delta encoding is relative to. Reset whenever the client is told to
 // reset (first snapshot, or after a snapshot was dropped).
 type viewerSync struct {
 	valid      bool
@@ -61,6 +77,8 @@ type viewerSync struct {
 	real       uint16
 	orbTotal   uint16
 	orbs       []orbSlot
+	mouths     []mouthSlot
+	mouthIndex map[uint32]int
 	lbNames    map[uint16]uint32 // leaderboard names sent: net ID -> ident
 }
 
@@ -71,6 +89,15 @@ type orbWire struct {
 	x, y  uint16
 	dir   uint16
 	speed uint8
+}
+
+// mouthWire is a mouth's quantized state, prepared once per snapshot batch.
+type mouthWire struct {
+	mouth  *Mouth
+	x, y   uint16
+	state  uint8
+	remain uint32
+	chew   uint8
 }
 
 // snapEncoder holds all scratch state for building snapshots. There is one per
@@ -87,6 +114,9 @@ type snapEncoder struct {
 	orbNew    []int
 	orbUpd    []int
 	orbGone   []int
+	mouthNew  []int
+	mouthUpd  []mouthChange
+	mouthGone []int
 	subPool   []*foodSub
 	lod       lodScratch
 
@@ -166,6 +196,7 @@ func (a *Arena) sendSnapshots() {
 		return
 	}
 	a.prepareOrbWire()
+	a.prepareMouthWire()
 	const chunk = 16
 	workers := (len(due) + chunk - 1) / chunk
 	if workers > len(a.encoders) {
@@ -228,6 +259,9 @@ func (a *Arena) sendSnapshot(p *Player) bool {
 	if a.orbWireTick != a.tick+1 {
 		a.prepareOrbWire()
 	}
+	if a.mouthWireTick != a.tick+1 {
+		a.prepareMouthWire()
+	}
 	ok := a.sendSnapshotWith(p, a.encoders[0])
 	a.collectEncoderStats()
 	return ok
@@ -275,6 +309,8 @@ func (a *Arena) resetViewer(p *Player, enc *snapEncoder) {
 	clear(p.known)
 	sy := &p.sync
 	sy.orbs = sy.orbs[:0]
+	sy.mouths = sy.mouths[:0]
+	clear(sy.mouthIndex)
 	sy.valid = true
 }
 
@@ -432,6 +468,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 
 	a.writeFood(w, enc)
 	a.writeOrbs(w, p, enc)
+	a.writeMouths(w, p, enc)
 
 	// Forget snakes not seen for a while so the map stays small.
 	if p.snapCount%64 == 0 {

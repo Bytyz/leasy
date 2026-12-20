@@ -1,0 +1,242 @@
+import { Container, Graphics, Sprite, Texture } from 'pixi.js';
+import type { MouthState, Welcome } from '../net/protocol';
+import { snakeRadius } from '../net/constants';
+import { seed01 } from './util';
+
+// Stationary ground mouths: warning ripples, a subtly swaying idle mouth, and
+// a fast chewing animation triggered when the server's chew sequence changes.
+
+const MOUTH_MASS = 5000;
+const MOUTH_FRAME_SIZE = 192;
+const MOUTH_SHEET_COLS = 6;
+const MOUTH_FRAME_COUNT = 24; // 6x4 sheet generated from the mouth artwork
+const MOUTH_CHEW_MS = 900;
+const MOUTH_WARNING_SECONDS = 5;
+// The mouth artwork's outer lip is a ~84px radius circle inside the 192px
+// frame; scaling by mouthRadius/84 makes the visual match the server hitbox.
+const MOUTH_TEXTURE_RADIUS = 84;
+const MOUTH_SWAY_RADIANS = 0.055;
+
+interface MouthVisual {
+  id: number;
+  x: number;
+  y: number;
+  warning: boolean;
+  warnStartMs: number;
+  chewSeq: number;
+  chewStartMs: number;
+  phase: number;
+  sprite: Sprite | null;
+  seenGen: number;
+}
+
+async function loadMouthFrames(): Promise<Texture[]> {
+  const img = new Image();
+  img.src = '/mouths/mouth-chew.png';
+  try {
+    await img.decode();
+  } catch {
+    return [];
+  }
+  const frames: Texture[] = [];
+  for (let i = 0; i < MOUTH_FRAME_COUNT; i++) {
+    const canvas = document.createElement('canvas');
+    canvas.width = MOUTH_FRAME_SIZE;
+    canvas.height = MOUTH_FRAME_SIZE;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) break;
+    const sx = (i % MOUTH_SHEET_COLS) * MOUTH_FRAME_SIZE;
+    const sy = Math.floor(i / MOUTH_SHEET_COLS) * MOUTH_FRAME_SIZE;
+    ctx.drawImage(img, sx, sy, MOUTH_FRAME_SIZE, MOUTH_FRAME_SIZE, 0, 0, MOUTH_FRAME_SIZE, MOUTH_FRAME_SIZE);
+    frames.push(Texture.from(canvas));
+  }
+  return frames;
+}
+
+export class MouthLayer {
+  /** Ground layer inserted beneath food and snakes. */
+  readonly container = new Container();
+  private readonly warningGfx = new Graphics();
+  private frames: Texture[] = [];
+  private visuals = new Map<number, MouthVisual>();
+  private generation = 0;
+  private mouthRadius = 80;
+  private warningDrawn = false;
+
+  constructor() {
+    this.container.addChild(this.warningGfx);
+  }
+
+  async init(): Promise<void> {
+    this.frames = await loadMouthFrames();
+  }
+
+  setWelcome(welcome: Welcome): void {
+    this.mouthRadius = snakeRadius(welcome.radiusBase, welcome.radiusScale, MOUTH_MASS);
+  }
+
+  clear(): void {
+    for (const v of this.visuals.values()) this.destroySprite(v);
+    this.visuals.clear();
+    this.warningGfx.clear();
+    this.warningDrawn = false;
+  }
+
+  private ensureSprite(v: MouthVisual): void {
+    if (v.sprite || this.frames.length === 0) return;
+    const sprite = new Sprite(this.frames[0]);
+    sprite.anchor.set(0.5);
+    sprite.position.set(v.x, v.y);
+    this.container.addChild(sprite);
+    v.sprite = sprite;
+  }
+
+  private destroySprite(v: MouthVisual): void {
+    v.sprite?.destroy();
+    v.sprite = null;
+  }
+
+  /** Applies the snapshot's expanded mouth table. */
+  apply(mouths: MouthState[], now: number): void {
+    const gen = ++this.generation;
+    for (const m of mouths) {
+      let v = this.visuals.get(m.id);
+      if (!v) {
+        const elapsed = m.warning ? Math.max(0, Math.min(MOUTH_WARNING_SECONDS, MOUTH_WARNING_SECONDS - m.remaining)) : 0;
+        v = {
+          id: m.id,
+          x: m.x,
+          y: m.y,
+          warning: m.warning,
+          warnStartMs: now - elapsed * 1000,
+          chewSeq: m.chewSeq,
+          chewStartMs: 0,
+          phase: seed01(m.id, 73) * Math.PI * 2,
+          sprite: null,
+          seenGen: gen,
+        };
+        this.visuals.set(m.id, v);
+        if (!v.warning) this.ensureSprite(v);
+        continue;
+      }
+      v.seenGen = gen;
+      const moved = Math.abs(v.x - m.x) > 1e-3 || Math.abs(v.y - m.y) > 1e-3;
+      const switched = v.warning !== m.warning;
+      if (moved || switched) {
+        const wasWarning = v.warning;
+        v.x = m.x;
+        v.y = m.y;
+        v.warning = m.warning;
+        if (m.warning) {
+          this.destroySprite(v);
+          const elapsed = Math.max(0, Math.min(MOUTH_WARNING_SECONDS, MOUTH_WARNING_SECONDS - m.remaining));
+          v.warnStartMs = now - elapsed * 1000;
+          v.chewStartMs = 0;
+        } else if (wasWarning || !v.sprite) {
+          this.ensureSprite(v);
+          v.chewStartMs = 0;
+        }
+      }
+      if (m.chewSeq !== v.chewSeq) {
+        v.chewSeq = m.chewSeq;
+        if (!v.warning) v.chewStartMs = now;
+      }
+    }
+    for (const [id, v] of this.visuals) {
+      if (v.seenGen !== gen) {
+        this.destroySprite(v);
+        this.visuals.delete(id);
+      }
+    }
+  }
+
+  /** Advances warning ripples, idle sway and chewing animations. */
+  animate(now: number): void {
+    let drewWarning = false;
+    for (const v of this.visuals.values()) {
+      if (v.warning) {
+        if (!drewWarning) {
+          this.warningGfx.clear();
+          drewWarning = true;
+        }
+        this.drawWarning(v, now);
+        continue;
+      }
+      const sprite = v.sprite;
+      if (!sprite || this.frames.length === 0) continue;
+      const baseScale = this.mouthRadius / MOUTH_TEXTURE_RADIUS;
+      const t = now * 0.001;
+      let frame = 0;
+      let sx = 1;
+      let sy = 1;
+      let rotation = Math.sin(t * 1.55 + v.phase) * MOUTH_SWAY_RADIANS;
+      const sinceChew = v.chewStartMs > 0 ? now - v.chewStartMs : -1;
+      if (sinceChew >= 0 && sinceChew < MOUTH_CHEW_MS) {
+        frame = Math.min(
+          MOUTH_FRAME_COUNT - 1,
+          Math.floor((sinceChew / MOUTH_CHEW_MS) * MOUTH_FRAME_COUNT),
+        );
+        rotation += Math.sin(sinceChew * 0.045) * 0.025;
+        const pulse = 1 + 0.04 * Math.sin((sinceChew / MOUTH_CHEW_MS) * Math.PI * 4);
+        sx *= pulse;
+        sy *= pulse;
+      } else {
+        if (v.chewStartMs > 0) v.chewStartMs = 0;
+        const breath = 1 + 0.018 * Math.sin(t * 1.1 + v.phase * 1.7);
+        sx *= breath;
+        sy *= breath;
+      }
+      sprite.texture = this.frames[frame];
+      sprite.position.set(v.x, v.y);
+      sprite.rotation = rotation;
+      sprite.scale.set(baseScale * sx, baseScale * sy);
+    }
+    if (!drewWarning && this.warningDrawn) {
+      this.warningGfx.clear();
+      this.warningDrawn = false;
+    } else if (drewWarning) {
+      this.warningDrawn = true;
+    }
+  }
+
+  private drawWarning(v: MouthVisual, now: number): void {
+    const g = this.warningGfx;
+    const radius = this.mouthRadius;
+    const duration = MOUTH_WARNING_SECONDS * 1000;
+    const progress = Math.max(0, Math.min(1, (now - v.warnStartMs) / duration));
+    const pulse = 0.5 + 0.5 * Math.sin(now * 0.009 + v.phase);
+
+    // A stable footprint ring shows the exact danger spot while the waves
+    // expand around it.
+    g.circle(v.x, v.y, radius * 0.92).stroke({
+      width: 3,
+      color: 0xff3b55,
+      alpha: 0.22 + 0.18 * pulse,
+    });
+    g.circle(v.x, v.y, radius * 0.28).fill({ color: 0xff3b55, alpha: 0.08 + 0.12 * pulse });
+
+    const waves = 4;
+    const waveLife = 0.34;
+    for (let i = 0; i < waves; i++) {
+      const spawn = (i / waves) * 0.78;
+      const age = progress - spawn;
+      if (age <= 0 || age >= waveLife) continue;
+      const u = age / waveLife;
+      const ease = 1 - (1 - u) * (1 - u);
+      const rr = radius * (0.18 + 1.55 * ease);
+      const alpha = (1 - u) * (0.75 - 0.1 * i);
+      g.circle(v.x, v.y, rr).stroke({
+        width: Math.max(1.5, 5 * (1 - u) + 1.5),
+        color: 0xff4a60,
+        alpha,
+      });
+      if (i % 2 === 0) {
+        g.circle(v.x, v.y, rr * 0.72).stroke({
+          width: 2,
+          color: 0xff8a98,
+          alpha: alpha * 0.55,
+        });
+      }
+    }
+  }
+}

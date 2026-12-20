@@ -8,7 +8,7 @@ import (
 	"leasy/server/internal/protocol"
 )
 
-// wireDecoder is the reference decoder for protocol v18, written the way the
+// wireDecoder is the reference decoder for protocol v19, written the way the
 // browser client decodes (client/src/net/protocol.ts): it keeps the
 // per-connection state the delta encoding relies on and rebuilds remote
 // bodies from their head trails.
@@ -42,6 +42,15 @@ type wireOrb struct {
 	speed uint8
 }
 
+type wireMouth struct {
+	used   bool
+	id     uint32
+	x, y   uint16
+	state  uint8
+	remain uint32
+	chew   uint8
+}
+
 type wireDecoder struct {
 	cfg        Config
 	welcomed   bool
@@ -61,6 +70,7 @@ type wireDecoder struct {
 	snakes     map[uint16]*wireSnake
 	foods      map[uint32]wireFood
 	orbs       []wireOrb
+	mouths     []wireMouth
 	lbNames    map[uint16]string
 }
 
@@ -101,6 +111,14 @@ type decodedOrb struct {
 	vy  float64
 }
 
+type decodedMouth struct {
+	id     uint32
+	x, y   uint16
+	state  uint8
+	remain uint32
+	chew   uint8
+}
+
 type decodedSnapshot struct {
 	flags             uint8
 	tick              uint32
@@ -119,6 +137,7 @@ type decodedSnapshot struct {
 	removes           []uint32
 	updates           []foodRef
 	orbs              []decodedOrb
+	mouths            []decodedMouth
 	orbTotal          uint16
 	size              int
 }
@@ -164,6 +183,7 @@ func (d *wireDecoder) reset() {
 	clear(d.snakes)
 	clear(d.foods)
 	d.orbs = d.orbs[:0]
+	d.mouths = d.mouths[:0]
 }
 
 func (d *wireDecoder) quantRadius() float64 {
@@ -327,6 +347,47 @@ func (d *wireDecoder) decode(msg []byte) (out decodedSnapshot, err error) {
 			id: o.id, x: o.x, y: o.y, typ: o.typ,
 			vx: math.Cos(angle) * speed, vy: math.Sin(angle) * speed,
 		})
+	}
+
+	gones := int(r.Uvarint())
+	for i := 0; i < gones; i++ {
+		si := int(r.Uvarint())
+		if si >= len(d.mouths) || !d.mouths[si].used {
+			return out, fmt.Errorf("mouth slot %d removed but unused", si)
+		}
+		d.mouths[si].used = false
+	}
+	mupd := int(r.Uvarint())
+	for i := 0; i < mupd; i++ {
+		si := int(r.Uvarint())
+		if si >= len(d.mouths) || !d.mouths[si].used {
+			return out, fmt.Errorf("mouth slot %d updated but unused", si)
+		}
+		m := &d.mouths[si]
+		m.x = uint16(int32(m.x) + r.SignedVarint())
+		m.y = uint16(int32(m.y) + r.SignedVarint())
+		m.state = r.U8()
+		m.remain = uint32(r.Uvarint())
+		m.chew = r.U8()
+	}
+	madded := int(r.Uvarint())
+	for i := 0; i < madded; i++ {
+		si := int(r.Uvarint())
+		for len(d.mouths) <= si {
+			d.mouths = append(d.mouths, wireMouth{})
+		}
+		if d.mouths[si].used {
+			return out, fmt.Errorf("mouth slot %d reused while in use", si)
+		}
+		d.mouths[si] = wireMouth{
+			used: true, id: uint32(r.Uvarint()), x: r.U16(), y: r.U16(),
+			state: r.U8(), remain: uint32(r.Uvarint()), chew: r.U8(),
+		}
+	}
+	for _, m := range d.mouths {
+		if m.used {
+			out.mouths = append(out.mouths, decodedMouth{id: m.id, x: m.x, y: m.y, state: m.state, remain: m.remain, chew: m.chew})
+		}
 	}
 	if r.Remaining() != 0 {
 		return out, fmt.Errorf("snapshot has %d trailing bytes", r.Remaining())

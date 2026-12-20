@@ -10,6 +10,7 @@ import { FoodLayer } from './food-layer';
 import { FxLayer } from './fx-layer';
 import { HeadHistory } from './head-history';
 import { Minimap } from './minimap';
+import { MouthLayer } from './mouth-layer';
 import { OrbLayer } from './orb-layer';
 import { CAMERA_ZOOM_RATE, MAX_SNAKE_RADIUS, VIEW_HALF_DIAG } from '../net/constants.ts';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
@@ -159,6 +160,7 @@ export class Game {
 
   private world = new Container();
   private backdrop = new ArenaBackdrop();
+  private mouths = new MouthLayer();
   private food = new FoodLayer((foodId) => this.callbacks.onEatRequest(foodId));
   private orbs = new OrbLayer();
   private snakeLayer = new Container();
@@ -258,6 +260,7 @@ export class Game {
       this.backdrop.background,
       this.backdrop.decor,
       this.backdrop.hazard,
+      this.mouths.container,
       this.food.container,
       this.food.glintContainer,
       this.snakeLayer,
@@ -278,6 +281,7 @@ export class Game {
 
     this.food.init();
     this.orbs.init();
+    await this.mouths.init();
     this.emoteTextures = await loadEmoteTextures();
     this.ownEmote = this.createEmoteView();
     this.ownInvertIcon = this.createInvertIcon();
@@ -431,6 +435,8 @@ export class Game {
     this.lastTotal = -1;
     this.food.reset();
     this.orbs.clear();
+    this.mouths.clear();
+    this.mouths.setWelcome(welcome);
     this.clearRemotes();
     this.hideEmote(this.ownEmote);
     if (this.ownInvertIcon) this.ownInvertIcon.visible = false;
@@ -460,6 +466,7 @@ export class Game {
     this.stopSnapshotRemaining = snapshot.stopRemaining;
     this.stopSnapshotCooldown = snapshot.stopCooldown;
     this.stopSnapshotAt = now;
+    this.mouths.apply(snapshot.mouths, now);
     const gen = ++this.snapshotGen;
     const selfSnap = snapshot.snakes.find((s) => s.self || s.id === this.playerId) ?? null;
 
@@ -1123,6 +1130,7 @@ export class Game {
 
     this.food.animate(now, this.viewRect, this.predicted);
     this.orbs.animate(now, dt, this.playRadius, this.roundTripMs);
+    this.mouths.animate(now);
     this.fx.draw(now);
     this.updateMinimap(now, false);
   }

@@ -170,9 +170,14 @@ type Arena struct {
 	foodGrid         *foodGrid
 	segGrid          *segGrid
 	orbs             []*Orb
+	mouths           []*Mouth
 	deathCauses      map[uint32]uint8
 	nextOrbID        uint32
+	nextMouthID      uint32
+	mouthWire        []mouthWire
+	mouthWireTick    uint64
 	orbSegScratch    []segEntry
+	mouthSegScratch  []segEntry
 	bombVictims      map[uint32]bool
 	foodTarget       int
 	maxFood          int
@@ -260,7 +265,9 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		deathCauses:     make(map[uint32]uint8, 64),
 		bombVictims:     make(map[uint32]bool, 16),
 		nextOrbID:       1,
+		nextMouthID:     1,
 		orbSegScratch:   make([]segEntry, 0, 64),
+		mouthSegScratch: make([]segEntry, 0, 64),
 		foodScratch:     make([]*Food, 0, 1024),
 		segScratch:      make([]segEntry, 0, 512),
 		superObstacles:  make([]superObstacle, 0, 128),
@@ -567,6 +574,7 @@ func (a *Arena) step() {
 	}
 	a.foodTarget = a.foodTargetForRadius(a.arenaRadius, a.aliveHumans)
 	a.maxFood = a.foodAmbientCap()
+	a.updateMouths()
 
 	a.rebuildOrder()
 	// End inversions before applying this tick's input: a client that already
@@ -634,6 +642,7 @@ func (a *Arena) step() {
 	clear(a.bombVictims)
 	a.detectCollisions()
 	a.detectOrbHits()
+	a.detectMouthHits()
 	a.expireDisconnected()
 	a.applyDeaths()
 	if a.tick%uint64(a.cfg.TickRate) == 0 {

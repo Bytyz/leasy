@@ -20,6 +20,7 @@ type Stats struct {
 	Players          int        `json:"players"`
 	Connected        int        `json:"connected"`
 	Snakes           int        `json:"snakes"`
+	Mouths           int        `json:"mouths"`
 	Orbs             int        `json:"orbs"`
 	Food             int        `json:"food"`
 	FoodTarget       int        `json:"foodTarget"`
@@ -96,6 +97,7 @@ func (a *Arena) updateStats(tickMS float64) {
 		Players:          len(a.players),
 		Connected:        connected,
 		Snakes:           len(a.snakes),
+		Mouths:           len(a.mouths),
 		Orbs:             a.aliveOrbCount(),
 		Food:             a.foodAlive,
 		FoodTarget:       a.foodTarget,
