@@ -179,6 +179,7 @@ type Arena struct {
 	identSeq         uint32
 	bodyEpochSeq     uint32
 	encoders         []*snapEncoder
+	visGrid          visGrid // snake bounding boxes for selectVisible
 	dueScratch       []*Player
 
 	foods            []*Food
@@ -270,6 +271,7 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		activeProfiles:  make(map[uint32]uint32, cfg.MaxPlayers),
 		foodByID:        make(map[uint32]*Food, 32768),
 		foodGrid:        newFoodGrid(400, half),
+		visGrid:         newVisGrid(half),
 		segGrid:         newSegGrid(300, half),
 		rng:             rand.New(rand.NewSource(seed)),
 		netIDs:          newNetIDAlloc(seed),

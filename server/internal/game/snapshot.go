@@ -89,6 +89,10 @@ type snapEncoder struct {
 	orbGone   []int
 	subPool   []*foodSub
 	lod       lodScratch
+	// visStamp[slot] == visGen marks a snake of Arena.order already tested
+	// for the current viewer (a snake can sit in several visGrid cells).
+	visStamp []uint32
+	visGen   uint32
 
 	sent, bytes, dropped, resyncs, skipped uint64
 	// failed collects players whose greet snapshot could not be queued; they
@@ -166,6 +170,7 @@ func (a *Arena) sendSnapshots() {
 		return
 	}
 	a.prepareOrbWire()
+	a.prepareVisGrid()
 	const chunk = 16
 	workers := (len(due) + chunk - 1) / chunk
 	if workers > len(a.encoders) {
@@ -228,6 +233,8 @@ func (a *Arena) sendSnapshot(p *Player) bool {
 	if a.orbWireTick != a.tick+1 {
 		a.prepareOrbWire()
 	}
+	// Tests move snakes between calls within a tick: always re-index.
+	a.prepareVisGrid()
 	ok := a.sendSnapshotWith(p, a.encoders[0])
 	a.collectEncoderStats()
 	return ok

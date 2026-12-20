@@ -172,6 +172,71 @@ func (a *Arena) writeRemote(w *protocol.Writer, p *Player, c *renderSnake) {
 // modified client cannot reveal it (S4).
 const invisRevealRadius = 200.0
 
+// visGrid is a coarse grid of snake bounding boxes, built once per snapshot
+// phase so each viewer only tests snakes near its view instead of all of
+// them. Cells list indices into Arena.order.
+type visGrid struct {
+	gridGeom
+	cells [][]int32
+}
+
+const visCellSize = 2048.0
+
+func newVisGrid(halfExtent float64) visGrid {
+	geom := newGridGeom(visCellSize, halfExtent)
+	return visGrid{gridGeom: geom, cells: make([][]int32, geom.n*geom.n)}
+}
+
+// prepareVisGrid indexes every snake's bounding box. The grid is only a
+// prefilter: selectVisible still runs its exact tests, so the result does not
+// depend on it.
+func (a *Arena) prepareVisGrid() {
+	g := &a.visGrid
+	for i := range g.cells {
+		g.cells[i] = g.cells[i][:0]
+	}
+	for i, s := range a.order {
+		if s.removed {
+			continue
+		}
+		x0, x1 := g.coord(s.bbMin.X), g.coord(s.bbMax.X)
+		y0, y1 := g.coord(s.bbMin.Y), g.coord(s.bbMax.Y)
+		for cy := y0; cy <= y1; cy++ {
+			for cx := x0; cx <= x1; cx++ {
+				k := cy*g.n + cx
+				g.cells[k] = append(g.cells[k], int32(i))
+			}
+		}
+	}
+}
+
+// testVisible runs the exact visibility tests for one snake and appends it
+// to enc.cand: bounding box first, then the nearest body point.
+func (a *Arena) testVisible(enc *snapEncoder, s *Snake, hx, hy, r2 float64) {
+	nx := clamp(hx, s.bbMin.X, s.bbMax.X) - hx
+	ny := clamp(hy, s.bbMin.Y, s.bbMax.Y) - hy
+	if nx*nx+ny*ny > r2 {
+		return
+	}
+	best := math.MaxFloat64
+	for _, q := range s.Segments {
+		dx, dy := q.X-hx, q.Y-hy
+		if d := dx*dx + dy*dy; d < best {
+			best = d
+		}
+	}
+	if best > r2 {
+		return
+	}
+	if a.tick < s.InvisUntil {
+		reveal := invisRevealRadius + s.Radius(a.cfg)
+		if best > reveal*reveal {
+			return
+		}
+	}
+	enc.cand = append(enc.cand, renderSnake{snake: s, dist: best})
+}
+
 // selectVisible fills enc.cand with remote snakes for this viewer. Instead of
 // a hard "closest N" cut (which hid long bodies crossing the screen and caused
 // deaths against invisible snakes), every snake within DangerRadius is always
@@ -182,33 +247,34 @@ func (a *Arena) selectVisible(p *Player, enc *snapEncoder, self *Snake, viewR fl
 	hx, hy := self.Head.X, self.Head.Y
 	r := viewR + 90
 	r2 := r * r
-	for _, s := range a.order {
-		if s == self || s.removed {
-			continue
-		}
-		nx := clamp(hx, s.bbMin.X, s.bbMax.X) - hx
-		ny := clamp(hy, s.bbMin.Y, s.bbMax.Y) - hy
-		if nx*nx+ny*ny > r2 {
-			continue
-		}
-		best := math.MaxFloat64
-		for _, q := range s.Segments {
-			dx, dy := q.X-hx, q.Y-hy
-			if d := dx*dx + dy*dy; d < best {
-				best = d
-			}
-		}
-		if best > r2 {
-			continue
-		}
-		if a.tick < s.InvisUntil {
-			reveal := invisRevealRadius + s.Radius(a.cfg)
-			if best > reveal*reveal {
-				continue
-			}
-		}
-		enc.cand = append(enc.cand, renderSnake{snake: s, dist: best})
+	if len(enc.visStamp) < len(a.order) {
+		enc.visStamp = make([]uint32, len(a.order)+len(a.order)/4)
+		enc.visGen = 0
 	}
+	enc.visGen++
+	if enc.visGen == 0 {
+		clear(enc.visStamp)
+		enc.visGen = 1
+	}
+	g := &a.visGrid
+	x0, x1, y0, y1 := g.span(hx, hy, r, 0)
+	for cy := y0; cy <= y1; cy++ {
+		for cx := x0; cx <= x1; cx++ {
+			for _, slot := range g.cells[cy*g.n+cx] {
+				if enc.visStamp[slot] == enc.visGen {
+					continue // already tested from another cell
+				}
+				enc.visStamp[slot] = enc.visGen
+				s := a.order[slot]
+				if s == self || s.removed {
+					continue
+				}
+				a.testVisible(enc, s, hx, hy, r2)
+			}
+		}
+	}
+	// Candidate order does not matter: the sort below is total (distance,
+	// then ID), so the grid's visiting order cannot change the result.
 	slices.SortFunc(enc.cand, func(x, y renderSnake) int {
 		switch {
 		case x.dist < y.dist:
