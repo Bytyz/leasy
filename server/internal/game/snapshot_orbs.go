@@ -50,16 +50,45 @@ func (a *Arena) prepareOrbWire() {
 }
 
 // writeMouths syncs the viewer's mouth table: freed slots, moved or
-// phase/chew-changed mouths, then newly appearing warnings/mouths.
+// phase/chew-changed mouths, then newly visible warnings/mouths.
+//
+// Only mouths near the viewer are sent: within its view radius plus the
+// mouth radius (kept up to mouthViewHysteresis farther once known). So only
+// players nearby see a mouth appear, chew or vanish, and hear it. A gone
+// entry says whether the mouth was removed or only left the view, and a new
+// entry whether it appeared in place or only entered the view, so the client
+// animates and sounds real appearances and removals only.
 //
 // Mouth slots are global (Arena.mouthSlots), so the viewer's table is a
 // plain array mirror: a slot whose mouth ID differs from the viewer's entry
-// was freed or reused. A viewer synced at the current Arena.mouthGen has
-// nothing to diff. remainTicks alone ticks down every tick and is no change:
-// the client reads it only when a mouth appears, moves or changes phase.
+// was freed or reused. A viewer synced at the current Arena.mouthGen whose
+// visible set did not change has nothing to diff. remainTicks alone ticks
+// down every tick and is no change: the client reads it only when a mouth
+// appears, moves or changes phase.
 func (a *Arena) writeMouths(w *protocol.Writer, p *Player, enc *snapEncoder) {
 	sy := &p.sync
-	if sy.mouthGen == a.mouthGen {
+	same := sy.mouthGen == a.mouthGen
+	enc.mouthVis = enc.mouthVis[:0]
+	enter := sy.mouthViewR + a.mouthRadius()
+	keep := enter + mouthViewHysteresis
+	for wi := range a.mouthWire {
+		mw := &a.mouthWire[wi]
+		si := mw.slot
+		known := si < len(sy.mouths) && sy.mouths[si].used && sy.mouths[si].id == mw.mouth.ID
+		vis := false
+		if sy.mouthViewOK {
+			limit := enter
+			if known {
+				limit = keep
+			}
+			vis = dist2(mw.mouth.Pos, sy.mouthCenter) <= limit*limit
+		}
+		enc.mouthVis = append(enc.mouthVis, vis)
+		if vis != known {
+			same = false
+		}
+	}
+	if same {
 		w.Uvarint(0)
 		w.Uvarint(0)
 		w.Uvarint(0)
@@ -72,11 +101,19 @@ func (a *Arena) writeMouths(w *protocol.Writer, p *Player, enc *snapEncoder) {
 	global := a.mouthSlots
 	for si := range sy.mouths {
 		sl := &sy.mouths[si]
-		if sl.used && (si >= len(global) || !global[si].used || global[si].id != sl.id) {
-			enc.mouthGone = append(enc.mouthGone, si)
+		if !sl.used {
+			continue
+		}
+		if si >= len(global) || !global[si].used || global[si].id != sl.id {
+			enc.mouthGone = append(enc.mouthGone, si<<1)
+		} else if wi := a.mouthWireBySlot[si]; wi < 0 || !enc.mouthVis[wi] {
+			enc.mouthGone = append(enc.mouthGone, si<<1|protocol.MouthGoneLeftView)
 		}
 	}
 	for wi := range a.mouthWire {
+		if !enc.mouthVis[wi] {
+			continue
+		}
 		mw := &a.mouthWire[wi]
 		si := mw.slot
 		if si < len(sy.mouths) && sy.mouths[si].used && sy.mouths[si].id == mw.mouth.ID {
@@ -89,9 +126,9 @@ func (a *Arena) writeMouths(w *protocol.Writer, p *Player, enc *snapEncoder) {
 		}
 	}
 	w.Uvarint(uint64(len(enc.mouthGone)))
-	for _, si := range enc.mouthGone {
-		w.Uvarint(uint64(si))
-		sy.mouths[si].used = false
+	for _, g := range enc.mouthGone {
+		w.Uvarint(uint64(g))
+		sy.mouths[g>>1].used = false
 	}
 	w.Uvarint(uint64(len(enc.mouthUpd)))
 	for _, c := range enc.mouthUpd {
@@ -113,11 +150,15 @@ func (a *Arena) writeMouths(w *protocol.Writer, p *Player, enc *snapEncoder) {
 			sy.mouths = append(sy.mouths, mouthSlot{})
 		}
 		sy.mouths[si] = mouthSlot{id: mw.mouth.ID, used: true, x: mw.x, y: mw.y, state: mw.state, chew: mw.chew}
+		state := mw.state
+		if mw.mouth.PhaseTick <= enc.mouthSince {
+			state |= protocol.MouthEnteredView
+		}
 		w.Uvarint(uint64(si))
 		w.Uvarint(uint64(mw.mouth.ID))
 		w.U16(mw.x)
 		w.U16(mw.y)
-		w.U8(mw.state)
+		w.U8(state)
 		w.Uvarint(uint64(mw.remain))
 		w.U8(mw.chew)
 	}

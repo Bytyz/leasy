@@ -47,12 +47,13 @@ type wireOrb struct {
 }
 
 type wireMouth struct {
-	used   bool
-	id     uint32
-	x, y   uint16
-	state  uint8
-	remain uint32
-	chew   uint8
+	used    bool
+	id      uint32
+	x, y    uint16
+	state   uint8
+	remain  uint32
+	chew    uint8
+	entered bool // new entry flagged MouthEnteredView, until reported once
 }
 
 type wireDecoder struct {
@@ -120,11 +121,12 @@ type decodedOrb struct {
 }
 
 type decodedMouth struct {
-	id     uint32
-	x, y   uint16
-	state  uint8
-	remain uint32
-	chew   uint8
+	id      uint32
+	x, y    uint16
+	state   uint8
+	remain  uint32
+	chew    uint8
+	entered bool // sent as new in this snapshot because it entered the view
 }
 
 type decodedSnapshot struct {
@@ -146,6 +148,8 @@ type decodedSnapshot struct {
 	updates           []foodRef
 	orbs              []decodedOrb
 	mouths            []decodedMouth
+	mouthsLeft        []uint32 // ids of mouths that only left the view
+	mouthsRemoved     []uint32 // ids of mouths removed from the arena
 	orbTotal          uint16
 	playRadius        float64
 	deaths            []uint16
@@ -418,9 +422,15 @@ func (d *wireDecoder) decode(msg []byte) (out decodedSnapshot, err error) {
 
 	gones := int(r.Uvarint())
 	for i := 0; i < gones; i++ {
-		si := int(r.Uvarint())
+		g := r.Uvarint()
+		si := int(g >> 1)
 		if si >= len(d.mouths) || !d.mouths[si].used {
 			return out, fmt.Errorf("mouth slot %d removed but unused", si)
+		}
+		if g&protocol.MouthGoneLeftView != 0 {
+			out.mouthsLeft = append(out.mouthsLeft, d.mouths[si].id)
+		} else {
+			out.mouthsRemoved = append(out.mouthsRemoved, d.mouths[si].id)
 		}
 		d.mouths[si].used = false
 	}
@@ -446,14 +456,19 @@ func (d *wireDecoder) decode(msg []byte) (out decodedSnapshot, err error) {
 		if d.mouths[si].used {
 			return out, fmt.Errorf("mouth slot %d reused while in use", si)
 		}
-		d.mouths[si] = wireMouth{
-			used: true, id: uint32(r.Uvarint()), x: r.U16(), y: r.U16(),
-			state: r.U8(), remain: uint32(r.Uvarint()), chew: r.U8(),
-		}
+		m := wireMouth{used: true, id: uint32(r.Uvarint()), x: r.U16(), y: r.U16()}
+		state := r.U8()
+		m.state = state &^ protocol.MouthEnteredView
+		m.entered = state&protocol.MouthEnteredView != 0
+		m.remain = uint32(r.Uvarint())
+		m.chew = r.U8()
+		d.mouths[si] = m
 	}
-	for _, m := range d.mouths {
+	for si := range d.mouths {
+		m := &d.mouths[si]
 		if m.used {
-			out.mouths = append(out.mouths, decodedMouth{id: m.id, x: m.x, y: m.y, state: m.state, remain: m.remain, chew: m.chew})
+			out.mouths = append(out.mouths, decodedMouth{id: m.id, x: m.x, y: m.y, state: m.state, remain: m.remain, chew: m.chew, entered: m.entered})
+			m.entered = false
 		}
 	}
 	if r.Remaining() != 0 {

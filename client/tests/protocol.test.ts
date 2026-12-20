@@ -51,6 +51,7 @@ interface FixtureMouth {
   warning?: boolean;
   remaining?: number;
   chew?: number;
+  entered?: boolean;
 }
 
 interface FixtureLeader {
@@ -82,6 +83,7 @@ interface FixtureMsg {
   removes?: number[];
   orbs?: FixtureOrb[];
   mouths?: FixtureMouth[];
+  mouthsLeftView?: number[];
   orbTotal?: number;
   stopRemaining?: number;
   bonusRemaining?: number;
@@ -244,7 +246,9 @@ test('client decoder matches server fixtures', () => {
           assert.equal(m.warning, e.warning ?? false, `${at} mouth ${j} warning`);
           near(m.remaining, e.remaining ?? 0, `${at} mouth ${j} remaining`, 1e-4);
           assert.equal(m.chewSeq, e.chew ?? 0, `${at} mouth ${j} chewSeq`);
+          assert.equal(m.entered, e.entered ?? false, `${at} mouth ${j} entered`);
         }
+        assert.deepEqual(msg.mouthsLeftView, fx.mouthsLeftView ?? [], `${at} mouthsLeftView`);
         near(msg.stopRemaining, fx.stopRemaining ?? 0, `${at} stopRemaining`, 1e-4);
         near(msg.bonusRemaining, fx.bonusRemaining ?? 0, `${at} bonusRemaining`, 1e-4);
         near(msg.invisRemaining, fx.invisRemaining ?? 0, `${at} invisRemaining`, 1e-4);

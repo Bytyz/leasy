@@ -39,7 +39,18 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 20
+const ProtocolVersion = 21
+
+// Mouth table flags (snapshot mouth section).
+const (
+	// MouthGoneLeftView is the low bit of a gone entry (slot<<1 | flag): the
+	// mouth only left the viewer's view; without it the mouth was removed.
+	MouthGoneLeftView = 1
+	// MouthEnteredView is set in a new entry's state byte when the mouth only
+	// entered the viewer's view mid-phase; without it the mouth appeared (or
+	// its warning started) in place since the viewer's previous snapshot.
+	MouthEnteredView = 0x80
+)
 
 // Death cause codes in MsgDeath.
 const (

@@ -202,6 +202,9 @@ type Arena struct {
 	nextMouthID   uint32
 	mouthWire     []mouthWire
 	mouthWireTick uint64
+	// mouthWireBySlot[slot] is the mouthWire index of the mouth in that
+	// global slot, -1 for a free slot.
+	mouthWireBySlot []int32
 	// Global mouth wire slots (see prepareMouthWire): owner, last prepared
 	// state and the batch stamp of each slot. mouthGen changes whenever a
 	// slot's wire state changes; viewers synced at it skip the mouth diff.

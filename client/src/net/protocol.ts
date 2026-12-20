@@ -14,7 +14,11 @@ import { ORB_SPEED_MAX, snakeRadius } from './constants.ts';
 export { ORB_SPEED_MAX };
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 20;
+export const PROTOCOL_VERSION = 21;
+
+// Mouth table flags (protocol.MouthGoneLeftView / MouthEnteredView).
+const MOUTH_GONE_LEFT_VIEW = 1;
+const MOUTH_ENTERED_VIEW = 0x80;
 
 /** Death cause codes in MsgDeath. */
 export const DeathCause = {
@@ -199,6 +203,12 @@ export interface MouthState {
   remaining: number;
   /** Increments when the mouth catches a snake (triggers chewing). */
   chewSeq: number;
+  /**
+   * True in the snapshot where the mouth was sent because it entered this
+   * player's view mid-phase (it did not just appear): show it as it is,
+   * without the appear animation and sound.
+   */
+  entered: boolean;
 }
 
 export interface Snapshot {
@@ -242,8 +252,13 @@ export interface Snapshot {
   deaths: number[];
   /** The top list, when this snapshot carries one. */
   leaderboard: LeaderboardEntry[] | null;
-  /** Stationary ground mouths (warning ripples and active hazards). */
+  /**
+   * Stationary ground mouths near this player (warning ripples and active
+   * hazards); the server sends only those within the view radius.
+   */
   mouths: MouthState[];
+  /** Ids of mouths that left this player's view (not removed): drop silently. */
+  mouthsLeftView: number[];
 }
 
 export interface LeaderboardEntry {
@@ -612,6 +627,7 @@ interface MouthSlot {
   state: number;
   remain: number;
   chew: number;
+  entered: boolean;
 }
 
 /** Body sampling geometry from the Welcome message. */
@@ -922,7 +938,7 @@ export class ServerDecoder {
       });
     }
 
-    this.decodeMouths(r);
+    const mouthsLeftView = this.decodeMouths(r);
     const mouths: MouthState[] = [];
     for (const m of this.mouthSlots) {
       if (!m.used) continue;
@@ -933,7 +949,9 @@ export class ServerDecoder {
         warning: m.state === 0,
         remaining: m.remain / this.tickRate,
         chewSeq: m.chew,
+        entered: m.entered,
       });
+      m.entered = false;
     }
 
     return {
@@ -961,17 +979,25 @@ export class ServerDecoder {
       deaths,
       leaderboard,
       mouths,
+      mouthsLeftView,
     };
   }
 
-  private decodeMouths(r: Reader): void {
+  /** Applies the mouth table section; returns ids of mouths that left the view. */
+  private decodeMouths(r: Reader): number[] {
     const slots = this.mouthSlots;
+    const leftView: number[] = [];
     const live = (si: number, what: string): MouthSlot => {
       const m = slots[si];
       if (!m || !m.used) throw new ProtocolError(`mouth slot ${si} ${what} but unused`);
       return m;
     };
-    for (let i = 0, n = r.uvarint(); i < n; i++) live(r.uvarint(), 'removed').used = false;
+    for (let i = 0, n = r.uvarint(); i < n; i++) {
+      const g = r.uvarint();
+      const m = live(Math.floor(g / 2), 'removed');
+      if (g & MOUTH_GONE_LEFT_VIEW) leftView.push(m.id);
+      m.used = false;
+    }
     for (let i = 0, n = r.uvarint(); i < n; i++) {
       const m = live(r.uvarint(), 'updated');
       m.x = (m.x + r.svarint()) & 0xffff;
@@ -982,18 +1008,26 @@ export class ServerDecoder {
     }
     for (let i = 0, n = r.uvarint(); i < n; i++) {
       const si = r.uvarint();
-      while (slots.length <= si) slots.push({ used: false, id: 0, x: 0, y: 0, state: 0, remain: 0, chew: 0 });
+      while (slots.length <= si) {
+        slots.push({ used: false, id: 0, x: 0, y: 0, state: 0, remain: 0, chew: 0, entered: false });
+      }
       if (slots[si].used) throw new ProtocolError(`mouth slot ${si} reused while in use`);
+      const id = r.uvarint();
+      const x = r.u16();
+      const y = r.u16();
+      const state = r.u8();
       slots[si] = {
         used: true,
-        id: r.uvarint(),
-        x: r.u16(),
-        y: r.u16(),
-        state: r.u8(),
+        id,
+        x,
+        y,
+        state: state & ~MOUTH_ENTERED_VIEW,
         remain: r.uvarint(),
         chew: r.u8(),
+        entered: (state & MOUTH_ENTERED_VIEW) !== 0,
       };
     }
+    return leftView;
   }
 
   private decodeOrbs(r: Reader): void {
