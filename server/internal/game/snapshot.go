@@ -381,7 +381,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 	if alive {
 		rank = self.Rank
 	}
-	total, real := uint16(a.aliveCount), uint16(a.aliveHumans)
+	total, real := uint16(a.aliveCount), uint16(a.rankHumans)
 	if reset || rank != sy.rank || total != sy.total || real != sy.real {
 		headerFlags |= protocol.SnapRanks
 	}

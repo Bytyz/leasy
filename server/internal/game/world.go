@@ -54,6 +54,28 @@ func (a *Arena) updateRanks() {
 		s.Rank = uint16(i + 1)
 	}
 	a.aliveCount = len(a.rankScratch)
+	a.rankHumans = a.aliveHumanCount()
+}
+
+// rankNewcomer gives a joining or respawning snake a provisional rank by
+// binary search in the last ranking (sorted by score, descending) instead of
+// re-sorting every snake on each join: the HUD refreshes ranks once a second
+// anyway, and the header totals stay latched until then (N13). Ties rank
+// the newcomer last, as the stable sort would. An empty ranking (first
+// snake) still gets a full update.
+func (a *Arena) rankNewcomer(s *Snake) {
+	if a.aliveCount == 0 {
+		a.ranksDirty = true
+		return
+	}
+	score := s.Score()
+	n, _ := slices.BinarySearchFunc(a.rankScratch, score, func(x *Snake, score uint32) int {
+		if x.Score() >= score {
+			return -1
+		}
+		return 1
+	})
+	s.Rank = uint16(min(n+1, a.aliveCount))
 }
 
 // addSnake registers a new snake mid-tick: it becomes visible to lookups,

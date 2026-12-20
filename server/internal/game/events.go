@@ -185,7 +185,7 @@ func (a *Arena) handleJoin(e Event) {
 	}
 	a.lastHumanTick = a.tick
 	a.joins++
-	a.ranksDirty = true
+	a.rankNewcomer(s)
 	a.greet(p, s)
 }
 
@@ -364,7 +364,7 @@ func (a *Arena) handleRespawn(e Event) {
 	p.LastRespawnTick = a.tick
 	a.addSnake(s)
 	a.lastHumanTick = a.tick
-	a.ranksDirty = true
+	a.rankNewcomer(s)
 	// The respawn snapshot is sent in the snapshot phase (see greet).
 	p.greetPending = true
 	a.greetsPending = true

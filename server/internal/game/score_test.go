@@ -122,3 +122,34 @@ func TestRankAndSelfSnapshotUseUncappedScore(t *testing.T) {
 		t.Fatal("self record missing from snapshot")
 	}
 }
+
+// N13: a join does not re-sort every snake; the newcomer gets a provisional
+// rank and the header totals stay latched until the next rank update.
+func TestJoinGetsProvisionalRankWithoutResort(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	for i := uint32(1); i <= 5; i++ {
+		joinPlayer(a, i, 0, &fakeConn{})
+		a.snakes[i].Mass = float64(100 * i)
+	}
+	a.updateRanks()
+	if a.aliveCount != 5 || a.rankHumans != 5 {
+		t.Fatalf("latched totals %d/%d, want 5/5", a.aliveCount, a.rankHumans)
+	}
+	joinPlayer(a, 6, 0, &fakeConn{})
+	s := a.snakes[6]
+	if a.ranksDirty {
+		t.Fatal("join requested a full re-rank")
+	}
+	if s.Rank != 5 || a.aliveCount != 5 {
+		t.Fatalf("provisional rank %d of %d, want 5 of 5 (clamped to the latched total)", s.Rank, a.aliveCount)
+	}
+	a.snakes[6].Mass = 250
+	a.rankNewcomer(s)
+	if s.Rank != 4 {
+		t.Fatalf("provisional rank %d, want 4 (between 300 and 200)", s.Rank)
+	}
+	a.updateRanks()
+	if s.Rank != 4 || a.aliveCount != 6 || a.rankHumans != 6 {
+		t.Fatalf("after update rank %d total %d humans %d", s.Rank, a.aliveCount, a.rankHumans)
+	}
+}

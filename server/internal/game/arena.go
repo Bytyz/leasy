@@ -163,8 +163,9 @@ type Arena struct {
 	// Iterating it (instead of the map) makes simulation order deterministic.
 	order       []*Snake
 	rankScratch []*Snake
-	aliveCount  int
+	aliveCount  int // alive snakes at the last updateRanks
 	aliveHumans int
+	rankHumans  int // aliveHumans latched at the last updateRanks
 	// ranksDirty requests updateRanks before the next snapshot phase
 	// (join/respawn) instead of re-sorting all snakes inside the event.
 	ranksDirty bool
