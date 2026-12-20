@@ -221,6 +221,66 @@ func (g *segGrid) query(x, y, radius float64, dst []segEntry) []segEntry {
 	return dst
 }
 
+// minDistance returns the smallest spine distance from (x, y) to a segment
+// within radius whose snake passes alive, or +Inf. It equals the minimum of
+// query's Dist values (same pointSegmentDistance) but builds no list and
+// skips segments whose bounding box is already farther than the best hit.
+// Once a distance <= floor is found it returns early with that distance:
+// callers that only care whether the minimum beats floor need no more.
+func (g *segGrid) minDistance(x, y, radius, floor float64, alive func(uint32) bool) float64 {
+	best := math.Inf(1)
+	if radius <= 0 {
+		return best
+	}
+	bound := radius
+	// The bounding box distance is a lower bound of the spine distance; the
+	// small slack keeps float rounding from pruning an exact tie.
+	limit := bound*bound*(1+1e-9) + 1e-9
+	x0, x1, y0, y1 := g.span(x, y, radius, 1)
+	for cy := y0; cy <= y1; cy++ {
+		row := cy * g.n
+		for cx := x0; cx <= x1; cx++ {
+			cell := g.cells[row+cx]
+			for i := range cell {
+				e := &cell[i]
+				lo, hi := e.X1, e.X2
+				if lo > hi {
+					lo, hi = hi, lo
+				}
+				bx := 0.0
+				if x < lo {
+					bx = lo - x
+				} else if x > hi {
+					bx = x - hi
+				}
+				lo, hi = e.Y1, e.Y2
+				if lo > hi {
+					lo, hi = hi, lo
+				}
+				by := 0.0
+				if y < lo {
+					by = lo - y
+				} else if y > hi {
+					by = y - hi
+				}
+				if bx*bx+by*by > limit {
+					continue
+				}
+				d := pointSegmentDistance(x, y, e.X1, e.Y1, e.X2, e.Y2)
+				if d <= bound && d < best && alive(e.SnakeID) {
+					if d <= floor {
+						return d
+					}
+					best = d
+					bound = d
+					limit = bound*bound*(1+1e-9) + 1e-9
+				}
+			}
+		}
+	}
+	return best
+}
+
 // queryHeads is query restricted to head entries: body segments are skipped
 // before any distance is computed. Orb pickup only ever reacts to heads.
 func (g *segGrid) queryHeads(x, y, radius float64, dst []segEntry) []segEntry {

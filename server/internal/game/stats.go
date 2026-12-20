@@ -44,6 +44,7 @@ type Stats struct {
 	EatRejected      uint64     `json:"eatRejected"`
 	EventsDropped    uint64     `json:"eventsDropped"`
 	IdleKicks        uint64     `json:"idleKicks"`
+	SpawnQueue       int        `json:"spawnQueue"` // joins/respawns waiting for a spawn slot
 }
 
 func (a *Arena) Stats() Stats {
@@ -118,6 +119,7 @@ func (a *Arena) updateStats(tickMS float64) {
 		EatAccepted:      a.eatAccepted,
 		EatRejected:      a.eatRejected,
 		IdleKicks:        a.idleKicks,
+		SpawnQueue:       len(a.spawnQueue),
 	}
 	a.statsMu.Unlock()
 }

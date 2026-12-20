@@ -109,6 +109,10 @@ func (a *Arena) removeSnake(id uint32) {
 	}
 }
 
+// snakeAlive reports whether id still has a snake: segment grid entries of
+// a snake removed this tick stay indexed until the next rebuild.
+func (a *Arena) snakeAlive(id uint32) bool { return a.snakes[id] != nil }
+
 func (a *Arena) safeSpawn(mass float64) (Vec2, float64, bool) {
 	radius := radiusForMass(a.cfg, mass)
 	queryR := radius + 550
@@ -119,20 +123,11 @@ func (a *Arena) safeSpawn(mass float64) (Vec2, float64, bool) {
 		r := a.arenaRadius * 0.78 * math.Sqrt(a.rng.Float64())
 		ang := a.rng.Float64() * 2 * math.Pi
 		pos := Vec2{X: math.Cos(ang) * r, Y: math.Sin(ang) * r}
-		entries := a.segGrid.query(pos.X, pos.Y, queryR, a.segScratch)
-		minDist := math.MaxFloat64
-		for _, e := range entries {
-			if a.snakes[e.SnakeID] == nil {
-				continue // stale entry of a snake removed this tick
-			}
-			if e.Dist < minDist {
-				minDist = e.Dist
-			}
-		}
-		a.segScratch = entries[:0]
-		if minDist == math.MaxFloat64 {
+		minDist := a.segGrid.minDistance(pos.X, pos.Y, queryR, bestClearance, a.snakeAlive)
+		if math.IsInf(minDist, 1) {
 			return pos, a.rng.Float64() * 2 * math.Pi, true
 		}
+		// minDistance stops early at bestClearance: such a spot loses anyway.
 		if minDist > bestClearance {
 			bestClearance = minDist
 			bestPos = pos

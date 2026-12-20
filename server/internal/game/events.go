@@ -8,16 +8,27 @@ import (
 
 func (a *Arena) handleEvent(e Event) {
 	switch e.Type {
-	case EventJoin:
-		a.handleJoin(e)
-	case EventRespawn:
-		a.handleRespawn(e)
+	case EventJoin, EventRespawn:
+		if len(a.spawnQueue) > 0 || a.spawnBudget <= 0 {
+			a.spawnQueue = append(a.spawnQueue, e)
+			return
+		}
+		a.spawnBudget--
+		a.handleSpawnEvent(e)
 	case EventEat:
 		a.handleEat(e)
 	case EventStop:
 		a.handleStop(e)
 	case EventEmote:
 		a.handleEmote(e)
+	}
+}
+
+func (a *Arena) handleSpawnEvent(e Event) {
+	if e.Type == EventJoin {
+		a.handleJoin(e)
+	} else {
+		a.handleRespawn(e)
 	}
 }
 
@@ -234,6 +245,9 @@ func (a *Arena) dropPlayer(id uint32) {
 
 // handleLeave processes a closed connection. conn == nil forces the leave.
 func (a *Arena) handleLeave(id uint32, conn Conn) {
+	if len(a.spawnQueue) > 0 {
+		a.cancelQueuedJoin(id, conn)
+	}
 	p := a.players[id]
 	if p == nil || p.Conn == nil {
 		return

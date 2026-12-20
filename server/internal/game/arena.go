@@ -137,6 +137,12 @@ type Arena struct {
 	leaveMu sync.Mutex
 	leaves  []leaveReq
 
+	// Joins and respawns each run safeSpawn; a reconnect wave (deploy,
+	// restart) would otherwise spend seconds of arena time in one tick.
+	// At most spawnsPerTick run per tick, the rest wait here in order.
+	spawnQueue  []Event
+	spawnBudget int
+
 	players        map[uint32]*Player
 	snakes         map[uint32]*Snake
 	bots           map[uint32]*Bot
@@ -247,6 +253,7 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		cfg:             cfg,
 		logger:          logger,
 		events:          make(chan Event, 16384),
+		spawnBudget:     spawnsPerTick,
 		players:         make(map[uint32]*Player, cfg.MaxPlayers),
 		snakes:          make(map[uint32]*Snake, cfg.MaxPlayers+cfg.Bots),
 		bots:            make(map[uint32]*Bot, cfg.Bots),
@@ -529,6 +536,42 @@ func (a *Arena) PostLeave(id uint32, conn Conn) {
 	a.leaveMu.Unlock()
 }
 
+// spawnsPerTick caps joins plus respawns handled per tick (960/s at 30 Hz).
+const spawnsPerTick = 32
+
+// runSpawnQueue refills the spawn budget and handles queued joins and
+// respawns in arrival order.
+func (a *Arena) runSpawnQueue() {
+	a.spawnBudget = spawnsPerTick
+	n := 0
+	for n < len(a.spawnQueue) && a.spawnBudget > 0 {
+		e := a.spawnQueue[n]
+		a.spawnQueue[n] = Event{}
+		n++
+		a.spawnBudget--
+		a.handleSpawnEvent(e)
+	}
+	if n > 0 {
+		rest := copy(a.spawnQueue, a.spawnQueue[n:])
+		clear(a.spawnQueue[rest:])
+		a.spawnQueue = a.spawnQueue[:rest]
+	}
+}
+
+// cancelQueuedJoin drops a queued join whose connection closed before it
+// was handled (conn == nil drops any queued join of id).
+func (a *Arena) cancelQueuedJoin(id uint32, conn Conn) {
+	q := a.spawnQueue[:0]
+	for _, e := range a.spawnQueue {
+		if e.Type == EventJoin && e.ID == id && (conn == nil || e.Conn == conn) {
+			continue
+		}
+		q = append(q, e)
+	}
+	clear(a.spawnQueue[len(q):])
+	a.spawnQueue = q
+}
+
 func (a *Arena) drainEvents() {
 	for n := len(a.events); n > 0; n-- {
 		select {
@@ -552,6 +595,7 @@ func (a *Arena) processLeaves() {
 
 func (a *Arena) step() {
 	start := time.Now()
+	a.runSpawnQueue()
 	a.drainEvents()
 	a.processLeaves()
 	a.aliveHumans = a.aliveHumanCount()
