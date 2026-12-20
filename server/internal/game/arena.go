@@ -381,15 +381,21 @@ const (
 	arenaMaxRadiusRatio   = 1.2
 	arenaRadiusFullSnakes = 150
 	arenaGrowRatePerSec   = 1.0 / 60.0  // fraction of configured radius per second
-	arenaShrinkRatePerSec = 1.0 / 600.0 // fraction of configured radius per second
+	arenaShrinkRatePerSec = 1.0 / 300.0 // fraction of configured radius per second
 	// The wall never closes in faster than this share of base speed, so a
-	// snake heading inward always outruns it.
-	arenaShrinkMaxSpeedShare = 1.0 / 15.0
+	// snake heading inward always outruns it: 36 units/s at base speed 180
+	// (was 1/15, 12 units/s: 1000 -> 150 snakes took ~15 minutes to shrink).
+	arenaShrinkMaxSpeedShare = 1.0 / 5.0
 	// Time to accelerate from rest to full speed (or brake back to rest):
 	// gives the zone a smooth, readable inertia instead of snapping at joins
 	// and stops.
 	arenaRadiusInertiaSeconds = 2.0
 	arenaRadiusStepSeconds    = 1.0 / 60.0
+	// For this long after the process starts the zone grows to its target
+	// at once (R13.3). Nobody has seen the arena yet, and a restart (deploy)
+	// brings the whole online back at once: growing at the normal rate kept
+	// them packed in the start-size circle for half a minute.
+	arenaWarmupSeconds = 15
 )
 
 // aliveHumanCount returns the number of active human players (bots and
@@ -481,6 +487,9 @@ func (a *Arena) updateArenaRadius(dt float64) {
 	if dt <= 0 {
 		return
 	}
+	if a.snapArenaGrowth() {
+		return
+	}
 	for dt > arenaRadiusStepSeconds {
 		a.updateArenaRadiusStep(arenaRadiusStepSeconds)
 		dt -= arenaRadiusStepSeconds
@@ -526,6 +535,26 @@ func (a *Arena) updateArenaRadiusStep(dt float64) {
 	}
 	a.arenaRadius = next
 	a.arenaRadiusVel = v
+}
+
+// snapArenaGrowth sets the zone straight to a larger target during the
+// warm-up after start and while a join wave waits in the spawn queue (more
+// than spawnsPerTick joins at once). The target then counts the queued
+// spawns too, so the wave spawns into a circle already sized for it.
+// Shrinking always follows the normal, inertial path. Clients ease the jump
+// (RadiusSmoother), and a zone larger than drawn is on the safe side.
+func (a *Arena) snapArenaGrowth() bool {
+	warmup := a.tick < uint64(arenaWarmupSeconds*a.cfg.TickRate)
+	if !warmup && len(a.spawnQueue) == 0 {
+		return false
+	}
+	target := a.arenaRadiusTargetFor(a.aliveSnakeCount() + len(a.spawnQueue))
+	if target <= a.arenaRadius {
+		return false
+	}
+	a.arenaRadius = target
+	a.arenaRadiusVel = 0
+	return true
 }
 
 // approachArenaVelocity moves radius velocity toward desiredVel with the

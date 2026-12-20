@@ -74,6 +74,8 @@ func TestArenaRadiusExpandsWithPlayerCountsInOneSession(t *testing.T) {
 	cfg.SnapshotRate = 1
 	cfg.Seed = 4242
 	a := NewArena(cfg, nil)
+	// Measure the normal growth path, not the start-up snap.
+	a.tick = uint64(arenaWarmupSeconds * cfg.TickRate)
 
 	stages := []struct {
 		players int
@@ -193,6 +195,7 @@ func TestArenaRadiusScaling(t *testing.T) {
 	// Growth ramps up over 2 s: at 1/60 of the configured radius per second
 	// the speed reaches 266.67/s and the first second covers 66.67 units.
 	setSnakes(150)
+	a.tick = uint64(arenaWarmupSeconds * a.cfg.TickRate) // past the start-up snap
 	a.arenaRadius = 1000
 	a.arenaRadiusVel = 0
 	a.updateArenaRadius(1.0)
@@ -212,16 +215,16 @@ func TestArenaRadiusScaling(t *testing.T) {
 		t.Fatalf("radius velocity at target = %v, want 0", a.arenaRadiusVel)
 	}
 
-	// Shrink is capped by 1/15 * BaseSpeed (12 units/s) and eased in over
-	// 2 s: the first second covers 3 units.
+	// Shrink is capped by 1/5 * BaseSpeed (36 units/s) and eased in over
+	// 2 s: the first second covers 9 units.
 	setSnakes(2)
 	a.arenaRadiusVel = 0
 	a.updateArenaRadius(1.0)
-	if math.Abs(a.arenaRadius-7997) > 1e-6 {
-		t.Fatalf("radius after shrink = %v, want 7997", a.arenaRadius)
+	if math.Abs(a.arenaRadius-7991) > 1e-6 {
+		t.Fatalf("radius after shrink = %v, want 7991", a.arenaRadius)
 	}
-	if math.Abs(a.arenaRadiusVel+6) > 1e-6 {
-		t.Fatalf("radius velocity after shrink = %v, want -6", a.arenaRadiusVel)
+	if math.Abs(a.arenaRadiusVel+18) > 1e-6 {
+		t.Fatalf("radius velocity after shrink = %v, want -18", a.arenaRadiusVel)
 	}
 	for i := 0; i < 700 && math.Abs(a.arenaRadius-1000) > 1e-9; i++ {
 		a.updateArenaRadius(1.0)
@@ -265,6 +268,8 @@ func TestArenaRadiusMovesWithSmoothedInertia(t *testing.T) {
 		}
 	}
 	const dt = arenaRadiusStepSeconds
+	// Past the start-up snap.
+	a.tick = uint64(arenaWarmupSeconds * cfg.TickRate)
 	setSnakes(150) // target 8000
 	a.arenaRadius = 1000
 	a.arenaRadiusVel = 0
@@ -1916,6 +1921,9 @@ func TestAmbientRefillsSpreadUniformlyOnSmallMap(t *testing.T) {
 	if a.foodTarget != 600 {
 		t.Fatalf("small arena food target = %d, want 600", a.foodTarget)
 	}
+	// The start-up snap reaches the radius in one tick, before ambient food
+	// has caught up with the new target.
+	a.fillFoodToTarget()
 
 	const cycles = 1200
 	sectors := make([]int, 12)

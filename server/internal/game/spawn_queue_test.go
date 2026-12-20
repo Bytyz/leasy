@@ -59,3 +59,56 @@ func TestSpawnQueueCapsSpawnsPerTick(t *testing.T) {
 		t.Fatalf("players=%d, player 50 present=%v", len(a.players), a.players[50] != nil)
 	}
 }
+
+// R13.3: during the start-up warm-up the zone jumps to a larger target at
+// once, but shrinking still follows the slow inertial path.
+func TestArenaWarmupSnapsGrowthOnly(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxPlayers = 1000
+	a := NewArena(cfg, nil)
+	setSnakes := func(n int) {
+		clear(a.snakes)
+		for i := 1; i <= n; i++ {
+			a.snakes[uint32(i)] = &Snake{ID: uint32(i)}
+		}
+	}
+	setSnakes(150)
+	a.arenaRadius = 1000
+	a.updateArenaRadius(1.0 / float64(cfg.TickRate))
+	if a.arenaRadius != 8000 || a.arenaRadiusVel != 0 {
+		t.Fatalf("warm-up growth: radius=%v vel=%v, want 8000 at rest", a.arenaRadius, a.arenaRadiusVel)
+	}
+	setSnakes(2)
+	a.updateArenaRadius(1.0 / float64(cfg.TickRate))
+	if a.arenaRadius >= 8000 || a.arenaRadius < 7999 {
+		t.Fatalf("warm-up shrink: radius=%v, want a small inertial step below 8000", a.arenaRadius)
+	}
+}
+
+// A join wave queued past spawnsPerTick grows the zone at once to the size
+// the whole wave needs, also after the warm-up.
+func TestSpawnQueueSnapsZoneToQueuedTarget(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxPlayers = 1000
+	a := NewArena(cfg, nil)
+	a.tick = uint64(arenaWarmupSeconds * cfg.TickRate)
+	a.arenaRadius = a.targetArenaRadius()
+	for i := 1; i <= 300; i++ {
+		a.handleEvent(Event{Type: EventJoin, ID: uint32(i), Name: "p", Conn: &fakeConn{}})
+	}
+	if len(a.spawnQueue) == 0 {
+		t.Fatal("join wave was not queued")
+	}
+	want := a.arenaRadiusTargetFor(a.aliveSnakeCount() + len(a.spawnQueue))
+	a.updateArenaRadius(1.0 / float64(cfg.TickRate))
+	if math.Abs(a.arenaRadius-want) > 1e-9 {
+		t.Fatalf("radius with queued wave = %v, want %v", a.arenaRadius, want)
+	}
+	// Once the queue drains the zone is already big enough: no further jump.
+	for len(a.spawnQueue) > 0 {
+		a.step()
+	}
+	if a.arenaRadius > want+1e-9 {
+		t.Fatalf("radius after the wave spawned = %v, want <= %v", a.arenaRadius, want)
+	}
+}
