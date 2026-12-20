@@ -1209,3 +1209,20 @@ func TestInvertExpiryAcceptsPostInversionInputOnBoundaryTick(t *testing.T) {
 		t.Fatalf("target at expiry = %v, want post-inversion input %v", s.TargetAngle, p.InputAngle)
 	}
 }
+
+// S18: the reverse view grows by the body reach, not to the global maximum.
+func TestReverseViewRadiusCoversBodyOnly(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	normal := a.viewRadiusForSnake(s)
+	a.startReverse(s)
+	got := a.viewRadiusForSnake(s)
+	reach := 0.0
+	for _, seg := range s.Segments {
+		reach = math.Max(reach, math.Sqrt(dist2(s.Head, seg)))
+	}
+	if want := math.Min(a.cfg.ViewRadius, normal+reach); got != want || got >= a.cfg.ViewRadius {
+		t.Fatalf("reverse view radius %v, want %v (< %v)", got, want, a.cfg.ViewRadius)
+	}
+}

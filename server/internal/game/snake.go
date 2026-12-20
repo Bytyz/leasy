@@ -72,6 +72,10 @@ type Snake struct {
 	ReverseAngle     float64
 	ReverseStopUntil uint64
 	ReversePending   bool
+	// ReverseReach is the farthest body point from the head when the
+	// reverse started: the client camera travels along the body, so the
+	// view radius grows by this much instead of jumping to the maximum.
+	ReverseReach float64
 	// BoostAccum is a fractional crumb-spawn counter while Boosting.
 	BoostAccum float64
 

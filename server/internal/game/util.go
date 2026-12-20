@@ -291,16 +291,18 @@ func (a *Arena) viewRadiusForSnake(s *Snake) float64 {
 	if s == nil {
 		return a.cfg.ViewRadius
 	}
-	if s.ReversePending {
-		// The client camera travels along the body to the tail during the
-		// reverse animation; keep the widest view meanwhile.
-		return a.cfg.ViewRadius
-	}
 	f := a.cameraFactor(s)
 	if s.viewFactor > 0 && s.viewFactor < f {
 		f = s.viewFactor
 	}
-	return math.Min(a.cfg.ViewRadius, viewHalfDiag/f+viewMargin)
+	r := viewHalfDiag/f + viewMargin
+	if s.ReversePending {
+		// The client camera travels along the body to the old tail during
+		// the reverse animation: every camera position is within
+		// ReverseReach of the head, so this circle covers all of them.
+		r += s.ReverseReach
+	}
+	return math.Min(a.cfg.ViewRadius, r)
 }
 
 // tickFactors caches exponential response factors that depend only on dt.

@@ -42,6 +42,11 @@ func (a *Arena) startReverse(s *Snake) {
 	}
 	s.ReverseFromAngle = s.Angle
 	s.ReverseAngle = newAngle
+	reach2 := 0.0
+	for _, seg := range s.Segments {
+		reach2 = max(reach2, dist2(s.Head, seg))
+	}
+	s.ReverseReach = math.Sqrt(reach2)
 	s.ReverseStopUntil = a.tick + uint64(math.Round(orbReverseFreezeSecs*float64(a.cfg.TickRate)))
 	s.ReversePending = true
 	s.Speed = 0
