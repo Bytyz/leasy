@@ -5,7 +5,8 @@ import (
 )
 
 const (
-	// OrbTypeBomb is a floating bomb orb: touching it with a head explodes it.
+	// OrbTypeBomb is a floating bomb orb: touching it with a head explodes it;
+	// unprotected snakes whose head is inside the blast radius also die.
 	OrbTypeBomb uint8 = iota
 	// OrbTypeSpeed grants +20% of base speed for 10 seconds.
 	OrbTypeSpeed

@@ -243,16 +243,18 @@ func (a *Arena) explodeBomb(hit *Snake) {
 	a.deaths[hit.ID] = 0
 	a.bombVictims[hit.ID] = true
 
-	queryR := blastR + maxBodyRadius + 4
-	items := a.segGrid.query(center.X, center.Y, queryR, a.orbBlastScratch)
-	a.orbBlastScratch = items[:0]
-	for i := range items {
-		e := &items[i]
-		s := a.entrySnake(e)
-		if s == nil || s.removed || a.tick < s.ProtectUntil {
+	// The blast catches unprotected snakes by their heads only: a body
+	// segment inside the blast radius does not kill if the head is outside.
+	for _, s := range a.snakes {
+		if s == nil || s.removed || s.ID == hit.ID || a.tick < s.ProtectUntil {
 			continue
 		}
-		if e.Dist > blastR+a.radiusOf(s) {
+		if _, dead := a.deaths[s.ID]; dead {
+			continue
+		}
+		dx, dy := s.Head.X-center.X, s.Head.Y-center.Y
+		reach := blastR + a.radiusOf(s)
+		if dx*dx+dy*dy > reach*reach {
 			continue
 		}
 		a.deaths[s.ID] = 0

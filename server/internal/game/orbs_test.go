@@ -61,22 +61,32 @@ func TestOrbTargetCountAndSpawning(t *testing.T) {
 	}
 }
 
-func TestBombExplosionKillsNeighbourAndUsesDeathReason(t *testing.T) {
+func TestBombExplosionKillsNeighbourHeadsOnlyAndUsesDeathReason(t *testing.T) {
 	a := NewArena(testConfig(), nil)
-	conn1, conn2, conn3 := &fakeConn{}, &fakeConn{}, &fakeConn{}
+	conn1, conn2, conn3, conn4, conn5 := &fakeConn{}, &fakeConn{}, &fakeConn{}, &fakeConn{}, &fakeConn{}
 	joinPlayer(a, 1, 0, conn1)
 	joinPlayer(a, 2, 0, conn2)
 	joinPlayer(a, 3, 0, conn3)
-	s1, s2, s3 := a.snakes[1], a.snakes[2], a.snakes[3]
+	joinPlayer(a, 4, 0, conn4)
+	joinPlayer(a, 5, 0, conn5)
+	s1, s2, s3, s4, s5 := a.snakes[1], a.snakes[2], a.snakes[3], a.snakes[4], a.snakes[5]
 	a.tick = 100
-	s1.Mass, s2.Mass, s3.Mass = 100, 30, 30
+	s1.Mass, s2.Mass, s3.Mass, s4.Mass, s5.Mass = 100, 30, 30, 30, 30
 	s1.Head, s2.Head, s3.Head = Vec2{X: 0, Y: 0}, Vec2{X: 60, Y: 0}, Vec2{X: 150, Y: 0}
-	for _, s := range []*Snake{s1, s2, s3} {
+	// s4 has its head far outside the blast, but its body crosses the centre:
+	// only heads count for the blast.
+	s4.Head = Vec2{X: 300, Y: 0}
+	s4.Segments = []Vec2{{X: 300, Y: 0}, {X: 40, Y: 0}}
+	// s5 has its head inside the blast but is spawn-protected.
+	s5.Head = Vec2{X: 60, Y: 0}
+	for _, s := range []*Snake{s1, s2, s3, s5} {
 		s.ProtectUntil = 0
 		s.Segments = []Vec2{s.Head}
 	}
+	s4.ProtectUntil = 0
+	s5.ProtectUntil = a.tick + 100
 	a.segGrid.reset()
-	for _, s := range []*Snake{s1, s2, s3} {
+	for _, s := range []*Snake{s1, s2, s3, s4, s5} {
 		a.indexSnake(s)
 	}
 	a.orbs = []*Orb{{ID: 1, Pos: s1.Head, Type: OrbTypeBomb, Alive: true}}
@@ -91,8 +101,20 @@ func TestBombExplosionKillsNeighbourAndUsesDeathReason(t *testing.T) {
 	if a.bombVictims[3] {
 		t.Fatal("distant snake was caught by the blast")
 	}
+	if a.bombVictims[4] {
+		t.Fatal("body-only snake inside the blast radius was killed; only heads count")
+	}
+	if a.bombVictims[5] {
+		t.Fatal("spawn-protected head inside the blast radius was killed")
+	}
 	if a.deaths[1] != 0 || a.deaths[2] != 0 {
 		t.Fatalf("bomb death killers = %d/%d, want 0", a.deaths[1], a.deaths[2])
+	}
+	if _, dead := a.deaths[4]; dead {
+		t.Fatal("body-only snake has a collision death")
+	}
+	if _, dead := a.deaths[5]; dead {
+		t.Fatal("protected snake has a collision death")
 	}
 
 	a.applyDeaths()

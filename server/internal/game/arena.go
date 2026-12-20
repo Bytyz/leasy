@@ -173,7 +173,6 @@ type Arena struct {
 	deathCauses      map[uint32]uint8
 	nextOrbID        uint32
 	orbSegScratch    []segEntry
-	orbBlastScratch  []segEntry
 	bombVictims      map[uint32]bool
 	foodTarget       int
 	maxFood          int
@@ -262,7 +261,6 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		bombVictims:     make(map[uint32]bool, 16),
 		nextOrbID:       1,
 		orbSegScratch:   make([]segEntry, 0, 64),
-		orbBlastScratch: make([]segEntry, 0, 128),
 		foodScratch:     make([]*Food, 0, 1024),
 		segScratch:      make([]segEntry, 0, 512),
 		superObstacles:  make([]superObstacle, 0, 128),
