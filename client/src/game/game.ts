@@ -745,6 +745,8 @@ export class Game {
 
   markRespawning(): void {
     this.dead = false;
+    this.lastRank = -1;
+    this.lastTotal = -1;
     this.predicted = null;
     this.headHistory.clear();
     this.cameraInitialized = false;

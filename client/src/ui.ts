@@ -107,6 +107,9 @@ export class UI {
 
   private ready = false;
   private menuFadeTimer: number | null = null;
+  private rankMilestonesReady = false;
+  private lastRankValue = 0;
+  private top1Announced = false;
   private deathFadeTimer: number | null = null;
   private nameLimitTimer: number | null = null;
   sliderObserver: ResizeObserver | null = null;
@@ -378,6 +381,7 @@ export class UI {
 
   showMenu(message = '', isError = false): void {
     this.inGame = false;
+    this.resetRankMilestones();
     this.stopValueUpdates();
     this.cancelMenuFade();
     this.cancelDeathFade();
@@ -394,6 +398,7 @@ export class UI {
 
   hideMenu(): void {
     this.inGame = true;
+    this.resetRankMilestones();
     // Starting the game with Enter leaves focus in the (still fading) name
     // input; blur it so arrow/boost/emote keys work immediately.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -425,7 +430,38 @@ export class UI {
 
   setRank(rank: number, total: number): void {
     this.pendingRank = { rank, total };
+    this.checkRankMilestones(rank, total);
     this.queueValueUpdate();
+  }
+
+  private resetRankMilestones(): void {
+    this.rankMilestonesReady = false;
+    this.lastRankValue = 0;
+    this.top1Announced = false;
+  }
+
+  private checkRankMilestones(rank: number, total: number): void {
+    if (!this.inGame || rank < 1 || total < 1) {
+      if (!this.inGame) this.resetRankMilestones();
+      return;
+    }
+    if (!this.rankMilestonesReady) {
+      // First rank of a life is the baseline: spawning into the top 10 in a
+      // tiny arena should not fire a milestone toast.
+      this.rankMilestonesReady = true;
+      this.lastRankValue = rank;
+      this.top1Announced = rank === 1;
+      return;
+    }
+    const prev = this.lastRankValue;
+    this.lastRankValue = rank;
+    if (prev > 10 && rank <= 10) {
+      this.showToast(`Top 10! You are #${rank}`, 'rank', 3000);
+    }
+    if (prev > 1 && rank === 1 && !this.top1Announced) {
+      this.top1Announced = true;
+      this.showToast('You are #1!', 'top1', 3000);
+    }
   }
 
   setOrbCount(count: number): void {
@@ -650,6 +686,7 @@ export class UI {
 
   hideDeath(): void {
     this.cancelDeathFade();
+    this.resetRankMilestones();
     if (this.death.classList.contains('hidden')) return;
     void this.death.offsetWidth;
     this.death.classList.add('closing');
@@ -672,18 +709,27 @@ export class UI {
     this.showToast(`Killed ${victimName}`, 'kill', 2800);
   }
 
-  private showToast(message: string, kind: '' | 'info' | 'kill', duration: number): void {
-    // Kill notices stack so kills from different ticks stay visible together.
-    // Generic messages replace the previous non-kill toast.
-    if (kind !== 'kill') {
+  private showToast(
+    message: string,
+    kind: '' | 'info' | 'kill' | 'rank' | 'top1',
+    duration: number,
+  ): void {
+    // Kill and rank notices stack so events stay visible together. Generic
+    // messages replace the previous non-stacked toast.
+    const stacked = kind === 'kill' || kind === 'rank' || kind === 'top1';
+    if (!stacked) {
       for (const el of Array.from(this.toastsEl.children)) {
-        if (!el.classList.contains('kill')) el.remove();
+        if (!el.classList.contains('kill') && !el.classList.contains('rank') && !el.classList.contains('top1')) {
+          el.remove();
+        }
       }
     }
     const el = document.createElement('div');
     el.className = 'toast';
     if (kind === 'info') el.classList.add('info');
     if (kind === 'kill') el.classList.add('kill');
+    if (kind === 'rank') el.classList.add('rank');
+    if (kind === 'top1') el.classList.add('top1');
     el.textContent = message;
     this.toastsEl.appendChild(el);
     while (this.toastsEl.children.length > 5) {

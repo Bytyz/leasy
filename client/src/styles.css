@@ -1295,6 +1295,22 @@ h1 span {
   box-shadow: 0 8px 28px rgba(255, 180, 70, 0.18);
 }
 
+.toast.rank {
+  background: rgba(8, 24, 20, 0.94);
+  border-color: rgba(92, 226, 178, 0.55);
+  color: #d8fff2;
+  font-weight: 700;
+  box-shadow: 0 8px 28px rgba(92, 226, 178, 0.18);
+}
+
+.toast.top1 {
+  background: rgba(42, 25, 6, 0.96);
+  border-color: rgba(255, 209, 102, 0.85);
+  color: #fff1c9;
+  font-weight: 800;
+  box-shadow: 0 8px 30px rgba(255, 180, 70, 0.32);
+}
+
 .toasts {
   position: fixed;
   left: 50%;
