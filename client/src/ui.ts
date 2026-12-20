@@ -686,7 +686,7 @@ export class UI {
           ? 'Blown up by a bomb'
           : killerName
             ? headOn
-              ? `You crashed head-on into ${killerName}`
+              ? `Hit head to head with ${killerName}`
               : `You crashed into ${killerName}`
             : 'You crashed into the zone';
     this.deathKicker.textContent = deathKicker;
