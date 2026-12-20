@@ -2,34 +2,19 @@ import './styles.css';
 import { AudioManager } from './game/audio';
 import { startMenuBonusArena } from './menu-bonuses';
 import { Game } from './game/game';
-import { arrowDirection, arrowStartInput } from './game/steering';
+import { arrowDirection, arrowStartInput, inputForHeading } from './game/steering';
 import { GameClient, OUTDATED_MESSAGE } from './net/client';
+import { OrbType } from './net/constants';
 import type { Welcome } from './net/protocol';
-import {
-  FALLBACK_SERVERS,
-  fetchServerDirectory,
-  probeServerPing,
-  serverApiUrl,
-  type GameServer,
-} from './servers';
-import { UI, type ProfileStats, type RecordEntry } from './ui';
+import { ServerSelect, readStored, writeStored } from './server-select';
+import { UI } from './ui';
 
 const gameRoot = document.getElementById('game-root')!;
 const minimap = document.getElementById('minimap') as HTMLCanvasElement;
-const LEGACY_PROFILE_TOKEN_KEY = 'leasy.profileToken';
-const LEGACY_PROFILE_STATS_KEY = 'leasy.profileStats';
-const PROFILE_TOKEN_PREFIX = 'leasy.profileToken';
-const PROFILE_STATS_PREFIX = 'leasy.profileStats';
-const SERVER_ID_KEY = 'leasy.serverId';
-const PING_INTERVAL_MS = 4000;
 
 let ui: UI;
+let serverSelect: ServerSelect;
 let client: GameClient | null = null;
-let servers: GameServer[] = [];
-let selectedServerId = '';
-let pingInFlight = false;
-let pingTimer: number | null = null;
-const serverStatus = new Map<string, number | null>();
 let connecting = false;
 let pointerAngle = 0;
 let mouseBoost = false;
@@ -41,7 +26,6 @@ let steerLeft = false;
 let steerRight = false;
 let steerFrame = 0;
 let steerLast = 0;
-let profileStats: ProfileStats = { bestScore: 0, games: 0, kills: 0 };
 let deathUiTimer: number | null = null;
 // Last identity used to play, for automatic reconnects after a dropped socket
 // (Cloudflare restarts, network blips). The server keeps the snake alive for a
@@ -106,180 +90,23 @@ function exitGameFullscreen(): void {
 function showMenuScreen(message = '', isError = false): void {
   exitGameFullscreen();
   ui.showMenu(message, isError);
-  if (servers.length > 0) void probeServerPings();
-}
-
-function readStored(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeStored(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // private mode: profile still works for the current tab
-  }
-}
-
-function profileTokenKey(serverId: string): string {
-  return `${PROFILE_TOKEN_PREFIX}.${serverId}`;
-}
-
-function profileStatsKey(serverId: string): string {
-  return `${PROFILE_STATS_PREFIX}.${serverId}`;
-}
-
-function serverById(serverId: string): GameServer | undefined {
-  return servers.find((server) => server.id === serverId);
-}
-
-function currentServer(): GameServer {
-  return serverById(selectedServerId) ?? servers[0] ?? FALLBACK_SERVERS[0];
-}
-
-function serverUrl(server: GameServer, path: string): string {
-  return serverApiUrl(server, path, location.origin, import.meta.env.DEV);
-}
-
-function migrateLegacyProfile(defaultServerId: string): void {
-  const token = readStored(LEGACY_PROFILE_TOKEN_KEY);
-  if (token && !readStored(profileTokenKey(defaultServerId))) {
-    writeStored(profileTokenKey(defaultServerId), token);
-  }
-  const stats = readStored(LEGACY_PROFILE_STATS_KEY);
-  if (stats && !readStored(profileStatsKey(defaultServerId))) {
-    writeStored(profileStatsKey(defaultServerId), stats);
-  }
-}
-
-function loadStoredStats(serverId = selectedServerId): ProfileStats {
-  try {
-    const raw = readStored(profileStatsKey(serverId));
-    if (!raw) return { bestScore: 0, games: 0, kills: 0 };
-    const parsed = JSON.parse(raw) as Partial<ProfileStats>;
-    return {
-      bestScore: Math.max(0, Number(parsed.bestScore) || 0),
-      games: Math.max(0, Number(parsed.games) || 0),
-      kills: Math.max(0, Number(parsed.kills) || 0),
-    };
-  } catch {
-    return { bestScore: 0, games: 0, kills: 0 };
-  }
+  void serverSelect?.probePings(true);
 }
 
 function saveProfile(clientRef: GameClient | null): void {
   if (!clientRef) return;
-  const serverId = clientRef.serverId || selectedServerId;
+  const serverId = clientRef.serverId || serverSelect.selectedId;
   if (!serverId) return;
-  if (clientRef.profileToken) writeStored(profileTokenKey(serverId), clientRef.profileToken);
-  const stats = { ...clientRef.profile };
-  writeStored(profileStatsKey(serverId), JSON.stringify(stats));
-  if (serverId === selectedServerId) {
-    profileStats = stats;
-    ui.setProfileStats(profileStats);
-  }
+  serverSelect.saveToken(serverId, clientRef.profileToken);
+  serverSelect.setStats(serverId, { ...clientRef.profile });
 }
 
-async function refreshProfile(serverId = selectedServerId): Promise<void> {
-  const server = serverById(serverId);
-  if (!server) return;
-  const token = readStored(profileTokenKey(serverId));
-  if (!token) {
-    if (serverId === selectedServerId) {
-      profileStats = { bestScore: 0, games: 0, kills: 0 };
-      writeStored(profileStatsKey(serverId), JSON.stringify(profileStats));
-      ui.setProfileStats(profileStats);
-    }
-    return;
-  }
-  try {
-    const response = await fetch(serverUrl(server, '/api/profile'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ profileToken: token }),
-      cache: 'no-store',
-    });
-    if (!response.ok) return;
-    const data = (await response.json()) as { profile?: Partial<ProfileStats> };
-    if (!data.profile || readStored(profileTokenKey(serverId)) !== token) return;
-    const stats = {
-      bestScore: Math.max(0, Number(data.profile.bestScore) || 0),
-      games: Math.max(0, Number(data.profile.games) || 0),
-      kills: Math.max(0, Number(data.profile.kills) || 0),
-    };
-    writeStored(profileStatsKey(serverId), JSON.stringify(stats));
-    if (serverId === selectedServerId) {
-      profileStats = stats;
-      ui.setProfileStats(profileStats);
-    }
-  } catch {
-    // profile refresh is non-critical
-  }
+function loadRecords(): void {
+  void serverSelect.loadRecords();
 }
 
-async function loadRecords(serverId = selectedServerId): Promise<void> {
-  const server = serverById(serverId);
-  if (!server) return;
-  try {
-    const response = await fetch(serverUrl(server, '/api/records'), { cache: 'no-store' });
-    if (!response.ok) return;
-    const data = (await response.json()) as { records?: RecordEntry[] };
-    if (serverId !== selectedServerId) return;
-    ui.setRecords(data.records ?? []);
-  } catch {
-    // records are non-critical
-  }
-}
-
-async function probeServerPings(): Promise<void> {
-  if (pingInFlight || document.hidden || servers.length === 0) return;
-  pingInFlight = true;
-  try {
-    const snapshot = servers.slice();
-    const results = await Promise.all(
-      snapshot.map(async (server) => ({
-        id: server.id,
-        ms: await probeServerPing(server, location.origin, import.meta.env.DEV),
-      })),
-    );
-    for (const { id, ms } of results) {
-      if (!serverById(id)) continue;
-      serverStatus.set(id, ms);
-      ui?.setServerPing(id, ms);
-    }
-    // Never leave the menu pointing at an offline map when another is up.
-    if (!client && !ui?.isInGame && serverStatus.get(selectedServerId) === null) {
-      const fallback = servers.find((server) => typeof serverStatus.get(server.id) === 'number');
-      if (fallback && fallback.id !== selectedServerId) selectServer(fallback.id);
-    }
-  } finally {
-    pingInFlight = false;
-  }
-}
-
-function startPingLoop(): void {
-  if (pingTimer !== null) return;
-  void probeServerPings();
-  pingTimer = window.setInterval(() => {
-    void probeServerPings();
-  }, PING_INTERVAL_MS);
-}
-
-function selectServer(serverId: string): void {
-  if (serverId === selectedServerId || !serverById(serverId)) return;
-  selectedServerId = serverId;
-  writeStored(SERVER_ID_KEY, serverId);
-  profileStats = loadStoredStats(serverId);
-  ui.setSelectedServer(serverId);
-  ui.setProfileStats(profileStats);
-  ui.setRecords([]);
-  void refreshProfile(serverId);
-  void loadRecords(serverId);
-  void probeServerPings();
+function refreshProfile(serverId?: string): void {
+  void serverSelect.refreshProfile(serverId);
 }
 
 const audio = new AudioManager();
@@ -293,7 +120,7 @@ const game = new Game(gameRoot, minimap, {
   onControlInvert() {
     // The server re-anchors its stored input the same way at both ends of
     // the inversion, so the snake keeps its course until the next input.
-    pointerAngle = normalizeAngle(Math.PI - pointerAngle);
+    pointerAngle = inputForHeading(pointerAngle, true);
     applyControl();
   },
 });
@@ -334,6 +161,11 @@ function resetInputState(): void {
 }
 
 const KEYBOARD_TURN_RATE = 2.944; // radians per second (two 20% reductions)
+
+// Pickup sounds. Positive: speed, reverse, invisibility, zoom, magnet, cake.
+// Negative: slow, poop, anti-zoom, control inversion.
+const POSITIVE_ORBS = new Set<number>([OrbType.speed, OrbType.reverse, OrbType.invis, OrbType.zoom, OrbType.magnet, OrbType.cake]);
+const NEGATIVE_ORBS = new Set<number>([OrbType.slow, OrbType.poop, OrbType.antiZoom, OrbType.invert]);
 
 // Digits 1..9 then 0 map to reaction ids 0..9.
 const EMOTE_KEYS: Record<string, number> = {
@@ -439,20 +271,19 @@ function makeClient(): GameClient {
       audio.setBoosting(false);
       audio.death();
       ui.flashDamage();
-      const activeServerId = self.serverId || selectedServerId;
-      profileStats = {
+      const activeServerId = self.serverId || serverSelect.selectedId;
+      const before = serverSelect.loadStoredStats(activeServerId);
+      serverSelect.setStats(activeServerId, {
         bestScore: death.bestScore,
-        games: profileStats.games + 1,
-        kills: profileStats.kills,
-      };
-      writeStored(profileStatsKey(activeServerId), JSON.stringify(profileStats));
-      if (activeServerId === selectedServerId) ui.setProfileStats(profileStats);
-      void refreshProfile(activeServerId);
+        games: before.games + 1,
+        kills: before.kills,
+      });
+      refreshProfile(activeServerId);
       ui.setFinalScore(death.score);
       deathUiTimer = window.setTimeout(() => {
         deathUiTimer = null;
         ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName, death.rank, death.deathCause);
-        void refreshProfile(activeServerId);
+        refreshProfile(activeServerId);
       }, 720);
     },
     onRemoteDeath(id) {
@@ -472,17 +303,11 @@ function makeClient(): GameClient {
     },
     onOrbPickup(pickup) {
       game.noteOrbPickup(pickup.orbType);
-      if (pickup.orbType === 7) ui?.orbSizeNotice(true, pickup.scoreDelta);
-      else if (pickup.orbType === 8) ui?.orbSizeNotice(false, pickup.scoreDelta);
-      // Positive: speed, reverse, invisibility, zoom, magnet, cake.
-      // Negative: slow, poop, anti-zoom, control inversion.
+      if (pickup.orbType === OrbType.cake) ui?.orbSizeNotice(true, pickup.scoreDelta);
+      else if (pickup.orbType === OrbType.poop) ui?.orbSizeNotice(false, pickup.scoreDelta);
       // Bombs already play the explosion sound.
-      if (pickup.orbType === 1 || pickup.orbType === 3 || pickup.orbType === 4 ||
-          pickup.orbType === 5 || pickup.orbType === 6 || pickup.orbType === 7) {
-        audio.positiveBonus();
-      } else if (pickup.orbType === 2 || pickup.orbType === 8 || pickup.orbType === 9 || pickup.orbType === 10) {
-        audio.negativeBonus();
-      }
+      if (POSITIVE_ORBS.has(pickup.orbType)) audio.positiveBonus();
+      else if (NEGATIVE_ORBS.has(pickup.orbType)) audio.negativeBonus();
     },
     onKillNotice(victimName) {
       ui?.killNotice(victimName);
@@ -500,8 +325,8 @@ function makeClient(): GameClient {
       audio.stopMusic();
       game.markDead();
       showMenuScreen(message, true);
-      void loadRecords();
-      void refreshProfile();
+      loadRecords();
+      refreshProfile();
     },
     onClose(reason, retryable) {
       if (client !== self) return;
@@ -518,8 +343,8 @@ function makeClient(): GameClient {
       game.markDead();
       audio.stopMusic();
       showMenuScreen(reason || 'Connection lost', true);
-      void loadRecords();
-      void refreshProfile();
+      loadRecords();
+      refreshProfile();
     },
   });
   return self;
@@ -539,7 +364,7 @@ function scheduleReconnect(): void {
 
 async function reconnect(playState: { serverId: string; name: string; skin: number }): Promise<void> {
   if (connecting) return;
-  const server = serverById(playState.serverId);
+  const server = serverSelect.byId(playState.serverId);
   if (!server) {
     showMenuScreen('Server is no longer available', true);
     return;
@@ -548,12 +373,7 @@ async function reconnect(playState: { serverId: string; name: string; skin: numb
   const next = makeClient();
   client = next;
   try {
-    await next.connect(
-      server,
-      playState.name,
-      playState.skin,
-      readStored(profileTokenKey(playState.serverId)) ?? '',
-    );
+    await next.connect(server, playState.name, playState.skin, serverSelect.token(playState.serverId));
     saveProfile(next);
     reconnectAttempt = 0;
   } catch (error) {
@@ -569,14 +389,14 @@ async function reconnect(playState: { serverId: string; name: string; skin: numb
     game.markDead();
     audio.stopMusic();
     showMenuScreen(message, true);
-    void loadRecords();
-    void refreshProfile();
+    loadRecords();
+    refreshProfile();
   }
 }
 
 async function play(name: string, skin: number): Promise<void> {
   if (connecting) return;
-  const server = currentServer();
+  const server = serverSelect.current();
   enterGameFullscreen();
   lastPlay = { serverId: server.id, name, skin };
   reconnectAttempt = 0;
@@ -592,7 +412,7 @@ async function play(name: string, skin: number): Promise<void> {
   const next = makeClient();
   client = next;
   try {
-    await next.connect(server, name, skin, readStored(profileTokenKey(server.id)) ?? '');
+    await next.connect(server, name, skin, serverSelect.token(server.id));
     saveProfile(next);
   } catch (error) {
     if (client === next) client = null;
@@ -635,8 +455,8 @@ function exitToMenu(): void {
   connecting = false;
   game.markDead();
   showMenuScreen();
-  void loadRecords();
-  void refreshProfile();
+  loadRecords();
+  refreshProfile();
 }
 
 function isTextInput(target: EventTarget | null): boolean {
@@ -844,31 +664,25 @@ async function boot(): Promise<void> {
       ui.setMusicEnabled(enabled);
       if (audio.sfxEnabled) audio.click();
     },
-    onSelectServer: selectServer,
+    onSelectServer: (serverId) => serverSelect.select(serverId),
     onOpenServers: () => {
-      void probeServerPings();
+      void serverSelect.probePings(true);
     },
   });
+  serverSelect = new ServerSelect(ui, () => client !== null);
   ui.setSfxEnabled(audio.sfxEnabled);
   ui.setMusicEnabled(audio.musicEnabled);
 
-  const directory = await fetchServerDirectory();
-  servers = directory.servers;
-  const storedServerId = readStored(SERVER_ID_KEY);
-  selectedServerId =
-    storedServerId && servers.some((server) => server.id === storedServerId)
-      ? storedServerId
-      : directory.defaultId;
-  migrateLegacyProfile(directory.defaultId);
-  ui.setServers(servers, selectedServerId);
-  profileStats = loadStoredStats(selectedServerId);
-  ui.setProfileStats(profileStats);
-  void loadRecords(selectedServerId);
-  void refreshProfile(selectedServerId);
-  startPingLoop();
+  // servers.json and the renderer start together (R19): the menu needs
+  // both, and neither waits for the other.
+  const directory = ServerSelect.fetchDirectory();
+  const rendererReady = game.init();
+  // A WebGL failure is handled below; mark it handled while servers.json loads.
+  rendererReady.catch(() => {});
+  serverSelect.init(await directory);
 
   try {
-    await game.init();
+    await rendererReady;
     ui.setReady(true);
     showMenuScreen();
     if (import.meta.env.DEV) {

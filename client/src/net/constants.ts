@@ -32,6 +32,31 @@ export const CAMERA_ZOOM_RATE = 3;
 /** minFoodColorLuma (skin_colors.go): darker corpse colours are brightened. */
 export const MIN_FOOD_COLOR_LUMA = 70;
 
+/** Orb type codes (orbType* in orbs.go); the u8 type of OrbState/OrbPickup. */
+export const OrbType = {
+  bomb: 0,
+  speed: 1,
+  slow: 2,
+  reverse: 3,
+  invis: 4,
+  zoom: 5,
+  magnet: 6,
+  cake: 7,
+  poop: 8,
+  antiZoom: 9,
+  invert: 10,
+} as const;
+
+/** Bonus durations in seconds (orb*Seconds in orbs.go). */
+export const ORB_SPEED_SECONDS = 10;
+export const ORB_INVIS_SECONDS = 10;
+export const ORB_ZOOM_SECONDS = 10;
+export const ORB_MAGNET_SECONDS = 10;
+export const ORB_ANTI_ZOOM_SECONDS = 10;
+export const ORB_INVERT_SECONDS = 10;
+/** orbReverseFreeze: the reversed snake stands still this long. */
+export const ORB_REVERSE_FREEZE_SECONDS = 1;
+
 /** radiusForMass (util.go). */
 export function snakeRadius(radiusBase: number, radiusScale: number, mass: number): number {
   return Math.min(MAX_SNAKE_RADIUS, radiusBase + radiusScale * Math.sqrt(Math.max(0, mass)));

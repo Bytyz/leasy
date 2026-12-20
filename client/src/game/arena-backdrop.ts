@@ -13,7 +13,10 @@ export function radarSweepAngle(now: number): number {
 export class ArenaBackdrop {
   /** Depth bands and resize ticks, below everything else. */
   readonly background = new Graphics();
-  /** Radar linework and sweep, clipped to the full map extent. */
+  /**
+   * Radar linework and sweep. Both are drawn within the radar radius, so no
+   * mask is needed (a mask would cost a stencil push/pop every frame, R20).
+   */
   readonly decor = new Container();
   /** Semi-transparent red tint outside the playable zone (radar shows through). */
   readonly hazard = new Graphics();
@@ -21,13 +24,11 @@ export class ArenaBackdrop {
   readonly border = new Graphics();
   private readonly radar = new Graphics();
   private readonly sweep = new Graphics();
-  private readonly radarMask = new Graphics();
   private radarRadius = 0;
   private drawnRadius = 8000;
 
   constructor() {
-    this.decor.addChild(this.radar, this.sweep, this.radarMask);
-    this.decor.mask = this.radarMask;
+    this.decor.addChild(this.radar, this.sweep);
   }
 
   /** Full redraw for a new arena (Welcome). */
@@ -55,13 +56,14 @@ export class ArenaBackdrop {
 
   private drawBackground(radius: number, arenaRadius: number | undefined): void {
     this.background.clear();
-    if (this.radarRadius !== arenaRadius) {
-      this.radarRadius = arenaRadius ?? radius;
-      this.buildRadar(this.radarRadius);
+    const radarRadius = arenaRadius ?? radius;
+    if (this.radarRadius !== radarRadius) {
+      this.radarRadius = radarRadius;
+      this.buildRadar(radarRadius);
     }
     // Base depth bands are cheap to redraw; the radar linework itself is
-    // static for the full arena radius and only its circular mask/resize
-    // ticks follow the dynamic playable circle.
+    // static for the full arena radius and only the resize ticks follow the
+    // dynamic playable circle.
     const g = this.background;
     g.circle(0, 0, radius).fill({ color: 0x05131d, alpha: 0.85 });
     g.circle(0, 0, radius * 0.7).fill({ color: 0x081d29, alpha: 0.45 });
@@ -78,7 +80,6 @@ export class ArenaBackdrop {
 
     // Keep the radar map visible beyond the playable-zone border; the red
     // hazard tint is drawn as an annulus on top of it, below the snakes.
-    this.radarMask.clear().circle(0, 0, this.radarRadius).fill(0xffffff);
     this.hazard.clear();
     if (this.radarRadius > radius) {
       this.hazard

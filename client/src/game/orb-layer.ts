@@ -1,5 +1,5 @@
 import { Container, Sprite, Texture } from 'pixi.js';
-import { ORB_RADIUS } from '../net/constants.ts';
+import { ORB_RADIUS, OrbType } from '../net/constants.ts';
 import type { OrbState } from '../net/protocol';
 import { createOrbGlowTexture, createOrbTexture, ORB_TYPE_COUNT } from './textures';
 import { seed01 } from './util';
@@ -14,8 +14,6 @@ const ORB_SCALE = ORB_RADIUS / 64;
 const ORB_WOBBLE_RADIANS = (15 * Math.PI) / 180;
 // Reverse and magnet orbs also spin continuously around their own center.
 const ORB_SPIN_SPEED = 1.8; // rad/s
-const ORB_TYPE_REVERSE = 3;
-const ORB_TYPE_MAGNET = 6;
 // Orbs move up to 300 units/s while snapshots arrive at 10 Hz. Render them at
 // the extrapolated current server position (using the velocity sent in the
 // snapshot) so visual contact with the head matches the server's edge-to-edge
@@ -135,7 +133,7 @@ export class OrbLayer {
         if (visual.type !== orb.type && texture) {
           visual.type = orb.type;
           visual.sprite.texture = texture;
-          if (orb.type === 0 && visual.glow) {
+          if (orb.type === OrbType.bomb && visual.glow) {
             visual.glow.destroy();
             visual.glow = null;
           } else if (orb.type !== 0 && !visual.glow) {
@@ -188,17 +186,17 @@ export class OrbLayer {
       }
       visual.x = x;
       visual.y = y;
-      const isBomb = visual.type === 0;
+      const isBomb = visual.type === OrbType.bomb;
       // Bomb: sharp red blink so the emoji itself stands out while flying.
       const wave = isBomb ? 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.3 + visual.phase) : 0;
       const flash = wave * wave;
       // Every emoji gently pulses and rocks side to side.
       const pulse = 1 + 0.06 * Math.sin(t * 4.1 + visual.phase) + (isBomb ? 0.12 * flash : 0);
       const wobble = Math.sin(t * 3.2 + visual.phase * 1.3) * ORB_WOBBLE_RADIANS;
-      const spins = visual.type === ORB_TYPE_REVERSE || visual.type === ORB_TYPE_MAGNET;
+      const spins = visual.type === OrbType.reverse || visual.type === OrbType.magnet;
       let rotation = wobble;
       if (spins) {
-        const dir = visual.type === ORB_TYPE_REVERSE ? -1 : 1;
+        const dir = visual.type === OrbType.reverse ? -1 : 1;
         rotation += dir * t * ORB_SPIN_SPEED + visual.phase;
       }
       visual.sprite.position.set(x, y);

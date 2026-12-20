@@ -6,8 +6,10 @@
 // class makes the death/respawn/reconnect transitions testable without Pixi or
 // the DOM.
 
-// Must match orbInvertSeconds in server/internal/game/orbs.go.
-export const ORB_INVERT_SECONDS = 10;
+import { ORB_INVERT_SECONDS } from '../net/constants.ts';
+
+// Checked against orbInvertSeconds by tests/constants.test.ts.
+export { ORB_INVERT_SECONDS };
 
 export class ControlInversion {
   private until = 0;

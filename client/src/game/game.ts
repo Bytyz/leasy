@@ -11,7 +11,7 @@ import { FxLayer } from './fx-layer';
 import { HeadHistory } from './head-history';
 import { Minimap } from './minimap';
 import { OrbLayer } from './orb-layer';
-import { CAMERA_ZOOM_RATE, MAX_SNAKE_RADIUS, VIEW_HALF_DIAG } from '../net/constants.ts';
+import { CAMERA_ZOOM_RATE, MAX_SNAKE_RADIUS, OrbType, VIEW_HALF_DIAG } from '../net/constants.ts';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
 import { isRemoteListed, RemoteSnake, shouldForgetRemote, SnapshotClock } from './remote';
 import { createEyeTexture, SnakeRibbon } from './ribbon';
@@ -110,7 +110,6 @@ interface ReverseAnim {
   angle: number;
 }
 
-const ORB_TYPE_INVERT = 10;
 // On-screen size of the active-inversion icon above the head (the emoji glyph
 // occupies roughly half of the orb texture canvas).
 const INVERT_ICON_SCREEN_PX = 52;
@@ -180,7 +179,8 @@ export class Game {
   private stopSnapshotCooldown = 0;
   private stopSnapshotAt = 0;
   private stopGateUntil = 0;
-  private lastStopState = '';
+  /** Last reported stop state: 0 ready, +n stopped, -n cooldown (n = tenths + 1). */
+  private lastStopState = NaN;
   private speedBonusFactor = 1;
   private bonusKind: 'speed' | 'slow' | null = null;
   private bonusUntil = 0;
@@ -295,7 +295,7 @@ export class Game {
   }
 
   private createInvertIcon(): Sprite {
-    const texture = this.orbs.texture(ORB_TYPE_INVERT);
+    const texture = this.orbs.texture(OrbType.invert);
     const sprite = new Sprite(texture);
     sprite.anchor.set(0.5, 0.5);
     sprite.visible = false;
@@ -400,7 +400,7 @@ export class Game {
     this.stopSnapshotCooldown = 0;
     this.stopSnapshotAt = performance.now();
     this.stopGateUntil = 0;
-    this.lastStopState = '';
+    this.lastStopState = NaN;
     this.speedBonusFactor = 1;
     this.bonusKind = null;
     this.bonusUntil = 0;
@@ -758,7 +758,7 @@ export class Game {
     this.stopSnapshotCooldown = 0;
     this.stopSnapshotAt = performance.now();
     this.stopGateUntil = 0;
-    this.lastStopState = '';
+    this.lastStopState = NaN;
     this.speedBonusFactor = 1;
     this.bonusKind = null;
     this.bonusUntil = 0;
@@ -793,12 +793,9 @@ export class Game {
   }
 
   private emitStopState(): void {
-    const key =
-      this.stopRemaining > 0.05
-        ? `s${this.stopCooldownRemaining.toFixed(1)}`
-        : this.stopCooldownRemaining > 0.05
-          ? `c${this.stopCooldownRemaining.toFixed(1)}`
-          : 'ready';
+    // Integer tenths instead of a toFixed string per frame (R24).
+    const tenths = Math.round(this.stopCooldownRemaining * 10) + 1;
+    const key = this.stopRemaining > 0.05 ? tenths : this.stopCooldownRemaining > 0.05 ? -tenths : 0;
     if (key === this.lastStopState) return;
     this.lastStopState = key;
     this.callbacks.onStopState(this.stopRemaining, this.stopCooldownRemaining);
@@ -859,7 +856,7 @@ export class Game {
    * the next snapshot, so the pointer re-anchor reaches the server sooner.
    */
   noteOrbPickup(orbType: number): void {
-    if (orbType !== ORB_TYPE_INVERT) return;
+    if (orbType !== OrbType.invert) return;
     this.inversion.pickup(performance.now(), this.roundTripMs);
   }
 

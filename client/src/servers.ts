@@ -88,7 +88,9 @@ export async function fetchServerDirectory(
   fetchImpl: typeof fetch = fetch,
 ): Promise<ServerDirectory> {
   try {
-    const response = await fetchImpl('/servers.json', { cache: 'no-store' });
+    // Caddy serves servers.json with a short max-age (N12); a normal fetch
+    // lets the browser revalidate instead of always downloading it.
+    const response = await fetchImpl('/servers.json');
     if (!response.ok) throw new Error(`servers.json: ${response.status}`);
     return parseServerDirectory(await response.json());
   } catch {

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as shared from '../src/net/constants.ts';
 import { SKINS } from '../src/game/config.ts';
+import { DeathCause } from '../src/net/protocol.ts';
 
 interface Sample {
   in: number;
@@ -31,6 +32,9 @@ interface SharedConstants {
   snakeRadius: Sample[];
   foodRadius: Sample[];
   skins: { color: number; accent?: number }[];
+  orbDurations: Record<string, number>;
+  orbTypes: Record<string, number>;
+  deathCauses: Record<string, number>;
 }
 
 const server = JSON.parse(
@@ -89,5 +93,25 @@ test('skin palette matches the server', () => {
   assert.deepEqual(
     SKINS.map((s) => ({ color: s.color, accent: s.accent ?? 0 })),
     server.skins.map((s) => ({ color: s.color, accent: s.accent ?? 0 })),
+  );
+});
+
+test('orb types, bonus durations and death causes match the server', () => {
+  assert.deepEqual({ ...shared.OrbType }, server.orbTypes);
+  assert.deepEqual(
+    {
+      antiZoom: shared.ORB_ANTI_ZOOM_SECONDS,
+      invert: shared.ORB_INVERT_SECONDS,
+      invis: shared.ORB_INVIS_SECONDS,
+      magnet: shared.ORB_MAGNET_SECONDS,
+      reverseFreeze: shared.ORB_REVERSE_FREEZE_SECONDS,
+      speed: shared.ORB_SPEED_SECONDS,
+      zoom: shared.ORB_ZOOM_SECONDS,
+    },
+    server.orbDurations,
+  );
+  assert.deepEqual(
+    { none: DeathCause.None, headOnSmaller: DeathCause.HeadOnSmaller, headOnEqual: DeathCause.HeadOnEqual },
+    server.deathCauses,
   );
 });

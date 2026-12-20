@@ -1,6 +1,9 @@
 import { SKINS, cssColor, skinIndexAt } from './game/config';
-import type { LeaderboardEntry } from './net/protocol';
+import { DeathCause, type LeaderboardEntry } from './net/protocol';
+import { RankMilestones } from './rank-milestones';
+import { ServerPopover } from './server-popover';
 import type { GameServer } from './servers';
+import { Toasts, type ToastKind } from './toasts';
 
 // All in-game HUD values refresh together once every second.
 const UI_VALUE_REFRESH_MS = 1000;
@@ -10,16 +13,6 @@ const UI_INITIAL_VALUE_WINDOW_MS = 600;
 const OVERLAY_FADE_OUT_MS = 420;
 const CARD_FADE_OUT_MS = 360;
 const NAME_MAX_LENGTH = 16;
-
-function serverPingText(ms: number | null | undefined): string {
-  if (ms === undefined) return '- ms';
-  if (ms === null) return 'offline';
-  return `${Math.round(ms)} ms`;
-}
-
-function serverPingBad(ms: number | null | undefined): boolean {
-  return ms === null || (typeof ms === 'number' && ms > 150);
-}
 
 export interface UIHandlers {
   onPlay(name: string, skin: number): void;
@@ -70,6 +63,8 @@ function storageSet(key: string, value: string): void {
 
 export class UI {
   private handlers: UIHandlers;
+  private serverPopover: ServerPopover;
+  private rankMilestones = new RankMilestones();
   private menu = byId<HTMLDivElement>('menu');
   private hud = byId<HTMLDivElement>('hud');
   private death = byId<HTMLDivElement>('death');
@@ -83,14 +78,6 @@ export class UI {
   private deathMenuButton = byId<HTMLButtonElement>('death-menu');
   private menuStatus = byId<HTMLDivElement>('menu-status');
   private menuLogo = byId<HTMLHeadingElement>('menu-logo');
-  private serverButton = byId<HTMLButtonElement>('server-button');
-  private serverPingEl = byId<HTMLSpanElement>('server-ping');
-  private serverPopover = byId<HTMLDivElement>('server-popover');
-  private serverList = byId<HTMLDivElement>('server-list');
-  private servers: GameServer[] = [];
-  private selectedServerId = '';
-  private serverPings = new Map<string, number | null>();
-  private serverPopoverOpen = false;
   private scoreEl = byId<HTMLDivElement>('score');
   private rankEl = byId<HTMLDivElement>('rank');
   private orbCountEl = byId<HTMLDivElement>('orb-count');
@@ -103,7 +90,7 @@ export class UI {
   private deathReason = byId<HTMLDivElement>('death-reason');
   private deathRank = byId<HTMLDivElement>('death-rank');
   private deathRecord = byId<HTMLDivElement>('death-record');
-  private toastsEl = byId<HTMLDivElement>('toasts');
+  private toasts = new Toasts(byId<HTMLDivElement>('toasts'));
   private damageEl = byId<HTMLDivElement>('damage');
   private boostButton = byId<HTMLButtonElement>('boost-btn');
   private stopIndicator = byId<HTMLDivElement>('stop-indicator');
@@ -129,9 +116,6 @@ export class UI {
 
   private ready = false;
   private menuFadeTimer: number | null = null;
-  private rankMilestonesReady = false;
-  private lastRankValue = 0;
-  private top1Announced = false;
   private deathFadeTimer: number | null = null;
   private nameLimitTimer: number | null = null;
   sliderObserver: ResizeObserver | null = null;
@@ -141,6 +125,10 @@ export class UI {
 
   constructor(handlers: UIHandlers) {
     this.handlers = handlers;
+    this.serverPopover = new ServerPopover({
+      onSelect: (serverId) => handlers.onSelectServer(serverId),
+      onOpen: () => handlers.onOpenServers(),
+    });
     const storedName = storageGet('leasy.name');
     // Old auto-filled defaults are not user input: fall back to the new
     // default nickname (leasy.fun) when the field is left empty.
@@ -161,27 +149,6 @@ export class UI {
         event.preventDefault();
         window.location.reload();
       }
-    });
-    this.serverButton.addEventListener('click', (event) => {
-      event.stopPropagation();
-      const next = !this.serverPopoverOpen;
-      this.setServerPopoverOpen(next);
-      if (next) this.handlers.onOpenServers();
-    });
-    document.addEventListener('pointerdown', (event) => {
-      if (!this.serverPopoverOpen) return;
-      const target = event.target;
-      if (target instanceof Node && (this.serverPopover.contains(target) || this.serverButton.contains(target))) return;
-      this.setServerPopoverOpen(false);
-    });
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && this.serverPopoverOpen) {
-        this.setServerPopoverOpen(false);
-        this.serverButton.focus();
-      }
-    });
-    window.addEventListener('resize', () => {
-      if (this.serverPopoverOpen) this.positionServerPopover();
     });
     this.nameInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
@@ -424,7 +391,7 @@ export class UI {
 
   showMenu(message = '', isError = false): void {
     this.inGame = false;
-    this.setServerPopoverOpen(false);
+    this.serverPopover.close();
     this.resetRankMilestones();
     this.stopValueUpdates();
     this.cancelMenuFade();
@@ -442,7 +409,7 @@ export class UI {
 
   hideMenu(): void {
     this.inGame = true;
-    this.setServerPopoverOpen(false);
+    this.serverPopover.close();
     this.resetRankMilestones();
     // Starting the game with Enter leaves focus in the (still fading) name
     // input; blur it so arrow/boost/emote keys work immediately.
@@ -480,35 +447,12 @@ export class UI {
   }
 
   private resetRankMilestones(): void {
-    this.rankMilestonesReady = false;
-    this.lastRankValue = 0;
-    this.top1Announced = false;
+    this.rankMilestones.reset();
   }
 
   private checkRankMilestones(rank: number, total: number): void {
-    if (!this.inGame || rank < 1 || total < 1) {
-      if (!this.inGame) this.resetRankMilestones();
-      return;
-    }
-    if (!this.rankMilestonesReady) {
-      // First rank of a life is the baseline: spawning into the top 10 in a
-      // tiny arena should not fire a milestone toast.
-      this.rankMilestonesReady = true;
-      this.lastRankValue = rank;
-      this.top1Announced = rank === 1;
-      return;
-    }
-    const prev = this.lastRankValue;
-    this.lastRankValue = rank;
-    if (prev > 10 && rank <= 10) {
-      this.showToast(`Top 10! You are #${rank}`, 'rank', 5000);
-    }
-    if (prev > 3 && rank <= 3) {
-      this.showToast(`Top 3! You are #${rank}`, 'rank', 5000);
-    }
-    if (prev > 1 && rank === 1 && !this.top1Announced) {
-      this.top1Announced = true;
-      this.showToast('You are #1!', 'top1', 5000);
+    for (const notice of this.rankMilestones.update(rank, total, this.inGame)) {
+      this.showToast(notice.message, notice.kind, 5000);
     }
   }
 
@@ -587,134 +531,20 @@ export class UI {
   }
 
   setServers(servers: GameServer[], selectedId: string): void {
-    this.servers = servers;
-    this.selectedServerId = selectedId;
-    this.renderServerList();
-    this.updateServerButton();
+    this.serverPopover.setServers(servers, selectedId);
   }
 
   setSelectedServer(serverId: string): void {
-    if (!this.servers.some((server) => server.id === serverId)) return;
-    this.selectedServerId = serverId;
-    for (const row of this.serverList.querySelectorAll<HTMLButtonElement>('.server-option')) {
-      const selected = row.dataset.serverId === serverId;
-      row.classList.toggle('selected', selected);
-      row.setAttribute('aria-checked', String(selected));
-    }
-    this.updateServerButton();
+    this.serverPopover.setSelected(serverId);
   }
 
   setServerPing(serverId: string, ms: number | null): void {
-    const previous = this.serverPings.get(serverId);
-    this.serverPings.set(serverId, ms);
-    if ((previous === null) !== (ms === null)) {
-      this.renderServerList();
-    } else {
-      for (const row of this.serverList.querySelectorAll<HTMLButtonElement>('.server-option')) {
-        if (row.dataset.serverId !== serverId) continue;
-        const ping = row.querySelector<HTMLElement>('.server-option-ping');
-        if (ping) this.applyPing(ping, ms);
-      }
-    }
-    if (serverId === this.selectedServerId) this.updateServerButton();
+    this.serverPopover.setPing(serverId, ms);
   }
 
-  private renderServerList(): void {
-    const fragment = document.createDocumentFragment();
-    let shown = 0;
-    for (const server of this.servers) {
-      const pingValue = this.serverPings.get(server.id);
-      // Offline servers are hidden from the selector completely.
-      if (pingValue === null) continue;
-      shown++;
-      const selected = server.id === this.selectedServerId;
-      const row = document.createElement('button');
-      row.type = 'button';
-      row.className = 'server-option';
-      row.dataset.serverId = server.id;
-      row.setAttribute('role', 'radio');
-      row.setAttribute('aria-checked', String(selected));
-      if (selected) row.classList.add('selected');
-
-      const main = document.createElement('span');
-      main.className = 'server-option-main';
-      const name = document.createElement('span');
-      name.className = 'server-option-name';
-      name.textContent = server.name;
-      main.appendChild(name);
-      if (server.description) {
-        const description = document.createElement('span');
-        description.className = 'server-option-desc';
-        description.textContent = server.description;
-        main.appendChild(description);
-      }
-
-      const ping = document.createElement('span');
-      ping.className = 'server-option-ping';
-      this.applyPing(ping, pingValue);
-
-      const check = document.createElement('span');
-      check.className = 'server-option-check';
-      check.setAttribute('aria-hidden', 'true');
-      check.textContent = '✓';
-
-      row.append(main, ping, check);
-      row.addEventListener('click', () => {
-        this.setServerPopoverOpen(false);
-        this.handlers.onSelectServer(server.id);
-      });
-      fragment.appendChild(row);
-    }
-    if (shown === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'server-empty';
-      empty.textContent = 'No servers online';
-      fragment.appendChild(empty);
-    }
-    this.serverList.replaceChildren(fragment);
-  }
-
-  private applyPing(element: HTMLElement, ms: number | null | undefined): void {
-    element.textContent = serverPingText(ms);
-    element.classList.toggle('bad', serverPingBad(ms));
-    element.classList.toggle('offline', ms === null);
-  }
-
-  private updateServerButton(): void {
-    const value = this.serverPings.get(this.selectedServerId);
-    const label = serverPingText(value);
-    this.serverPingEl.textContent = label;
-    this.serverButton.classList.toggle('bad', serverPingBad(value));
-    this.serverButton.classList.toggle('offline', value === null);
-    const server = this.servers.find((candidate) => candidate.id === this.selectedServerId);
-    const aria = server ? `Select server. ${server.name}, ${label}` : 'Select server';
-    this.serverButton.setAttribute('aria-label', aria);
-    this.serverButton.title = server ? `${server.name} · ${label}` : 'Select server';
-  }
-
-  private setServerPopoverOpen(open: boolean): void {
-    if (open === this.serverPopoverOpen) return;
-    this.serverPopoverOpen = open;
-    this.serverButton.setAttribute('aria-expanded', String(open));
-    if (open) {
-      this.serverPopover.classList.remove('hidden');
-      this.positionServerPopover();
-    } else {
-      this.serverPopover.classList.add('hidden');
-    }
-  }
-
-  private positionServerPopover(): void {
-    const rect = this.serverButton.getBoundingClientRect();
-    const popover = this.serverPopover;
-    const margin = 12;
-    const height = popover.offsetHeight;
-    let top = rect.bottom + 10;
-    if (top + height > window.innerHeight - margin) {
-      const above = rect.top - height - 10;
-      top = above >= margin ? above : Math.max(margin, window.innerHeight - height - margin);
-    }
-    popover.style.top = `${Math.round(top)}px`;
+  /** The server selector is open: its pings are polled faster. */
+  get isServerPopoverOpen(): boolean {
+    return this.serverPopover.isOpen;
   }
 
   setRecords(records: RecordEntry[]): void {
@@ -845,10 +675,10 @@ export class UI {
     newRecord: boolean,
     killerName: string,
     rank: number,
-    deathCause = 0,
+    deathCause: number = DeathCause.None,
   ): void {
     this.deathScore.textContent = score.toLocaleString('en-US');
-    const headOn = deathCause === 1 || deathCause === 2;
+    const headOn = deathCause === DeathCause.HeadOnSmaller || deathCause === DeathCause.HeadOnEqual;
     this.deathKicker.textContent =
       killerName === 'Boom-shakalaka!'
         ? 'Blown up by a bomb'
@@ -859,7 +689,7 @@ export class UI {
           : 'You crashed into the zone';
     if (headOn) {
       this.deathReason.textContent =
-        deathCause === 1
+        deathCause === DeathCause.HeadOnSmaller
           ? 'You lost because your mass was smaller.'
           : 'Equal mass: the left snake wins.';
       this.deathReason.classList.remove('hidden');
@@ -918,34 +748,7 @@ export class UI {
     this.showToast(message, isCake ? 'info' : '', 4000);
   }
 
-  private showToast(
-    message: string,
-    kind: '' | 'info' | 'kill' | 'rank' | 'top1',
-    duration: number,
-  ): void {
-    // Kill and rank notices stack so events stay visible together. Generic
-    // messages replace the previous non-stacked toast.
-    const stacked = kind === 'kill' || kind === 'rank' || kind === 'top1';
-    if (!stacked) {
-      for (const el of Array.from(this.toastsEl.children)) {
-        if (!el.classList.contains('kill') && !el.classList.contains('rank') && !el.classList.contains('top1')) {
-          el.remove();
-        }
-      }
-    }
-    const el = document.createElement('div');
-    el.className = 'toast';
-    if (kind === 'info') el.classList.add('info');
-    if (kind === 'kill') el.classList.add('kill');
-    if (kind === 'rank') el.classList.add('rank');
-    if (kind === 'top1') el.classList.add('top1');
-    el.textContent = message;
-    this.toastsEl.appendChild(el);
-    while (this.toastsEl.children.length > 5) {
-      this.toastsEl.firstElementChild?.remove();
-    }
-    window.setTimeout(() => {
-      el.remove();
-    }, duration);
+  private showToast(message: string, kind: ToastKind, duration: number): void {
+    this.toasts.show(message, kind, duration);
   }
 }
