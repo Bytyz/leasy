@@ -66,7 +66,10 @@ func (a *Arena) writeMouths(w *protocol.Writer, p *Player, enc *snapEncoder) {
 		if si, ok := sy.mouthIndex[id]; ok && si < len(sy.mouths) && sy.mouths[si].used {
 			sl := &sy.mouths[si]
 			sl.seen = cnt
-			if sl.x != mw.x || sl.y != mw.y || sl.state != mw.state || sl.remain != mw.remain || sl.chew != mw.chew {
+			// remainTicks alone ticks down every tick: the client reads it only
+			// when a mouth appears, moves or changes phase, so a countdown is
+			// not a change (re-sending it cost ~2/3 of all snapshot bytes).
+			if sl.x != mw.x || sl.y != mw.y || sl.state != mw.state || sl.chew != mw.chew {
 				enc.mouthUpd = append(enc.mouthUpd, mouthChange{slot: si, wire: wi})
 			}
 		} else {
