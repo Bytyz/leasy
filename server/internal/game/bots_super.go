@@ -97,6 +97,25 @@ func (a *Arena) collectSuperObstacles(s *Snake) {
 			radius: ownR + orbRadiusForType(o.Type) + superBombMargin,
 		})
 	}
+
+	// Ground mouths (both warning and active) are stationary circles. The
+	// planner keeps a margin from the collision radius so super bots route
+	// around them deterministically.
+	mouthRange := maxTravel + ownR + a.mouthRadius() + 160
+	mouthRange2 := mouthRange * mouthRange
+	for _, m := range a.mouths {
+		if m == nil {
+			continue
+		}
+		dx, dy := m.Pos.X-hx, m.Pos.Y-hy
+		if dx*dx+dy*dy > mouthRange2 {
+			continue
+		}
+		a.superDynamic = append(a.superDynamic, superDynamicObstacle{
+			x: m.Pos.X, y: m.Pos.Y,
+			radius: ownR + a.mouthRadius() + superMouthMargin,
+		})
+	}
 }
 
 // evalSuperPath simulates steering toward candidateAngle with the same target

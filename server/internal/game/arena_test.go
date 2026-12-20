@@ -200,18 +200,19 @@ func TestArenaRadiusScaling(t *testing.T) {
 	delete(a.snakes, 1001)
 	delete(a.snakes, 1002)
 
-	// Growth ramps up over 2 s: 200 units during the first second.
+	// Growth ramps up over 2 s: at 1/60 of the configured radius per second
+	// the speed reaches 266.67/s and the first second covers 66.67 units.
 	setSnakes(150)
 	a.arenaRadius = 1000
 	a.arenaRadiusVel = 0
 	a.updateArenaRadius(1.0)
-	if math.Abs(a.arenaRadius-1200) > 1e-6 {
-		t.Fatalf("radius after growth = %v, want 1200", a.arenaRadius)
+	if math.Abs(a.arenaRadius-1066.6666666666667) > 1e-6 {
+		t.Fatalf("radius after growth = %v, want 1066.6667", a.arenaRadius)
 	}
-	if math.Abs(a.arenaRadiusVel-400) > 1e-6 {
-		t.Fatalf("radius velocity after growth = %v, want 400", a.arenaRadiusVel)
+	if math.Abs(a.arenaRadiusVel-133.33333333333334) > 1e-6 {
+		t.Fatalf("radius velocity after growth = %v, want 133.3333", a.arenaRadiusVel)
 	}
-	for i := 0; i < 20 && math.Abs(a.arenaRadius-8000) > 1e-9; i++ {
+	for i := 0; i < 60 && math.Abs(a.arenaRadius-8000) > 1e-9; i++ {
 		a.updateArenaRadius(1.0)
 	}
 	if math.Abs(a.arenaRadius-8000) > 1e-9 {
@@ -221,18 +222,18 @@ func TestArenaRadiusScaling(t *testing.T) {
 		t.Fatalf("radius velocity at target = %v, want 0", a.arenaRadiusVel)
 	}
 
-	// Shrink is capped by 0.2 * BaseSpeed (36 units/s), not the nominal 0.5%.
-	// It eases in over 2 s: 9 units during the first second.
+	// Shrink is capped by 1/15 * BaseSpeed (12 units/s) and eased in over
+	// 2 s: the first second covers 3 units.
 	setSnakes(2)
 	a.arenaRadiusVel = 0
 	a.updateArenaRadius(1.0)
-	if math.Abs(a.arenaRadius-7991) > 1e-6 {
-		t.Fatalf("radius after shrink = %v, want 7991", a.arenaRadius)
+	if math.Abs(a.arenaRadius-7997) > 1e-6 {
+		t.Fatalf("radius after shrink = %v, want 7997", a.arenaRadius)
 	}
-	if math.Abs(a.arenaRadiusVel+18) > 1e-6 {
-		t.Fatalf("radius velocity after shrink = %v, want -18", a.arenaRadiusVel)
+	if math.Abs(a.arenaRadiusVel+6) > 1e-6 {
+		t.Fatalf("radius velocity after shrink = %v, want -6", a.arenaRadiusVel)
 	}
-	for i := 0; i < 300 && math.Abs(a.arenaRadius-1000) > 1e-9; i++ {
+	for i := 0; i < 700 && math.Abs(a.arenaRadius-1000) > 1e-9; i++ {
 		a.updateArenaRadius(1.0)
 	}
 	if math.Abs(a.arenaRadius-1000) > 1e-9 {
@@ -279,7 +280,8 @@ func TestArenaRadiusMovesWithSmoothedInertia(t *testing.T) {
 	a.arenaRadiusVel = 0
 	a.updateArenaRadius(dt)
 	firstStep := a.arenaRadius - 1000
-	const maxStep = 800 * dt
+	const fullSpeed = 16000 * arenaGrowRatePerSec
+	const maxStep = fullSpeed * dt
 	if firstStep <= 0 || firstStep >= maxStep/4 {
 		t.Fatalf("first growth step = %v, want positive and well below full-speed step %v", firstStep, maxStep)
 	}
@@ -298,7 +300,7 @@ func TestArenaRadiusMovesWithSmoothedInertia(t *testing.T) {
 	if a.arenaRadiusVel <= prevVel {
 		t.Fatalf("growth velocity did not ramp up: %v -> %v", prevVel, a.arenaRadiusVel)
 	}
-	for i := 0; i < 1000 && math.Abs(a.arenaRadius-8000) > 1e-9; i++ {
+	for i := 0; i < 3000 && math.Abs(a.arenaRadius-8000) > 1e-9; i++ {
 		a.updateArenaRadius(dt)
 	}
 	if math.Abs(a.arenaRadius-8000) > 1e-9 || a.arenaRadiusVel != 0 {
@@ -313,8 +315,8 @@ func TestArenaRadiusMovesWithSmoothedInertia(t *testing.T) {
 	for i := 0; i < 130; i++ { // >2 s: at full growth speed
 		a.updateArenaRadius(dt)
 	}
-	if math.Abs(a.arenaRadiusVel-800) > 1e-6 {
-		t.Fatalf("growth velocity before reversal = %v, want 800", a.arenaRadiusVel)
+	if math.Abs(a.arenaRadiusVel-fullSpeed) > 1e-6 {
+		t.Fatalf("growth velocity before reversal = %v, want %v", a.arenaRadiusVel, fullSpeed)
 	}
 	setSnakes(2) // target 1000, below the current radius
 	before := a.arenaRadius
@@ -322,8 +324,8 @@ func TestArenaRadiusMovesWithSmoothedInertia(t *testing.T) {
 	if a.arenaRadius <= before {
 		t.Fatalf("zone stopped instantly on reversal: radius %v -> %v", before, a.arenaRadius)
 	}
-	if a.arenaRadiusVel <= 0 || a.arenaRadiusVel >= 800 {
-		t.Fatalf("reversal velocity = %v, want positive but below 800", a.arenaRadiusVel)
+	if a.arenaRadiusVel <= 0 || a.arenaRadiusVel >= fullSpeed {
+		t.Fatalf("reversal velocity = %v, want positive but below %v", a.arenaRadiusVel, fullSpeed)
 	}
 	for i := 0; i < 200 && a.arenaRadiusVel >= 0; i++ {
 		a.updateArenaRadius(dt)
@@ -1922,7 +1924,7 @@ func TestAmbientRefillsSpreadUniformlyOnSmallMap(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		joinPlayer(a, uint32(i), 0, &fakeConn{})
 	}
-	for i := 0; i < 120 && math.Abs(a.arenaRadius-1250) > 1e-6; i++ {
+	for i := 0; i < 240 && math.Abs(a.arenaRadius-1250) > 1e-6; i++ {
 		a.step()
 	}
 	if math.Abs(a.arenaRadius-1250) > 1e-6 {

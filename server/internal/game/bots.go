@@ -325,9 +325,71 @@ func (a *Arena) bestFood(s *Snake, radius float64, valueAware bool, maxCenterRad
 }
 
 var (
-	smartEscapeOffsets = [...]float64{0, -0.35, 0.35, -0.75, 0.75, -1.2, 1.2}
-	proEscapeOffsets   = [...]float64{0, -0.25, 0.25, -0.55, 0.55, -0.9, 0.9, -1.25, 1.25, -1.6, 1.6}
+	mediumEscapeOffsets = [...]float64{0, -0.45, 0.45, -0.95, 0.95, -1.5, 1.5}
+	smartEscapeOffsets  = [...]float64{0, -0.35, 0.35, -0.75, 0.75, -1.2, 1.2}
+	proEscapeOffsets    = [...]float64{0, -0.25, 0.25, -0.55, 0.55, -0.9, 0.9, -1.25, 1.25, -1.6, 1.6}
 )
+
+// Ordinary bots notice a mouth on their planned path only part of the time,
+// so they try to steer around it but can still get caught. Super bots use the
+// deterministic safety planner and always treat mouths as obstacles.
+func botMouthAvoidChance(d BotDifficulty) float64 {
+	switch d {
+	case BotSuper:
+		return 1
+	case BotPro:
+		return 0.7
+	case BotSmart:
+		return 0.55
+	default:
+		return 0.35
+	}
+}
+
+// nearestMouthThreat returns the closest mouth whose danger circle intersects
+// the head's look-ahead path.
+func (a *Arena) nearestMouthThreat(s *Snake, lookAhead, margin float64) (Vec2, bool) {
+	if len(a.mouths) == 0 {
+		return Vec2{}, false
+	}
+	radius := s.Radius(a.cfg)
+	reach := a.mouthRadius() + radius + margin
+	ahead := Vec2{
+		X: s.Head.X + math.Cos(s.Angle)*(radius+lookAhead),
+		Y: s.Head.Y + math.Sin(s.Angle)*(radius+lookAhead),
+	}
+	bestDist := math.MaxFloat64
+	var best Vec2
+	for _, m := range a.mouths {
+		if m == nil {
+			continue
+		}
+		d := pointSegmentDistance(m.Pos.X, m.Pos.Y, s.Head.X, s.Head.Y, ahead.X, ahead.Y)
+		if d > reach || d >= bestDist {
+			continue
+		}
+		bestDist = d
+		best = m.Pos
+	}
+	return best, bestDist < math.MaxFloat64
+}
+
+func (a *Arena) botTryAvoidMouth(
+	b *Bot,
+	s *Snake,
+	lookAhead, margin float64,
+	offsets []float64,
+) bool {
+	threat, ok := a.nearestMouthThreat(s, lookAhead, margin)
+	if !ok || a.rng.Float64() >= botMouthAvoidChance(b.Difficulty) {
+		return false
+	}
+	b.WantAngle = a.bestEscapeAngle(s, threat, 240, 260, 0.82, offsets)
+	b.WantBoost = false
+	b.BoostLockUntil = a.tick
+	b.HasWant = true
+	return true
+}
 
 // bestEscapeAngle evaluates several escape headings and picks the one with
 // the most free space, while leaning back toward the arena.
@@ -353,6 +415,15 @@ func (a *Arena) bestEscapeAngle(s *Snake, danger Vec2, probeDist, probeRadius, w
 			}
 		}
 		a.botSegScratch = items[:0]
+		mouthR := a.mouthRadius() + radius + 25
+		for _, m := range a.mouths {
+			if m == nil {
+				continue
+			}
+			if clear := math.Hypot(probe.X-m.Pos.X, probe.Y-m.Pos.Y) - mouthR; clear < clearance {
+				clearance = clear
+			}
+		}
 		if d := math.Hypot(probe.X, probe.Y); d > a.arenaRadius*wallFrac {
 			clearance -= d - a.arenaRadius*wallFrac
 		}
@@ -377,6 +448,11 @@ func (a *Arena) thinkMedium(b *Bot, s *Snake) {
 	if distFromCenter > a.arenaRadius*0.68 {
 		a.turnToCenter(b, s, 0.7)
 		b.NextThink = a.tick + uint64(a.cfg.TickRate/2+a.rng.Intn(a.cfg.TickRate))
+		return
+	}
+
+	if a.botTryAvoidMouth(b, s, 150, 50, smartEscapeOffsets[:]) {
+		b.NextThink = a.tick + uint64(a.cfg.TickRate/3)
 		return
 	}
 
@@ -423,6 +499,10 @@ func (a *Arena) thinkSmart(b *Bot, s *Snake) {
 	}
 
 	radius := s.Radius(a.cfg)
+	if a.botTryAvoidMouth(b, s, 220, 55, smartEscapeOffsets[:]) {
+		b.NextThink = a.tick + uint64(a.cfg.TickRate/4)
+		return
+	}
 	if danger, ok := a.nearestDanger(s, 230, radius+160, 260); ok {
 		b.WantAngle = a.bestEscapeAngle(s, danger, 220, 220, 0.82, smartEscapeOffsets[:])
 		b.WantBoost = s.Mass > a.cfg.MinBoostMass*2 && a.rng.Float64() < 0.5
@@ -470,6 +550,10 @@ func (a *Arena) thinkPro(b *Bot, s *Snake) {
 	}
 
 	radius := s.Radius(a.cfg)
+	if a.botTryAvoidMouth(b, s, 290, 60, proEscapeOffsets[:]) {
+		b.NextThink = a.tick + uint64(a.cfg.TickRate/5)
+		return
+	}
 	if danger, ok := a.nearestDanger(s, 320, radius+190, 340); ok {
 		b.WantAngle = a.bestEscapeAngle(s, danger, 300, 280, 0.78, proEscapeOffsets[:])
 		b.WantBoost = s.Mass > a.cfg.MinBoostMass*2 && a.rng.Float64() < 0.65
@@ -516,6 +600,7 @@ const (
 	superRiskWeight      = 0.035
 	superHeadExtraMargin = 22.0
 	superBombMargin      = 28.0
+	superMouthMargin     = 35.0
 	superBoostMinClear   = 65.0
 	superBoostMinWall    = 130.0
 	// Super bots boost throughout the early/mid game, but stop once mass
