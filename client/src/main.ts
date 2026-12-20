@@ -290,7 +290,10 @@ const game = new Game(gameRoot, minimap, {
   onEatRequest: (foodId) => client?.eat(foodId),
   onStopState: (stopRemaining, cooldownRemaining) => ui?.setStopState(stopRemaining, cooldownRemaining),
   onBonusTimer: (kind, remainingSeconds) => ui?.setBonusTimer(kind, remainingSeconds),
-  onMouthChew: (kind) => audio.mouthChew(kind),
+  onMouthSound: (kind) => {
+    if (kind === 'appear') audio.mouthAppear();
+    else audio.mouthChew(kind);
+  },
   onControlInvert() {
     // The server re-anchors its stored input the same way at both ends of
     // the inversion, so the snake keeps its course until the next input.

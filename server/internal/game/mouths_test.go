@@ -139,6 +139,23 @@ func TestMouthWarningAppearsAndRelocates(t *testing.T) {
 	}
 }
 
+func TestMouthWireReportsRemainingPhaseTime(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	a.tick = 100
+	m := &Mouth{ID: 1, Pos: Vec2{}, State: mouthStateActive, Until: 160}
+	a.mouths = []*Mouth{m}
+	a.prepareMouthWire()
+	if len(a.mouthWire) != 1 || a.mouthWire[0].remain != 60 {
+		t.Fatalf("active mouth remain = %+v, want 60 ticks", a.mouthWire)
+	}
+	m.State = mouthStateWarning
+	a.tick = 130
+	a.prepareMouthWire()
+	if len(a.mouthWire) != 1 || a.mouthWire[0].remain != 30 {
+		t.Fatalf("warning mouth remain = %+v, want 30 ticks", a.mouthWire)
+	}
+}
+
 func TestMouthKillsTouchingSnakeAndChews(t *testing.T) {
 	cfg := testConfig()
 	cfg.Bots = 0

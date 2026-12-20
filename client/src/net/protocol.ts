@@ -175,7 +175,7 @@ export interface MouthState {
   y: number;
   /** True during the 5s red ripple warning, false for an active mouth. */
   warning: boolean;
-  /** Remaining warning time in seconds (0 for active mouths). */
+  /** Remaining time of the current phase in seconds (warning or active life). */
   remaining: number;
   /** Increments when the mouth catches a snake (triggers chewing). */
   chewSeq: number;

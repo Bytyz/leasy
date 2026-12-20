@@ -21,6 +21,7 @@ export class AudioManager {
   private boosting = false;
   private lastEat = 0;
   private lastMouthChew = 0;
+  private lastMouthAppear = 0;
   private backgroundPaused = false;
   private stoppingMusic: HTMLAudioElement | null = null;
 
@@ -282,6 +283,59 @@ export class AudioManager {
     if (now - this.lastEat < 45) return;
     this.lastEat = now;
     this.blip(540 + Math.random() * 280, 0.07, 0.09, 'sine');
+  }
+
+  /** Low growl + airy swell when an active mouth grows in nearby. */
+  mouthAppear(): void {
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    const now = performance.now();
+    if (now - this.lastMouthAppear < 140) return;
+    this.lastMouthAppear = now;
+    const ctx = this.ctx;
+    const master = this.master;
+    const t = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(68, t);
+    osc.frequency.exponentialRampToValueAtTime(132, t + 0.38);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(260, t);
+    filter.frequency.exponentialRampToValueAtTime(780, t + 0.32);
+    filter.Q.value = 1.2;
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.0001, t);
+    oscGain.gain.exponentialRampToValueAtTime(0.085, t + 0.06);
+    oscGain.gain.exponentialRampToValueAtTime(0.02, t + 0.3);
+    oscGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    osc.connect(filter);
+    filter.connect(oscGain);
+    oscGain.connect(master);
+    osc.start(t);
+    osc.stop(t + 0.52);
+
+    const len = Math.max(1, Math.floor(ctx.sampleRate * 0.36));
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(280, t);
+    noiseFilter.frequency.exponentialRampToValueAtTime(720, t + 0.3);
+    noiseFilter.Q.value = 0.8;
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, t);
+    noiseGain.gain.exponentialRampToValueAtTime(0.04, t + 0.08);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(master);
+    noise.start(t);
+    noise.stop(t + 0.4);
   }
 
   /** Low wet chomps when a mouth kills someone or chews while idle. */

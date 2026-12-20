@@ -3,9 +3,10 @@
 
 export const MOUTH_APPEAR_MS = 450;
 export const MOUTH_DISAPPEAR_MS = 400;
-// Idle mouths occasionally chew on their own, but not too often.
-export const MOUTH_IDLE_CHEW_MIN_MS = 30000;
-export const MOUTH_IDLE_CHEW_MAX_MS = 50000;
+// Idle mouths chew once per active lifetime, on average when about a third
+// of that lifetime remains (randomized smoothly between 25% and 5/12).
+export const MOUTH_IDLE_CHEW_REMAIN_MIN = 0.25;
+export const MOUTH_IDLE_CHEW_REMAIN_MAX = 5 / 12;
 
 import { seed01 } from './util.ts';
 
@@ -28,8 +29,13 @@ export function mouthDisappearFinished(now: number, disappearStartMs: number): b
   return now - disappearStartMs >= MOUTH_DISAPPEAR_MS;
 }
 
-/** Deterministic per-mouth delay before the next idle chewing animation. */
-export function mouthIdleChewDelay(id: number, sequence: number): number {
-  const t = seed01((id % 0xffffffff) + sequence * 7919, 197);
-  return MOUTH_IDLE_CHEW_MIN_MS + t * (MOUTH_IDLE_CHEW_MAX_MS - MOUTH_IDLE_CHEW_MIN_MS);
+/**
+ * Delay from first observing an active mouth until its single idle chewing
+ * animation, given the remaining active time reported by the server.
+ */
+export function mouthIdleChewDelay(activeRemainingMs: number, id: number): number {
+  const remainFraction =
+    MOUTH_IDLE_CHEW_REMAIN_MIN +
+    seed01(id % 0xffffffff, 197) * (MOUTH_IDLE_CHEW_REMAIN_MAX - MOUTH_IDLE_CHEW_REMAIN_MIN);
+  return Math.max(0, activeRemainingMs * (1 - remainFraction));
 }

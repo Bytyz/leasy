@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import {
   MOUTH_APPEAR_MS,
   MOUTH_DISAPPEAR_MS,
-  MOUTH_IDLE_CHEW_MAX_MS,
-  MOUTH_IDLE_CHEW_MIN_MS,
+  MOUTH_IDLE_CHEW_REMAIN_MAX,
+  MOUTH_IDLE_CHEW_REMAIN_MIN,
   mouthAppearScale,
   mouthDisappearFactor,
   mouthDisappearFinished,
@@ -39,17 +39,21 @@ test('mouth disappear factor collapses smoothly from 1 to 0', () => {
   }
 });
 
-test('idle mouth chewing delays are deterministic and not too frequent', () => {
-  assert.equal(MOUTH_IDLE_CHEW_MIN_MS, 30000);
-  assert.equal(MOUTH_IDLE_CHEW_MAX_MS, 50000);
+test('idle mouth chewing happens once around a third of lifetime remaining', () => {
+  assert.ok(MOUTH_IDLE_CHEW_REMAIN_MIN >= 0.2);
+  assert.ok(MOUTH_IDLE_CHEW_REMAIN_MAX <= 0.45);
+  const average =
+    (MOUTH_IDLE_CHEW_REMAIN_MIN + MOUTH_IDLE_CHEW_REMAIN_MAX) / 2;
+  assert.ok(Math.abs(average - 1 / 3) < 1e-9, `average remaining fraction = ${average}`);
+  const activeMs = 30000;
   for (let id = 1; id <= 50; id++) {
-    for (let sequence = 0; sequence < 5; sequence++) {
-      const delay = mouthIdleChewDelay(id, sequence);
-      assert.ok(
-        delay >= MOUTH_IDLE_CHEW_MIN_MS && delay <= MOUTH_IDLE_CHEW_MAX_MS,
-        `delay(${id},${sequence}) = ${delay}`,
-      );
-      assert.equal(delay, mouthIdleChewDelay(id, sequence));
-    }
+    const delay = mouthIdleChewDelay(activeMs, id);
+    const remain = activeMs - delay;
+    assert.ok(
+      remain >= activeMs * MOUTH_IDLE_CHEW_REMAIN_MIN - 1e-6 &&
+        remain <= activeMs * MOUTH_IDLE_CHEW_REMAIN_MAX + 1e-6,
+      `remain(${id}) = ${remain}`,
+    );
+    assert.equal(delay, mouthIdleChewDelay(activeMs, id));
   }
 });

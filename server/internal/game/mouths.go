@@ -182,7 +182,8 @@ func (a *Arena) prepareMouthWire() {
 			continue
 		}
 		remain := 0
-		if m.State == mouthStateWarning && m.Until > a.tick {
+		if m.Until > a.tick {
+			// Remaining time of the current phase (warning or active).
 			remain = int(m.Until - a.tick)
 		}
 		w = append(w, mouthWire{
