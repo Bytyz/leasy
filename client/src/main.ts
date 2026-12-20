@@ -292,7 +292,8 @@ const game = new Game(gameRoot, minimap, {
   onBonusTimer: (kind, remainingSeconds) => ui?.setBonusTimer(kind, remainingSeconds),
   onMouthSound: (kind) => {
     if (kind === 'appear') audio.mouthAppear();
-    else audio.mouthChew(kind);
+    else if (kind === 'disappear') audio.mouthDisappear();
+    else audio.mouthChew(kind, 0);
   },
   onControlInvert() {
     // The server re-anchors its stored input the same way at both ends of

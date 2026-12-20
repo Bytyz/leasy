@@ -43,7 +43,7 @@ interface MouthVisual {
   seenGen: number;
 }
 
-export type MouthSoundKind = 'kill' | 'idle' | 'appear';
+export type MouthSoundKind = 'kill' | 'idle' | 'appear' | 'disappear';
 export type MouthSoundListener = (x: number, y: number, kind: MouthSoundKind) => void;
 
 // Used only as a fallback when a server snapshot reports no active time.
@@ -200,6 +200,7 @@ export class MouthLayer {
       if (v.seenGen === gen || v.disappearing) continue;
       v.disappearing = true;
       v.disappearStartMs = now;
+      if (!v.warning) this.onSound?.(v.x, v.y, 'disappear');
     }
   }
 

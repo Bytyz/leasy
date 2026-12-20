@@ -22,6 +22,7 @@ export class AudioManager {
   private lastEat = 0;
   private lastMouthChew = 0;
   private lastMouthAppear = 0;
+  private lastMouthDisappear = 0;
   private backgroundPaused = false;
   private stoppingMusic: HTMLAudioElement | null = null;
 
@@ -348,7 +349,8 @@ export class AudioManager {
     const now = performance.now();
     if (now - this.lastMouthChew < 120) return;
     this.lastMouthChew = now;
-    const v = variant === undefined ? Math.floor(Math.random() * 3) : Math.max(0, Math.min(2, Math.trunc(variant)));
+    const v =
+      variant === undefined ? 0 : Math.max(0, Math.min(2, Math.trunc(variant)));
     const buffer = this.createChewBuffer(v);
     if (!buffer) return;
     const source = this.ctx.createBufferSource();
@@ -669,6 +671,14 @@ export class AudioManager {
     gain.connect(this.master);
     osc.start(t);
     osc.stop(t + 0.7);
+  }
+
+  /** A mouth disappearing uses the fifth sound — the player death sound. */
+  mouthDisappear(): void {
+    const now = performance.now();
+    if (now - this.lastMouthDisappear < 250) return;
+    this.lastMouthDisappear = now;
+    this.death();
   }
 
   death(): void {
