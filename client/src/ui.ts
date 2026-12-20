@@ -708,15 +708,13 @@ export class UI {
     const rect = this.serverButton.getBoundingClientRect();
     const popover = this.serverPopover;
     const margin = 12;
-    const width = popover.offsetWidth;
     const height = popover.offsetHeight;
-    let left = rect.left + rect.width / 2 - width / 2;
-    left = Math.min(Math.max(margin, left), Math.max(margin, window.innerWidth - width - margin));
     let top = rect.bottom + 10;
     if (top + height > window.innerHeight - margin) {
-      top = Math.max(margin, rect.top - height - 10);
+      const above = rect.top - height - 10;
+      top = above >= margin ? above : Math.max(margin, window.innerHeight - height - margin);
     }
-    popover.style.left = `${Math.round(left)}px`;
+    popover.style.left = '0px';
     popover.style.top = `${Math.round(top)}px`;
   }
 
