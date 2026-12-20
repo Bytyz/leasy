@@ -513,6 +513,19 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 			if !sawDeath || killerID != winnerID {
 				t.Fatalf("loser death killer = %d (saw=%v), want %d", killerID, sawDeath, winnerID)
 			}
+			deathMsg := loserConn.msgs[len(loserConn.msgs)-1]
+			for _, m := range loserConn.msgs {
+				if len(m) > 0 && m[0] == protocol.MsgDeath {
+					deathMsg = m
+				}
+			}
+			wantCause := protocol.DeathCauseHeadOnSmaller
+			if tc.mass1 == tc.mass2 {
+				wantCause = protocol.DeathCauseHeadOnEqual
+			}
+			if cause := deathMsg[len(deathMsg)-1]; cause != wantCause {
+				t.Fatalf("head-on death cause = %d, want %d", cause, wantCause)
+			}
 
 			sawPop := false
 			for _, msg := range winnerConn.msgs {
@@ -1828,6 +1841,7 @@ func TestDeathMessageCauseAndRank(t *testing.T) {
 	a.snakes = map[uint32]*Snake{1: victim, 2: killer, 3: high}
 	a.players = map[uint32]*Player{1: {ID: 1, Conn: conn, Alive: true}}
 	a.deaths = map[uint32]uint32{1: 2}
+	a.deathCauses = map[uint32]uint8{1: protocol.DeathCauseHeadOnSmaller}
 
 	a.applyDeaths()
 
@@ -1848,6 +1862,9 @@ func TestDeathMessageCauseAndRank(t *testing.T) {
 	}
 	if rank := msg[off]; rank != 3 {
 		t.Fatalf("rank = %d, want 3", rank)
+	}
+	if cause := msg[off+1]; cause != protocol.DeathCauseHeadOnSmaller {
+		t.Fatalf("death cause = %d, want %d", cause, protocol.DeathCauseHeadOnSmaller)
 	}
 }
 

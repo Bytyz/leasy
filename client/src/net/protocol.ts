@@ -1,7 +1,7 @@
 // Binary wire format. Keep in sync with server/internal/protocol and
 // protocol/PROTOCOL.md.
 //
-// Protocol v16 is stateful: snapshots are deltas against the previous one on
+// Protocol v17 is stateful: snapshots are deltas against the previous one on
 // the same connection (tick/ack, remote bodies, pellets by grid cell, orb
 // slots, names). ServerDecoder keeps that state and expands every snapshot
 // back into absolute values; it mirrors the reference decoder in
@@ -13,7 +13,14 @@ import { ORB_SPEED_MAX, snakeRadius } from './constants.ts';
 export { ORB_SPEED_MAX };
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 16;
+export const PROTOCOL_VERSION = 17;
+
+/** Death cause codes in MsgDeath. */
+export const DeathCause = {
+  None: 0,
+  HeadOnSmaller: 1,
+  HeadOnEqual: 2,
+} as const;
 
 export const Msg = {
   Input: 0x01,
@@ -225,6 +232,8 @@ export interface Death {
   killerName: string;
   /** Best leaderboard position (1-10) reached this run; 0 if never ranked. */
   rank: number;
+  /** Death cause code, see DeathCause. */
+  deathCause: number;
 }
 
 export interface RemoteDeath {
@@ -607,7 +616,9 @@ export class ServerDecoder {
         const bestScore = r.u32();
         const newRecord = r.u8() !== 0;
         const killerName = r.str();
-        return done({ type: 'death', victimId, killerId, score, bestScore, newRecord, killerName, rank: r.u8() });
+        const rank = r.u8();
+        const deathCause = r.u8();
+        return done({ type: 'death', victimId, killerId, score, bestScore, newRecord, killerName, rank, deathCause });
       }
       case Msg.RemoteDeath:
         return done({ type: 'remoteDeath', id: r.u16() });

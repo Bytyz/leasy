@@ -4,7 +4,7 @@
 Квантованные координаты — `uint16` в диапазоне `[-arenaRadius, +arenaRadius]`,
 угол — `uint16` в диапазоне `[0, 2π)`.
 
-**Версия протокола: 16** (`ProtocolVersion` в `server/internal/protocol`,
+**Версия протокола: 17** (`ProtocolVersion` в `server/internal/protocol`,
 `PROTOCOL_VERSION` в `client/src/net/protocol.ts`).
 
 Код-эталон: `server/internal/protocol/protocol.go` (константы), кодировщики в
@@ -23,7 +23,7 @@ cd ../client && npm test      # TS-декодер должен совпасть 
 скорости хвоста, повороты, палитра скинов); клиентский тест сверяет с ним
 `client/src/net/constants.ts`.
 
-**Снапшоты v16 зависят от состояния соединения.** Каждый снапшот — дельта
+**Снапшоты v17 зависят от состояния соединения.** Каждый снапшот — дельта
 к предыдущему, отправленному по тому же сокету: тик и `ackSeq`, тела чужих
 змей (след головы), еда по ячейкам, таблица слотов шариков, имена. Клиент
 держит это состояние в `ServerDecoder` (новый на каждый сокет) и
@@ -53,7 +53,7 @@ cd ../client && npm test      # TS-декодер должен совпасть 
 | Поле | Тип |
 |---|---|
 | type | u8 |
-| version | u8 (= 16) |
+| version | u8 (= 17) |
 | tokenLength | u16 |
 | token | UTF-8 |
 
@@ -149,7 +149,7 @@ f32 segmentsPerMass
 u16 baseSegments
 u16 maxSegments
 f32 playRadius          // текущий игровой радиус зоны
-u8  protocolVersion     // = 16
+u8  protocolVersion     // = 17
 ```
 
 ### `0x82 Snapshot`
@@ -319,6 +319,8 @@ u32 bestScore         // личный рекорд после этой игры
 u8  newRecord         // 1 = рекорд побит
 str killerName        // пусто = граница арены; "Boom-shakalaka!" = взрыв бомбы
 u8  rank              // лучшее место в топ-10 за забег, 0 = не попадал
+u8  deathCause        // 0 = обычная, 1 = лобовое: масса меньше массы победителя,
+                      // 2 = лобовое: равная масса, тай-брейк (левее/id)
 ```
 
 ### `0x85 Pong`

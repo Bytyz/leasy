@@ -4,6 +4,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"leasy/server/internal/protocol"
 )
 
 // collisionScratch holds per-tick maps reused across ticks (no allocations in
@@ -309,6 +311,11 @@ func (a *Arena) detectCollisions() {
 		if inCluster {
 			if winner := c.clusterWinner[id]; winner != id {
 				a.deaths[id] = winner
+				cause := protocol.DeathCauseHeadOnSmaller
+				if ws := a.snakes[winner]; ws == nil || s.Mass >= ws.Mass {
+					cause = protocol.DeathCauseHeadOnEqual
+				}
+				a.deathCauses[id] = cause
 			}
 		}
 	}
@@ -447,8 +454,10 @@ func (a *Arena) applyDeaths() {
 			p.DeathScore = score
 			p.DeathPos = s.Head
 			killerLabel := ds.killerNames[killerID]
+			deathCause := a.deathCauses[victimID]
 			if a.bombVictims[victimID] {
 				killerLabel = bombDeathReason
+				deathCause = protocol.DeathCauseNone
 			}
 			newRecord := false
 			if p.ProfileID != 0 && a.statsSink != nil {
@@ -471,7 +480,7 @@ func (a *Arena) applyDeaths() {
 				best = score
 			}
 			if p.Conn != nil {
-				msg := a.encodeDeath(a.snakeNetID(s), ds.killerNets[killerID], score, best, newRecord, killerLabel, ds.ranks[victimID])
+				msg := a.encodeDeath(a.snakeNetID(s), ds.killerNets[killerID], score, best, newRecord, killerLabel, ds.ranks[victimID], deathCause)
 				if !p.Conn.TrySend(msg) {
 					conn := p.Conn
 					a.disconnectPlayer(p)

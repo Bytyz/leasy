@@ -79,6 +79,7 @@ export class UI {
   private pingEl = byId<HTMLDivElement>('ping');
   private deathScore = byId<HTMLSpanElement>('death-score');
   private deathKicker = byId<HTMLDivElement>('death-kicker');
+  private deathReason = byId<HTMLDivElement>('death-reason');
   private deathRank = byId<HTMLDivElement>('death-rank');
   private deathRecord = byId<HTMLDivElement>('death-record');
   private toastsEl = byId<HTMLDivElement>('toasts');
@@ -660,14 +661,34 @@ export class UI {
     this.menuMusicButton.textContent = enabled ? 'MUSIC: ON' : 'MUSIC: OFF';
   }
 
-  showDeath(score: number, bestScore: number, newRecord: boolean, killerName: string, rank: number): void {
+  showDeath(
+    score: number,
+    bestScore: number,
+    newRecord: boolean,
+    killerName: string,
+    rank: number,
+    deathCause = 0,
+  ): void {
     this.deathScore.textContent = score.toLocaleString('en-US');
+    const headOn = deathCause === 1 || deathCause === 2;
     this.deathKicker.textContent =
       killerName === 'Boom-shakalaka!'
         ? 'You crashed into a bomb'
         : killerName
-          ? `You crashed into ${killerName}`
+          ? headOn
+            ? `You crashed head-on into ${killerName}`
+            : `You crashed into ${killerName}`
           : 'You crashed into the zone';
+    if (headOn) {
+      this.deathReason.textContent =
+        deathCause === 1
+          ? 'You lost because your mass was smaller.'
+          : 'Equal mass: the left snake wins.';
+      this.deathReason.classList.remove('hidden');
+    } else {
+      this.deathReason.textContent = '';
+      this.deathReason.classList.add('hidden');
+    }
     this.deathRecord.textContent = newRecord
       ? 'NEW RECORD!'
       : `Best: ${bestScore.toLocaleString('en-US')}`;

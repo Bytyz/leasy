@@ -336,7 +336,7 @@ function makeClient(): GameClient {
       ui.setFinalScore(death.score);
       deathUiTimer = window.setTimeout(() => {
         deathUiTimer = null;
-        ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName, death.rank);
+        ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName, death.rank, death.deathCause);
         void refreshProfile();
       }, 720);
     },

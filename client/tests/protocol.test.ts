@@ -2,7 +2,7 @@
 // (server/internal/game/fixtures_test.go) and checks that the TypeScript
 // decoder agrees with protocol/fixtures/fixture.json, which the Go reference
 // decoder (server/internal/game/wire_decoder_test.go) wrote from the same
-// bytes. The stream is stateful (protocol v16), so one decoder reads it all.
+// bytes. The stream is stateful (protocol v17), so one decoder reads it all.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -83,6 +83,7 @@ interface FixtureMsg {
   victimId?: number;
   killerId?: number;
   score?: number;
+  deathCause?: number;
   x?: number;
   y?: number;
   angle?: number;
@@ -231,6 +232,7 @@ test('client decoder matches server fixtures', () => {
         assert.equal(msg.killerId, fx.killerId ?? 0);
         assert.equal(msg.score, fx.score ?? 0);
         assert.equal(msg.killerName, fx.name ?? '');
+        assert.equal(msg.deathCause, fx.deathCause ?? 0);
         break;
       case 'remoteDeath':
         assert.equal(msg.type, 'remoteDeath');

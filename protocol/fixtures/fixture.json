@@ -1,9 +1,9 @@
 [
   {
     "kind": "welcome",
-    "data": "gQcAAAAAAB4KAAFwAAAAAADAokAAAAAAAGCowAAAAAAAAHlAEAAAAPBBAACgQQAANEMAAKBDuB6FQM3MTD0AAOBAZmaGP5qZGT/NzIw+DgCgAAAAekQQ",
+    "data": "gQcAAAAAAB4KAAFwAAAAAADAokAAAAAAAGCowAAAAAAAAHlAEAAAAPBBAACgQQAANEMAAKBDuB6FQM3MTD0AAOBAZmaGP5qZGT/NzIw+DgCgAAAAekQR",
     "playerId": 7,
-    "protocolVersion": 16,
+    "protocolVersion": 17,
     "arenaRadius": 2400,
     "foodOrigin": -3120,
     "foodCellSize": 400,
@@ -3605,10 +3605,11 @@
   },
   {
     "kind": "death",
-    "data": "hAcALAHSBAAA0AcAAAEFw5ZsYWYD",
+    "data": "hAcALAHSBAAA0AcAAAEFw5ZsYWYDAQ==",
     "victimId": 7,
     "killerId": 300,
     "score": 1234,
+    "deathCause": 1,
     "name": "Ölaf"
   },
   {

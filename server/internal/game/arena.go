@@ -170,6 +170,7 @@ type Arena struct {
 	foodGrid         *foodGrid
 	segGrid          *segGrid
 	orbs             []*Orb
+	deathCauses      map[uint32]uint8
 	nextOrbID        uint32
 	orbSegScratch    []segEntry
 	orbBlastScratch  []segEntry
@@ -257,6 +258,7 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		rng:             rand.New(rand.NewSource(seed)),
 		netIDs:          newNetIDAlloc(seed),
 		deaths:          make(map[uint32]uint32, 64),
+		deathCauses:     make(map[uint32]uint8, 64),
 		bombVictims:     make(map[uint32]bool, 16),
 		nextOrbID:       1,
 		orbSegScratch:   make([]segEntry, 0, 64),
@@ -585,6 +587,7 @@ func (a *Arena) step() {
 	tFood := time.Now()
 
 	clear(a.deaths)
+	clear(a.deathCauses)
 	clear(a.bombVictims)
 	a.detectCollisions()
 	a.detectOrbHits()

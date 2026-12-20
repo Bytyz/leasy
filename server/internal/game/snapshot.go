@@ -49,7 +49,7 @@ type orbSlot struct {
 }
 
 // viewerSync holds the per-connection header/orb/leaderboard state that the
-// v16 delta encoding is relative to. Reset whenever the client is told to
+// v17 delta encoding is relative to. Reset whenever the client is told to
 // reset (first snapshot, or after a snapshot was dropped).
 type viewerSync struct {
 	valid      bool

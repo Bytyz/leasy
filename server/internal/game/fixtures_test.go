@@ -92,17 +92,18 @@ type fixtureMsg struct {
 	Entries []fixtureLeader `json:"entries,omitempty"`
 
 	// death / remote death / orb messages
-	VictimID uint16  `json:"victimId,omitempty"`
-	KillerID uint16  `json:"killerId,omitempty"`
-	Score    uint32  `json:"score,omitempty"`
-	X        float32 `json:"x,omitempty"`
-	Y        float32 `json:"y,omitempty"`
-	Angle    float32 `json:"angle,omitempty"`
-	Radius   float32 `json:"radius,omitempty"`
-	SnakeID  uint16  `json:"snakeId,omitempty"`
-	Freeze   float32 `json:"freeze,omitempty"`
-	OrbType  uint8   `json:"orbType,omitempty"`
-	Name     string  `json:"name,omitempty"`
+	VictimID   uint16  `json:"victimId,omitempty"`
+	KillerID   uint16  `json:"killerId,omitempty"`
+	Score      uint32  `json:"score,omitempty"`
+	DeathCause uint8   `json:"deathCause,omitempty"`
+	X          float32 `json:"x,omitempty"`
+	Y          float32 `json:"y,omitempty"`
+	Angle      float32 `json:"angle,omitempty"`
+	Radius     float32 `json:"radius,omitempty"`
+	SnakeID    uint16  `json:"snakeId,omitempty"`
+	Freeze     float32 `json:"freeze,omitempty"`
+	OrbType    uint8   `json:"orbType,omitempty"`
+	Name       string  `json:"name,omitempty"`
 }
 
 func fixturePath() string {
@@ -199,6 +200,8 @@ func describeFixtures(t *testing.T, cfg Config, msgs [][]byte) []fixtureMsg {
 			r.U32()
 			r.U8()
 			fm.Name = r.Str()
+			r.U8() // rank
+			fm.DeathCause = r.U8()
 		case protocol.MsgRemoteDeath:
 			fm.Kind = "remoteDeath"
 			fm.SnakeID = r.U16()
@@ -305,7 +308,7 @@ func buildFixtureStream(t *testing.T) (Config, [][]byte) {
 	a.sendLeaderboard(true)
 	a.sendLeaderboard(true) // names omitted the second time
 	conn.msgs = append(conn.msgs,
-		a.encodeDeath(self.netID, other.netID, 1234, 2000, true, "Ölaf", 3),
+		a.encodeDeath(self.netID, other.netID, 1234, 2000, true, "Ölaf", 3, protocol.DeathCauseHeadOnSmaller),
 		a.encodeRemoteDeath(other.netID),
 		a.encodeOrbBoom(Vec2{X: 12.5, Y: -7.25}, 120),
 		a.encodeOrbReverse(self.netID, 12.5, -7.25, 2.4, 1.0),

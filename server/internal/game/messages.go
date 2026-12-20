@@ -122,7 +122,7 @@ func encodeKillNotice(victimName string) []byte {
 	return w.B
 }
 
-func (a *Arena) encodeDeath(victimNet, killerNet uint16, score, bestScore uint32, newRecord bool, killerName string, rank uint8) []byte {
+func (a *Arena) encodeDeath(victimNet, killerNet uint16, score, bestScore uint32, newRecord bool, killerName string, rank, deathCause uint8) []byte {
 	w := protocol.NewCap(protocol.MsgDeath, 512)
 	w.U16(victimNet)
 	w.U16(killerNet)
@@ -136,6 +136,7 @@ func (a *Arena) encodeDeath(victimNet, killerNet uint16, score, bestScore uint32
 	w.Str(killerName)
 	// Appended after killerName so older clients can still parse the message.
 	w.U8(rank)
+	w.U8(deathCause)
 	return w.B
 }
 
