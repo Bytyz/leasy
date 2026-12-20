@@ -56,14 +56,15 @@ func TestMouthCountScalesWithLiveSnakes(t *testing.T) {
 	}
 }
 
-func TestMouthRadiusMatchesMaxMassSnakeHead(t *testing.T) {
+func TestMouthRadiusMatchesHalfMaxMassSnakeHead(t *testing.T) {
 	a := NewArena(testConfig(), nil)
-	want := radiusForMass(a.cfg, maxSnakeMass)
+	head := radiusForMass(a.cfg, maxSnakeMass)
+	want := head * mouthRadiusScale
 	if got := a.mouthRadius(); math.Abs(got-want) > 1e-12 {
 		t.Fatalf("mouth radius = %v, want %v", got, want)
 	}
-	if math.Abs(want-maxBodyRadius) > 1e-9 {
-		t.Fatalf("max-mass head radius = %v, want cap %v", want, maxBodyRadius)
+	if math.Abs(want-40) > 1e-9 {
+		t.Fatalf("mouth radius = %v, want 40", want)
 	}
 }
 

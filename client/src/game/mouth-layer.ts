@@ -7,6 +7,8 @@ import { seed01 } from './util';
 // a fast chewing animation triggered when the server's chew sequence changes.
 
 const MOUTH_MASS = 5000;
+// Must match mouthRadiusScale in server/internal/game/mouths.go.
+const MOUTH_SIZE_SCALE = 0.5;
 const MOUTH_FRAME_SIZE = 192;
 const MOUTH_SHEET_COLS = 6;
 const MOUTH_FRAME_COUNT = 24; // 6x4 sheet generated from the mouth artwork
@@ -60,7 +62,7 @@ export class MouthLayer {
   private frames: Texture[] = [];
   private visuals = new Map<number, MouthVisual>();
   private generation = 0;
-  private mouthRadius = 80;
+  private mouthRadius = 40;
   private warningDrawn = false;
 
   constructor() {
@@ -72,7 +74,7 @@ export class MouthLayer {
   }
 
   setWelcome(welcome: Welcome): void {
-    this.mouthRadius = snakeRadius(welcome.radiusBase, welcome.radiusScale, MOUTH_MASS);
+    this.mouthRadius = snakeRadius(welcome.radiusBase, welcome.radiusScale, MOUTH_MASS) * MOUTH_SIZE_SCALE;
   }
 
   clear(): void {

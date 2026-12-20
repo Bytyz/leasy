@@ -27,11 +27,14 @@ const (
 	mouthLifeMaxSeconds = 20
 	mouthStateWarning   = uint8(0)
 	mouthStateActive    = uint8(1)
+	// Mouths are rendered and collide at half the head radius of a maximum
+	// mass snake.
+	mouthRadiusScale = 0.5
 )
 
-// mouthBodyRadius is the head radius of a maximum-mass (5000) snake.
+// mouthRadius is half the head radius of a maximum-mass (5000) snake.
 func (a *Arena) mouthRadius() float64 {
-	return radiusForMass(a.cfg, maxSnakeMass)
+	return radiusForMass(a.cfg, maxSnakeMass) * mouthRadiusScale
 }
 
 func (a *Arena) targetMouthCount() int {
