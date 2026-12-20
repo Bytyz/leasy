@@ -395,7 +395,7 @@ func TestIdleDeadPlayerKicked(t *testing.T) {
 	if a.players[1] != nil || !conn.closed {
 		t.Fatal("idle dead player still holds a slot")
 	}
-	if got := a.targetArenaRadius(); got != a.cfg.ArenaRadius*arenaMinRadiusRatio {
+	if got := a.targetArenaRadius(); got != a.cfg.ArenaRadius*arenaRadiusRatioForSnakes(0) {
 		t.Fatalf("radius target counts non-playing players: %v", got)
 	}
 }

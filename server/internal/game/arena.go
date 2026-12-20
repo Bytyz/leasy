@@ -186,7 +186,7 @@ type Arena struct {
 
 	tick          uint64
 	lastHumanTick uint64
-	arenaRadius   float64 // current playable circle, driven by alive players
+	arenaRadius   float64 // current playable circle, driven by alive snakes
 	rng           *rand.Rand
 	netIDs        *netIDAlloc
 
@@ -278,9 +278,9 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 	}
 	a.snapshotEvery = cfg.SnapshotEvery()
 	a.leaderboardEvery = maxInt(1, cfg.TickRate*rankUpdateSeconds) // UI values refresh every second
-	// The arena starts at its minimal (half) radius because fewer than 150
-	// players are online; it grows above that as the online count rises.
-	a.arenaRadius = cfg.ArenaRadius * arenaMinRadiusRatio
+	// The arena starts at the radius for the initial bot roster (bots count
+	// as snakes for map sizing; human players join later).
+	a.arenaRadius = a.arenaRadiusTargetFor(cfg.Bots)
 	a.foodTarget = a.foodTargetForRadius(a.arenaRadius, 0)
 	a.maxFood = a.foodAmbientCap()
 
@@ -328,11 +328,12 @@ const (
 	rankUpdateSeconds = 1
 	// Alive bots publish their current score to the daily top this often.
 	liveBotScoreEverySeconds = 5
-	// Arena radius scaling: 50% of the configured radius up to 150 online,
-	// then linear growth to 120% at MaxPlayers (1000).
-	arenaMinRadiusRatio   = 0.5
+	// Arena radius scaling by the total number of snakes on the map (humans
+	// and bots). With the default base radius of 16000 the anchors are:
+	// 2 snakes -> 1000, 10 -> 2000, 50 -> 4000, 150 -> 8000; above 150 the
+	// radius grows linearly to 120% at MaxPlayers (1000).
 	arenaMaxRadiusRatio   = 1.2
-	arenaRadiusFullOnline = 150
+	arenaRadiusFullSnakes = 150
 	arenaGrowRatePerSec   = 0.10 // fraction of configured radius per second
 	arenaShrinkRatePerSec = 0.01 // fraction of configured radius per second
 	// The wall never closes in faster than this share of base speed, so a
@@ -362,24 +363,68 @@ func (a *Arena) quantRadius() float64 {
 	return a.cfg.ArenaRadius * arenaMaxRadiusRatio
 }
 
-// targetArenaRadius scales with alive human players: 50% of the configured
-// radius up to 150 online, then linearly up to 120% at MaxPlayers. Bots and
-// players idling in the menu do not affect it.
+// aliveSnakeCount returns the number of live snakes including bots.
+func (a *Arena) aliveSnakeCount() int {
+	count := 0
+	for _, s := range a.snakes {
+		if s != nil && !s.removed {
+			count++
+		}
+	}
+	return count
+}
+
+// arenaRadiusAnchors maps the total number of snakes (humans + bots) to a
+// fraction of the configured ArenaRadius. Linear interpolation between the
+// anchors gives a smooth map size; below 2 snakes the smallest anchor is used.
+var arenaRadiusAnchors = [...]struct {
+	snakes int
+	ratio  float64
+}{
+	{2, 1.0 / 16.0},
+	{10, 1.0 / 8.0},
+	{50, 1.0 / 4.0},
+	{150, 1.0 / 2.0},
+}
+
+func arenaRadiusRatioForSnakes(snakes int) float64 {
+	if snakes <= arenaRadiusAnchors[0].snakes {
+		return arenaRadiusAnchors[0].ratio
+	}
+	for i := 1; i < len(arenaRadiusAnchors); i++ {
+		cur := arenaRadiusAnchors[i]
+		if snakes <= cur.snakes {
+			prev := arenaRadiusAnchors[i-1]
+			t := float64(snakes-prev.snakes) / float64(cur.snakes-prev.snakes)
+			return prev.ratio + (cur.ratio-prev.ratio)*t
+		}
+	}
+	return arenaRadiusAnchors[len(arenaRadiusAnchors)-1].ratio
+}
+
+func (a *Arena) arenaRadiusTargetFor(snakes int) float64 {
+	if snakes < 0 {
+		snakes = 0
+	}
+	if snakes <= arenaRadiusFullSnakes {
+		return a.cfg.ArenaRadius * arenaRadiusRatioForSnakes(snakes)
+	}
+	if a.cfg.MaxPlayers <= arenaRadiusFullSnakes {
+		return a.cfg.ArenaRadius * arenaRadiusRatioForSnakes(arenaRadiusFullSnakes)
+	}
+	if snakes > a.cfg.MaxPlayers {
+		snakes = a.cfg.MaxPlayers
+	}
+	fullRatio := arenaRadiusAnchors[len(arenaRadiusAnchors)-1].ratio
+	span := a.cfg.MaxPlayers - arenaRadiusFullSnakes
+	frac := float64(snakes-arenaRadiusFullSnakes) / float64(span)
+	return a.cfg.ArenaRadius * (fullRatio + (arenaMaxRadiusRatio-fullRatio)*frac)
+}
+
+// targetArenaRadius scales with the total number of snakes on the map,
+// including bots (dead and menu players do not count).
 func (a *Arena) targetArenaRadius() float64 {
-	players := a.aliveHumans
-	minRadius := a.cfg.ArenaRadius * arenaMinRadiusRatio
-	if players <= arenaRadiusFullOnline {
-		return minRadius
-	}
-	span := a.cfg.MaxPlayers - arenaRadiusFullOnline
-	if span <= 0 {
-		return a.cfg.ArenaRadius * arenaMaxRadiusRatio
-	}
-	frac := float64(players-arenaRadiusFullOnline) / float64(span)
-	if frac > 1 {
-		frac = 1
-	}
-	return a.cfg.ArenaRadius * (arenaMinRadiusRatio + (arenaMaxRadiusRatio-arenaMinRadiusRatio)*frac)
+	return a.arenaRadiusTargetFor(a.aliveSnakeCount())
 }
 
 // updateArenaRadius moves the playable circle toward its target. Growth is

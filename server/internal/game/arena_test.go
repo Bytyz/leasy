@@ -19,7 +19,7 @@ func testConfig() Config {
 	c := DefaultConfig()
 	c.MaxPlayers = 100
 	c.Bots = 0
-	c.ArenaRadius = 2000
+	c.ArenaRadius = 16000
 	c.Seed = 42
 	return c
 }
@@ -75,7 +75,7 @@ func TestArenaRadiusScaling(t *testing.T) {
 	c := testConfig()
 	c.MaxPlayers = 1000
 	c.Bots = 0
-	c.ArenaRadius = 2000
+	c.ArenaRadius = 16000
 	a := NewArena(c, nil)
 
 	if math.Abs(a.arenaRadius-1000) > 1e-9 {
@@ -89,60 +89,91 @@ func TestArenaRadiusScaling(t *testing.T) {
 		t.Fatalf("food target = %d, want %d", a.foodTarget, a.foodTargetForRadius(a.arenaRadius, 0))
 	}
 
-	for i := 1; i <= 150; i++ {
-		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
+	setSnakes := func(n int) {
+		clear(a.snakes)
+		for i := 1; i <= n; i++ {
+			id := uint32(i)
+			a.snakes[id] = &Snake{ID: id}
+		}
 	}
-	a.aliveHumans = a.aliveHumanCount()
-	if got := a.targetArenaRadius(); math.Abs(got-1000) > 1e-9 {
-		t.Fatalf("150 online target = %v, want 50%% of radius (1000)", got)
+	for _, tc := range []struct {
+		snakes int
+		want   float64
+	}{
+		{0, 1000},
+		{1, 1000},
+		{2, 1000},
+		{10, 2000},
+		{50, 4000},
+		{150, 8000},
+		{575, 13600},
+		{1000, 19200},
+		{1001, 19200},
+	} {
+		setSnakes(tc.snakes)
+		if tc.snakes > 0 {
+			// Removed snake entries must not inflate the count.
+			removedID := uint32(tc.snakes + 1)
+			a.snakes[removedID] = &Snake{ID: removedID, removed: true}
+		}
+		if got := a.aliveSnakeCount(); got != tc.snakes {
+			t.Fatalf("aliveSnakeCount at %d = %d", tc.snakes, got)
+		}
+		if got := a.targetArenaRadius(); math.Abs(got-tc.want) > 1e-9 {
+			t.Fatalf("%d snakes target = %v, want %v", tc.snakes, got, tc.want)
+		}
+		if tc.snakes > 0 && tc.snakes < 1000 {
+			delete(a.snakes, uint32(tc.snakes+1))
+		}
 	}
-	for i := 151; i <= 575; i++ {
-		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
-	}
-	a.aliveHumans = a.aliveHumanCount()
-	if got := a.targetArenaRadius(); math.Abs(got-1700) > 1e-9 {
-		t.Fatalf("575 online target = %v, want 1700", got)
-	}
-	for i := 576; i <= 1000; i++ {
-		a.players[uint32(i)] = &Player{ID: uint32(i), Alive: true}
-	}
-	a.aliveHumans = a.aliveHumanCount()
-	if got := a.targetArenaRadius(); math.Abs(got-2400) > 1e-9 {
-		t.Fatalf("1000 online target = %v, want 120%% of radius (2400)", got)
-	}
-	a.players[1001] = &Player{ID: 1001, Alive: true}
-	a.aliveHumans = a.aliveHumanCount()
-	if got := a.targetArenaRadius(); math.Abs(got-2400) > 1e-9 {
-		t.Fatalf("over-capacity target = %v, want 2400", got)
-	}
-	delete(a.players, 1001)
+	delete(a.snakes, 1001)
+	delete(a.snakes, 1002)
 
 	// Growth step is 10% of configured radius per second.
+	setSnakes(150)
 	a.arenaRadius = 1000
 	a.updateArenaRadius(1.0)
-	if math.Abs(a.arenaRadius-1200) > 1e-9 {
-		t.Fatalf("radius after growth = %v, want 1200", a.arenaRadius)
+	if math.Abs(a.arenaRadius-2600) > 1e-9 {
+		t.Fatalf("radius after growth = %v, want 2600", a.arenaRadius)
 	}
 	for i := 0; i < 10; i++ {
 		a.updateArenaRadius(1.0)
 	}
-	if math.Abs(a.arenaRadius-2400) > 1e-9 {
-		t.Fatalf("radius at full online = %v, want 2400", a.arenaRadius)
+	if math.Abs(a.arenaRadius-8000) > 1e-9 {
+		t.Fatalf("radius at 150 snakes = %v, want 8000", a.arenaRadius)
 	}
 
-	for i := 1; i <= 1000; i++ {
-		delete(a.players, uint32(i))
+	// Shrink is capped by 0.4 * BaseSpeed (72 units/s), not the nominal 1%.
+	setSnakes(2)
+	a.updateArenaRadius(1.0)
+	if math.Abs(a.arenaRadius-7928) > 1e-9 {
+		t.Fatalf("radius after shrink = %v, want 7928", a.arenaRadius)
 	}
-	a.aliveHumans = a.aliveHumanCount()
-	a.updateArenaRadius(1.0) // shrinks by 1% of configured radius per second
-	if math.Abs(a.arenaRadius-2380) > 1e-9 {
-		t.Fatalf("radius after shrink = %v, want 2380", a.arenaRadius)
-	}
-	for i := 0; i < 70; i++ {
+	for i := 0; i < 200; i++ {
 		a.updateArenaRadius(1.0)
 	}
 	if math.Abs(a.arenaRadius-1000) > 1e-9 {
 		t.Fatalf("radius after full shrink = %v, want 1000", a.arenaRadius)
+	}
+
+	// Bots count toward the map size together with humans.
+	botCfg := testConfig()
+	botCfg.MaxPlayers = 1000
+	botCfg.ArenaRadius = 16000
+	botCfg.Bots = 10
+	ba := NewArena(botCfg, nil)
+	if got := ba.aliveSnakeCount(); got != 10 {
+		t.Fatalf("bot arena snakes = %d, want 10", got)
+	}
+	if got := ba.targetArenaRadius(); math.Abs(got-2000) > 1e-9 {
+		t.Fatalf("10 bots target = %v, want 2000", got)
+	}
+	joinPlayer(ba, 1, 0, &fakeConn{})
+	if got := ba.aliveSnakeCount(); got != 11 {
+		t.Fatalf("bots + human snakes = %d, want 11", got)
+	}
+	if got := ba.targetArenaRadius(); math.Abs(got-2050) > 1e-9 {
+		t.Fatalf("10 bots + human target = %v, want 2050", got)
 	}
 }
 
@@ -687,7 +718,7 @@ func TestSuperBotBoostsWhileHunting(t *testing.T) {
 
 func TestSuperBotEscapesArenaWall(t *testing.T) {
 	cfg := testConfig()
-	cfg.ArenaRadius = 4000 // initial playable radius is half = 2000
+	cfg.ArenaRadius = 32000 // one snake: initial playable radius is base/16 = 2000
 	a := NewArena(cfg, nil)
 	b := &Bot{ID: 0x80000000, Name: "Wall", Difficulty: BotSuper}
 	s := a.newSnake(b.ID, b.Name, 0, true, Vec2{X: 0, Y: 1900}, math.Pi/2, 100)
@@ -1571,7 +1602,7 @@ func TestFoodOutsideZoneLineRemoved(t *testing.T) {
 	a.arenaRadius = 1000
 	inside := a.spawnFood(Vec2{X: 980, Y: 0}, 0.5, 0, FoodAmbient)
 	outside := a.spawnFood(Vec2{X: 1005, Y: 0}, 0.5, 0, FoodAmbient)
-	corpseOutside := a.spawnFood(Vec2{X: 0, Y: -1001}, 5.0, 0, FoodCorpse)
+	corpseOutside := a.spawnFood(Vec2{X: 0, Y: -1010}, 5.0, 0, FoodCorpse)
 	if inside == nil || outside == nil || corpseOutside == nil {
 		t.Fatal("spawn failed")
 	}

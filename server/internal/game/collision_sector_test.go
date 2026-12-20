@@ -112,7 +112,7 @@ func TestVisibleOverlapCapAtContact(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := testConfig()
-			cfg.ArenaRadius = 4000
+			cfg.ArenaRadius = 16000
 			a := NewArena(cfg, nil)
 			ra := radiusForMass(cfg, tc.massA)
 			rb := radiusForMass(cfg, tc.massB)
