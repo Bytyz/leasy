@@ -73,19 +73,12 @@ func (a *Arena) diffFood(p *Player, enc *snapEncoder, head Vec2, viewR float64) 
 					sub = &foodSub{version: cell.version}
 				}
 				p.foodSubs[idx] = sub
-				for _, f := range cell.foods {
+				// cell.sorted is ID-ordered, so sub.foods comes out sorted.
+				sub.foods = slices.Grow(sub.foods[:0], len(cell.sorted))
+				for _, f := range cell.sorted {
 					enc.adds = append(enc.adds, f)
 					sub.foods = append(sub.foods, foodRef{id: f.ID, value: foodWireValue(f.Value)})
 				}
-				slices.SortFunc(sub.foods, func(x, y foodRef) int {
-					switch {
-					case x.id < y.id:
-						return -1
-					case x.id > y.id:
-						return 1
-					}
-					return 0
-				})
 			} else if sub.version != cell.version {
 				a.diffCell(enc, sub, cell)
 				sub.version = cell.version
@@ -109,16 +102,7 @@ func (a *Arena) diffFood(p *Player, enc *snapEncoder, head Vec2, viewR float64) 
 }
 
 func (a *Arena) diffCell(enc *snapEncoder, sub *foodSub, cell *foodCell) {
-	cur := append(enc.pellets[:0], cell.foods...)
-	slices.SortFunc(cur, func(x, y *Food) int {
-		switch {
-		case x.ID < y.ID:
-			return -1
-		case x.ID > y.ID:
-			return 1
-		}
-		return 0
-	})
+	cur := cell.sorted // sorted once per phase by foodGrid.sortDirty
 	old := sub.foods
 	refs := enc.refs[:0]
 	i, j := 0, 0
@@ -141,6 +125,4 @@ func (a *Arena) diffCell(enc *snapEncoder, sub *foodSub, cell *foodCell) {
 	}
 	sub.foods = append(sub.foods[:0], refs...)
 	enc.refs = refs[:0]
-	clear(cur)
-	enc.pellets = cur[:0]
 }

@@ -1,6 +1,9 @@
 package game
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // Both spatial indexes are dense arrays of cells covering the full configured
 // arena (plus a margin). The arena is bounded, so a flat array beats a hash
@@ -75,11 +78,45 @@ type foodCell struct {
 	// Snapshot food sync compares it with the version a viewer last saw, so
 	// unchanged cells cost nothing.
 	version uint32
+	// sorted is foods ordered by ID, refreshed by sortDirty before each
+	// snapshot phase so viewers diff against it without sorting per viewer.
+	sorted []*Food
+	dirty  bool
 }
 
 type foodGrid struct {
 	gridGeom
 	cells []foodCell
+	dirty []int32 // cells changed since the last sortDirty
+}
+
+func (g *foodGrid) markDirty(idx int32, c *foodCell) {
+	c.version++
+	if !c.dirty {
+		c.dirty = true
+		g.dirty = append(g.dirty, idx)
+	}
+}
+
+// sortDirty refreshes the ID-sorted copy of every cell changed since the
+// last call. It runs on the arena goroutine; snapshot workers only read.
+func (g *foodGrid) sortDirty() {
+	for _, idx := range g.dirty {
+		c := &g.cells[idx]
+		c.dirty = false
+		clear(c.sorted)
+		c.sorted = append(c.sorted[:0], c.foods...)
+		slices.SortFunc(c.sorted, func(x, y *Food) int {
+			switch {
+			case x.ID < y.ID:
+				return -1
+			case x.ID > y.ID:
+				return 1
+			}
+			return 0
+		})
+	}
+	g.dirty = g.dirty[:0]
 }
 
 func newFoodGrid(cellSize, halfExtent float64) *foodGrid {
@@ -93,7 +130,7 @@ func (g *foodGrid) insert(f *Food) {
 	f.cell = int32(idx)
 	f.cidx = int32(len(c.foods))
 	c.foods = append(c.foods, f)
-	c.version++
+	g.markDirty(int32(idx), c)
 }
 
 // remove deletes f from its cell in O(1) (swap with the last entry).
@@ -109,7 +146,7 @@ func (g *foodGrid) remove(f *Food) {
 		moved.cidx = int32(i)
 		c.foods[last] = nil
 		c.foods = c.foods[:last]
-		c.version++
+		g.markDirty(f.cell, c)
 	}
 	f.cell = -1
 	f.cidx = -1

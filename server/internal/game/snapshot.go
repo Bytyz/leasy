@@ -78,7 +78,6 @@ type orbWire struct {
 // encoded in parallel.
 type snapEncoder struct {
 	cand      []renderSnake
-	pellets   []*Food
 	adds      []*Food
 	removes   []uint32
 	dropCells []int32
@@ -111,7 +110,6 @@ type renderSnake struct {
 func newSnapEncoder() *snapEncoder {
 	return &snapEncoder{
 		cand:      make([]renderSnake, 0, 64),
-		pellets:   make([]*Food, 0, 256),
 		adds:      make([]*Food, 0, 512),
 		removes:   make([]uint32, 0, 512),
 		dropCells: make([]int32, 0, 64),
@@ -171,6 +169,7 @@ func (a *Arena) sendSnapshots() {
 	}
 	a.prepareOrbWire()
 	a.prepareVisGrid()
+	a.foodGrid.sortDirty()
 	const chunk = 16
 	workers := (len(due) + chunk - 1) / chunk
 	if workers > len(a.encoders) {
@@ -235,6 +234,7 @@ func (a *Arena) sendSnapshot(p *Player) bool {
 	}
 	// Tests move snakes between calls within a tick: always re-index.
 	a.prepareVisGrid()
+	a.foodGrid.sortDirty()
 	ok := a.sendSnapshotWith(p, a.encoders[0])
 	a.collectEncoderStats()
 	return ok
