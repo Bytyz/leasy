@@ -52,19 +52,34 @@ func sectorSidePoints(hx, hy, dx, dy, r float64) (e1x, e1y, e2x, e2y float64) {
 // (apex h, forward direction d, radius r, half-angle 60°). Points inside the
 // sector return 0.
 func pointSectorDistance(px, py, hx, hy, dx, dy, r float64) float64 {
+	if d, inside := pointSectorArcDistance(px, py, hx, hy, dx, dy, r); inside {
+		return d
+	}
+	e1x, e1y, e2x, e2y := sectorSidePoints(hx, hy, dx, dy, r)
+	return pointSectorSideDistance(px, py, hx, hy, e1x, e1y, e2x, e2y)
+}
+
+// pointSectorArcDistance handles points within the sector's angle (ok true):
+// 0 inside the sector, else the gap to the arc.
+func pointSectorArcDistance(px, py, hx, hy, dx, dy, r float64) (float64, bool) {
 	vx, vy := px-hx, py-hy
 	d2 := vx*vx + vy*vy
 	if d2 == 0 {
-		return 0
+		return 0, true
 	}
 	d := math.Sqrt(d2)
 	if vx*dx+vy*dy >= cos60*d {
 		if d <= r {
-			return 0
+			return 0, true
 		}
-		return d - r
+		return d - r, true
 	}
-	e1x, e1y, e2x, e2y := sectorSidePoints(hx, hy, dx, dy, r)
+	return 0, false
+}
+
+// pointSectorSideDistance is the distance to the nearer straight side, for
+// points outside the sector's angle; e1/e2 come from sectorSidePoints.
+func pointSectorSideDistance(px, py, hx, hy, e1x, e1y, e2x, e2y float64) float64 {
 	d1 := pointSegmentDistance(px, py, hx, hy, e1x, e1y)
 	d2s := pointSegmentDistance(px, py, hx, hy, e2x, e2y)
 	if d2s < d1 {
@@ -128,14 +143,23 @@ func segmentSegmentDistance(ax, ay, bx, by, cx, cy, dx, dy float64) float64 {
 // sectorSegmentDistance returns the distance from segment a-b to the head
 // sector (apex h, forward direction d, radius r, half-angle 60°).
 func sectorSegmentDistance(hx, hy, dx, dy, r, ax, ay, bx, by float64) float64 {
-	dmin := pointSectorDistance(ax, ay, hx, hy, dx, dy, r)
+	// The side points are needed at least once below: compute them once
+	// instead of up to three times.
+	e1x, e1y, e2x, e2y := sectorSidePoints(hx, hy, dx, dy, r)
+	dmin, inside := pointSectorArcDistance(ax, ay, hx, hy, dx, dy, r)
+	if !inside {
+		dmin = pointSectorSideDistance(ax, ay, hx, hy, e1x, e1y, e2x, e2y)
+	}
 	if dmin == 0 {
 		return 0
 	}
-	if v := pointSectorDistance(bx, by, hx, hy, dx, dy, r); v < dmin {
+	v, inside := pointSectorArcDistance(bx, by, hx, hy, dx, dy, r)
+	if !inside {
+		v = pointSectorSideDistance(bx, by, hx, hy, e1x, e1y, e2x, e2y)
+	}
+	if v < dmin {
 		dmin = v
 	}
-	e1x, e1y, e2x, e2y := sectorSidePoints(hx, hy, dx, dy, r)
 	if v := segmentSegmentDistance(ax, ay, bx, by, hx, hy, e1x, e1y); v < dmin {
 		dmin = v
 	}

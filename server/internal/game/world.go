@@ -67,8 +67,6 @@ func (a *Arena) addSnake(s *Snake) {
 	a.indexSnake(s)
 }
 
-// removeSnake deletes a snake; stale order/grid entries are skipped until the
-// next rebuild.
 // entrySnake resolves a grid entry to its live snake through the slot index
 // stored at indexing time (a slice access instead of a map lookup). It falls
 // back to the map when the slot no longer matches, e.g. after a removal.
@@ -83,8 +81,14 @@ func (a *Arena) entrySnake(e *segEntry) *Snake {
 
 // refreshSlotRadii caches Radius for every snake in a.order (by slot) so the
 // collision passes compute it once per snake instead of once per grid entry.
-// Masses do not change during the collision/orb-hit phase.
+// detectCollisions changes no mass, so detectOrbHits reuses its cache within
+// the same tick; cake and poop orbs change masses during detectOrbHits, and
+// later hits in that pass keep the radius from the start of the pass.
 func (a *Arena) refreshSlotRadii() {
+	if a.slotRadiusTick == a.tick && len(a.slotRadius) == len(a.order) && a.tick != 0 {
+		return
+	}
+	a.slotRadiusTick = a.tick
 	if cap(a.slotRadius) < len(a.order) {
 		a.slotRadius = make([]float64, len(a.order), len(a.order)*2)
 	}
@@ -102,6 +106,8 @@ func (a *Arena) radiusOf(s *Snake) float64 {
 	return s.Radius(a.cfg)
 }
 
+// removeSnake deletes a snake; stale order/grid entries are skipped until the
+// next rebuild.
 func (a *Arena) removeSnake(id uint32) {
 	if s := a.snakes[id]; s != nil {
 		s.removed = true

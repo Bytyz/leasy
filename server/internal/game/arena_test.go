@@ -183,9 +183,10 @@ func TestArenaRadiusScaling(t *testing.T) {
 	} {
 		setSnakes(tc.snakes)
 		if tc.snakes > 0 {
-			// Removed snake entries must not inflate the count.
+			// A removed snake must not inflate the count.
 			removedID := uint32(tc.snakes + 1)
-			a.snakes[removedID] = &Snake{ID: removedID, removed: true}
+			a.snakes[removedID] = &Snake{ID: removedID}
+			a.removeSnake(removedID)
 		}
 		if got := a.aliveSnakeCount(); got != tc.snakes {
 			t.Fatalf("aliveSnakeCount at %d = %d", tc.snakes, got)

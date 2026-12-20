@@ -46,9 +46,6 @@ func newCollisionScratch() collisionScratch {
 }
 
 func (c *collisionScratch) reset() {
-	for k, v := range c.headEdges {
-		c.headEdges[k] = v[:0]
-	}
 	clear(c.headEdges)
 	clear(c.bodyHit)
 	clear(c.border)
@@ -354,9 +351,6 @@ func (a *Arena) applyDeaths() {
 	clear(ds.killerSkins)
 	clear(ds.killerNets)
 	clear(ds.ranks)
-	for k, v := range ds.killVictims {
-		ds.killVictims[k] = v[:0]
-	}
 	clear(ds.killVictims)
 	ds.killOrder = ds.killOrder[:0]
 

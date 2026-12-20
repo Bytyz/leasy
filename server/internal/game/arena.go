@@ -224,6 +224,7 @@ type Arena struct {
 	deathScratch    deathScratch
 	tickFactors     tickFactors
 	slotRadius      []float64 // Radius by a.order slot, see refreshSlotRadii
+	slotRadiusTick  uint64    // tick slotRadius was filled in
 	corpseCum       []float64 // spawnCorpseFood scratch
 
 	statsMu sync.Mutex
@@ -382,15 +383,10 @@ func (a *Arena) quantRadius() float64 {
 	return a.cfg.ArenaRadius * arenaMaxRadiusRatio
 }
 
-// aliveSnakeCount returns the number of live snakes including bots.
+// aliveSnakeCount returns the number of live snakes including bots:
+// removeSnake deletes the map entry, so the map holds live snakes only.
 func (a *Arena) aliveSnakeCount() int {
-	count := 0
-	for _, s := range a.snakes {
-		if s != nil && !s.removed {
-			count++
-		}
-	}
-	return count
+	return len(a.snakes)
 }
 
 // arenaRadiusAnchors maps the total number of snakes (humans + bots) to a

@@ -134,7 +134,8 @@ func (a *Arena) encodeDeath(victimNet, killerNet uint16, score, bestScore uint32
 		w.U8(0)
 	}
 	w.Str(killerName)
-	// Appended after killerName so older clients can still parse the message.
+	// Appended after killerName. The client rejects trailing bytes, so any
+	// new field here needs a protocol version bump.
 	w.U8(rank)
 	w.U8(deathCause)
 	return w.B

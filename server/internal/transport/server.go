@@ -392,16 +392,16 @@ func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(b.String()))
 }
 
-// handleHealth answers liveness checks. Arena telemetry (tick timings, eat
-// counters...) is only included for local callers: a direct loopback peer
-// that did not come through the proxy (no X-Real-IP). Public callers get
-// {"ok":true} without it (S6).
 func (s *Server) handlePing(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = fmt.Fprintf(w, `{"ok":true,"protocolVersion":%d}`, protocol.ProtocolVersion)
 }
 
+// handleHealth answers liveness checks. Arena telemetry (tick timings, eat
+// counters...) is only included for local callers: a direct loopback peer
+// that did not come through the proxy (no X-Real-IP). Public callers get
+// {"ok":true} without it (S6).
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

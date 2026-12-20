@@ -243,8 +243,8 @@ func (a *Arena) explodeBomb(hit *Snake) {
 	}
 	center := hit.Head
 	blastR := 3 * hit.Radius(a.cfg)
-	// The hit snake always dies, even if its body entry was not picked up by
-	// the query for some reason.
+	// The snake that touched the bomb always dies, protected or not; the
+	// loop below only catches the other snakes in the blast.
 	a.deaths[hit.ID] = 0
 	a.bombVictims[hit.ID] = true
 
