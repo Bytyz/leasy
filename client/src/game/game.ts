@@ -12,6 +12,7 @@ import { HeadHistory } from './head-history';
 import { Minimap } from './minimap';
 import { MouthLayer } from './mouth-layer';
 import { OrbLayer } from './orb-layer';
+import { RadiusSmoother } from './radius-smoother';
 import { CAMERA_ZOOM_RATE, MAX_SNAKE_RADIUS, VIEW_HALF_DIAG } from '../net/constants.ts';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
 import { isRemoteListed, RemoteSnake, shouldForgetRemote, SnapshotClock } from './remote';
@@ -172,6 +173,8 @@ export class Game {
   private cfg: PredictionConfig | null = null;
   private playerId = 0;
   private playRadius = 8000;
+  private playRadiusTarget = 8000;
+  private radiusSmoother = new RadiusSmoother(8000);
   private dead = false;
 
   // RMB slow ability (server-driven): slow remaining, cooldown remaining,
@@ -397,6 +400,8 @@ export class Game {
     this.cfg = predictionConfig(welcome);
     this.playerId = welcome.playerId;
     this.playRadius = welcome.playRadius;
+    this.playRadiusTarget = welcome.playRadius;
+    this.radiusSmoother.reset(welcome.playRadius);
     this.dead = false;
     this.stopRemaining = 0;
     this.stopCooldownRemaining = 0;
@@ -951,6 +956,7 @@ export class Game {
     }
     if (this.reverseAnim && now >= this.reverseAnim.endMs) this.finishSelfReverse(now);
     this.backdrop.updateSweep(now);
+    this.updatePlayRadius(dt);
     this.clock.advance(dt * 1000);
     const stopElapsed = Math.max(0, (now - this.stopSnapshotAt) / 1000);
     this.stopRemaining = Math.max(0, this.stopSnapshotRemaining - stopElapsed);
@@ -1129,7 +1135,7 @@ export class Game {
     }
 
     this.food.animate(now, this.viewRect, this.predicted);
-    this.orbs.animate(now, dt, this.playRadius, this.roundTripMs);
+    this.orbs.animate(now, dt, this.playRadiusTarget, this.roundTripMs);
     this.mouths.animate(now);
     this.fx.draw(now);
     this.updateMinimap(now, false);
@@ -1225,13 +1231,19 @@ export class Game {
     label.scale.set(1 / this.zoom);
   }
 
-  // The server updates the playable circle as players join and leave; the
-  // backdrop follows it (see ArenaBackdrop.resize).
+  // The server updates the playable circle smoothly as players join and
+  // leave; the rendered backdrop follows it with a small critically damped
+  // visual lag so 10 Hz snapshots never make the border jump.
   private setPlayRadius(radius: number): void {
     if (!Number.isFinite(radius) || radius <= 0) return;
-    if (Math.abs(radius - this.playRadius) < 0.01) return;
-    this.playRadius = radius;
-    this.backdrop.resize(radius, this.welcome?.arenaRadius);
+    this.playRadiusTarget = radius;
+  }
+
+  private updatePlayRadius(dt: number): void {
+    const next = this.radiusSmoother.step(this.playRadiusTarget, dt);
+    if (next === this.playRadius) return;
+    this.playRadius = next;
+    this.backdrop.resize(next, this.welcome?.arenaRadius);
   }
 
   /** Hides a remote's visuals without dropping its interpolation buffer. */

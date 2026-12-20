@@ -123,7 +123,7 @@ func TestArenaRadiusExpandsWithPlayerCountsInOneSession(t *testing.T) {
 			t.Fatalf("%d players target = %.4f, want %.4f", stage.players, got, stage.want)
 		}
 		expectedSeconds := (stage.want - prevTarget) / (cfg.ArenaRadius * arenaGrowRatePerSec)
-		maxTicks := int(math.Ceil(expectedSeconds*float64(cfg.TickRate))) + 3
+		maxTicks := int(math.Ceil((expectedSeconds+arenaRadiusInertiaSeconds)*float64(cfg.TickRate))) + 3
 		ticks := 0
 		for math.Abs(a.arenaRadius-stage.want) > 1e-6 && ticks < maxTicks {
 			a.step()
@@ -135,8 +135,8 @@ func TestArenaRadiusExpandsWithPlayerCountsInOneSession(t *testing.T) {
 		elapsed := float64(ticks) / float64(cfg.TickRate)
 		t.Logf("players=%d snakes=%d radius=%.2f target=%.2f growth=%.2fs expected=%.2fs",
 			stage.players, a.aliveSnakeCount(), a.arenaRadius, stage.want, elapsed, expectedSeconds)
-		if elapsed > expectedSeconds+2.0/float64(cfg.TickRate) {
-			t.Fatalf("%d players grew in %.2fs, want <= %.2fs", stage.players, elapsed, expectedSeconds+2.0/float64(cfg.TickRate))
+		if elapsed > expectedSeconds+arenaRadiusInertiaSeconds+2.0/float64(cfg.TickRate) {
+			t.Fatalf("%d players grew in %.2fs, want <= %.2fs", stage.players, elapsed, expectedSeconds+arenaRadiusInertiaSeconds+2.0/float64(cfg.TickRate))
 		}
 		prevTarget = stage.want
 	}
@@ -200,12 +200,17 @@ func TestArenaRadiusScaling(t *testing.T) {
 	delete(a.snakes, 1001)
 	delete(a.snakes, 1002)
 
-	// Growth step is 10% of configured radius per second.
+	// Growth ramps up over 0.4 s: 320 units during the ramp, then 0.6 s at
+	// the 1,600/s cruise speed.
 	setSnakes(150)
 	a.arenaRadius = 1000
+	a.arenaRadiusVel = 0
 	a.updateArenaRadius(1.0)
-	if math.Abs(a.arenaRadius-2600) > 1e-9 {
-		t.Fatalf("radius after growth = %v, want 2600", a.arenaRadius)
+	if math.Abs(a.arenaRadius-2280) > 1e-6 {
+		t.Fatalf("radius after growth = %v, want 2280", a.arenaRadius)
+	}
+	if math.Abs(a.arenaRadiusVel-1600) > 1e-6 {
+		t.Fatalf("radius velocity after growth = %v, want 1600", a.arenaRadiusVel)
 	}
 	for i := 0; i < 10; i++ {
 		a.updateArenaRadius(1.0)
@@ -213,12 +218,21 @@ func TestArenaRadiusScaling(t *testing.T) {
 	if math.Abs(a.arenaRadius-8000) > 1e-9 {
 		t.Fatalf("radius at 150 snakes = %v, want 8000", a.arenaRadius)
 	}
+	if a.arenaRadiusVel != 0 {
+		t.Fatalf("radius velocity at target = %v, want 0", a.arenaRadiusVel)
+	}
 
 	// Shrink is capped by 0.4 * BaseSpeed (72 units/s), not the nominal 1%.
+	// It also eases in over 0.4 s: 14,4 units during the ramp, then 0.6 s at
+	// 72/s.
 	setSnakes(2)
+	a.arenaRadiusVel = 0
 	a.updateArenaRadius(1.0)
-	if math.Abs(a.arenaRadius-7928) > 1e-9 {
-		t.Fatalf("radius after shrink = %v, want 7928", a.arenaRadius)
+	if math.Abs(a.arenaRadius-7942.4) > 1e-6 {
+		t.Fatalf("radius after shrink = %v, want 7942.4", a.arenaRadius)
+	}
+	if math.Abs(a.arenaRadiusVel+72) > 1e-6 {
+		t.Fatalf("radius velocity after shrink = %v, want -72", a.arenaRadiusVel)
 	}
 	for i := 0; i < 200; i++ {
 		a.updateArenaRadius(1.0)
@@ -245,6 +259,79 @@ func TestArenaRadiusScaling(t *testing.T) {
 	}
 	if got := ba.targetArenaRadius(); math.Abs(got-2050) > 1e-9 {
 		t.Fatalf("10 bots + human target = %v, want 2050", got)
+	}
+}
+
+func TestArenaRadiusMovesWithSmoothedInertia(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxPlayers = 1000
+	cfg.Bots = 0
+	cfg.ArenaRadius = 16000
+	a := NewArena(cfg, nil)
+	setSnakes := func(n int) {
+		clear(a.snakes)
+		for i := 1; i <= n; i++ {
+			id := uint32(i)
+			a.snakes[id] = &Snake{ID: id}
+		}
+	}
+	const dt = arenaRadiusStepSeconds
+	setSnakes(150) // target 8000
+	a.arenaRadius = 1000
+	a.arenaRadiusVel = 0
+	a.updateArenaRadius(dt)
+	firstStep := a.arenaRadius - 1000
+	const maxStep = 1600 * dt
+	if firstStep <= 0 || firstStep >= maxStep/4 {
+		t.Fatalf("first growth step = %v, want positive and well below full-speed step %v", firstStep, maxStep)
+	}
+	prevVel := a.arenaRadiusVel
+	for i := 0; i < 60; i++ {
+		before := a.arenaRadius
+		a.updateArenaRadius(dt)
+		delta := a.arenaRadius - before
+		if delta <= 0 || delta > maxStep+1e-9 {
+			t.Fatalf("growth step %d = %v, want (0, %v]", i, delta, maxStep)
+		}
+		if a.arenaRadius > 8000+1e-9 {
+			t.Fatalf("growth overshot target: radius=%v", a.arenaRadius)
+		}
+	}
+	if a.arenaRadiusVel <= prevVel {
+		t.Fatalf("growth velocity did not ramp up: %v -> %v", prevVel, a.arenaRadiusVel)
+	}
+	for i := 0; i < 1000 && math.Abs(a.arenaRadius-8000) > 1e-9; i++ {
+		a.updateArenaRadius(dt)
+	}
+	if math.Abs(a.arenaRadius-8000) > 1e-9 || a.arenaRadiusVel != 0 {
+		t.Fatalf("growth did not settle at target: radius=%v vel=%v", a.arenaRadius, a.arenaRadiusVel)
+	}
+
+	// Reversing the target keeps the old velocity for a moment: the zone
+	// decelerates smoothly instead of reversing in one tick.
+	setSnakes(150)
+	a.arenaRadius = 4000
+	a.arenaRadiusVel = 0
+	for i := 0; i < 33; i++ { // >0.4 s: at full growth speed
+		a.updateArenaRadius(dt)
+	}
+	if math.Abs(a.arenaRadiusVel-1600) > 1e-6 {
+		t.Fatalf("growth velocity before reversal = %v, want 1600", a.arenaRadiusVel)
+	}
+	setSnakes(2) // target 1000, below the current radius
+	before := a.arenaRadius
+	a.updateArenaRadius(dt)
+	if a.arenaRadius <= before {
+		t.Fatalf("zone stopped instantly on reversal: radius %v -> %v", before, a.arenaRadius)
+	}
+	if a.arenaRadiusVel <= 0 || a.arenaRadiusVel >= 1600 {
+		t.Fatalf("reversal velocity = %v, want positive but below 1600", a.arenaRadiusVel)
+	}
+	for i := 0; i < 100 && a.arenaRadiusVel >= 0; i++ {
+		a.updateArenaRadius(dt)
+	}
+	if a.arenaRadiusVel >= 0 {
+		t.Fatalf("velocity did not reverse toward shrinking: %v", a.arenaRadiusVel)
 	}
 }
 
@@ -1714,12 +1801,18 @@ func TestFoodOutsideZoneLineRemoved(t *testing.T) {
 	a2.foodByID = make(map[uint32]*Food)
 	a2.foodGrid = newFoodGrid(400, a2.cfg.ArenaRadius*arenaMaxRadiusRatio*1.05+200)
 	a2.foodAlive, a2.ambientAlive = 0, 0
-	a2.arenaRadius = 1300 // target is 1000, so the next tick shrinks it
+	a2.arenaRadius = 1300 // target is 1000, so ticks shrink it
+	a2.arenaRadiusVel = 0
 	fallingOut := a2.spawnFood(Vec2{X: 1299.5, Y: 0}, 0.5, 0, FoodAmbient)
 	if fallingOut == nil {
 		t.Fatal("spawn failed")
 	}
-	a2.step()
+	for i := 0; i < 60 && a2.arenaRadius > 1299.5; i++ {
+		a2.step()
+	}
+	if a2.arenaRadius > 1299.5 {
+		t.Fatalf("zone did not shrink past the pellet: radius=%v", a2.arenaRadius)
+	}
 	if fallingOut.Alive {
 		t.Fatal("pellet outside the shrunken zone was not removed on tick")
 	}
@@ -1831,7 +1924,7 @@ func TestAmbientRefillsSpreadUniformlyOnSmallMap(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		joinPlayer(a, uint32(i), 0, &fakeConn{})
 	}
-	for i := 0; i < 10 && math.Abs(a.arenaRadius-1250) > 1e-6; i++ {
+	for i := 0; i < 120 && math.Abs(a.arenaRadius-1250) > 1e-6; i++ {
 		a.step()
 	}
 	if math.Abs(a.arenaRadius-1250) > 1e-6 {
