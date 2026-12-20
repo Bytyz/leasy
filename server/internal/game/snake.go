@@ -16,9 +16,13 @@ type Snake struct {
 	Angle       float64
 	TargetAngle float64
 	Mass        float64
-	Boost       bool
-	Boosting    bool
-	Speed       float64
+	// bankedMass is food mass clipped by the maxSnakeMass size cap. It does
+	// not affect size, radius or physics, but still counts toward Score(), so
+	// the score keeps growing past maxSnakeLength.
+	bankedMass float64
+	Boost      bool
+	Boosting   bool
+	Speed      float64
 	// SpeedBonusKind/SpeedBonusUntil hold the timed orb speed modifier
 	// (0 = none, 1 = +20% base speed, 2 = -20% base speed).
 	SpeedBonusKind  uint8
@@ -125,7 +129,7 @@ func (a *Arena) boostDrainRate(s *Snake) float64 {
 	if s == nil || a.cfg.BoostDrain <= 0 {
 		return 0
 	}
-	tier := uint64(s.Score()) / boostDrainLengthStep
+	tier := uint64(scoreForMass(s.Mass)) / boostDrainLengthStep
 	rate := boostDrainMinRate
 	if tier > 1 {
 		rate += float64(tier-1) * boostDrainRateStep
@@ -152,7 +156,7 @@ func (s *Snake) Radius(cfg Config) float64 {
 }
 
 func (s *Snake) Score() uint32 {
-	return scoreForMass(s.Mass)
+	return scoreForMass(s.Mass + s.bankedMass)
 }
 
 // move advances the snake by dt seconds. Body points are sampled along the

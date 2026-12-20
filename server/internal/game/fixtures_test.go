@@ -33,6 +33,7 @@ type fixtureSnake struct {
 	Inverted  bool           `json:"inverted,omitempty"`
 	Boost     bool           `json:"boost,omitempty"`
 	Mass      float64        `json:"mass"`
+	Score     uint32         `json:"score,omitempty"`
 	Angle     float64        `json:"angle"`
 	Head      fixturePoint   `json:"head"`
 	Points    []fixturePoint `json:"points"`
@@ -121,6 +122,7 @@ func fixtureSnakeOf(s decodedSnake) fixtureSnake {
 		Inverted:  s.flags&protocol.FlagInverted != 0,
 		Boost:     s.flags&protocol.FlagBoost != 0,
 		Mass:      round6(s.mass),
+		Score:     s.score,
 		Angle:     round6(s.angle),
 		Head:      fixturePoint{round6(s.head.X), round6(s.head.Y)},
 		Points:    []fixturePoint{},

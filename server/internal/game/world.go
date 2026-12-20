@@ -26,8 +26,9 @@ func (a *Arena) rebuildOrder() {
 	}
 }
 
-// updateRanks assigns each alive snake its 1-based place by mass among all
-// alive snakes (humans + bots) for the HUD rank and snapshot header.
+// updateRanks assigns each alive snake its 1-based place by score among all
+// alive snakes (humans + bots) for the HUD rank, leaderboard and snapshot
+// header. Score can exceed maxSnakeLength once the snake is at the size cap.
 func (a *Arena) updateRanks() {
 	a.ranksDirty = false
 	a.ranksTick = a.tick
@@ -40,10 +41,11 @@ func (a *Arena) updateRanks() {
 		a.rankScratch = append(a.rankScratch, s)
 	}
 	slices.SortStableFunc(a.rankScratch, func(x, y *Snake) int {
+		sx, sy := x.Score(), y.Score()
 		switch {
-		case x.Mass > y.Mass:
+		case sx > sy:
 			return -1
-		case x.Mass < y.Mass:
+		case sx < sy:
 			return 1
 		}
 		return 0

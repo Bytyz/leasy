@@ -4,7 +4,7 @@
 Квантованные координаты — `uint16` в диапазоне `[-arenaRadius, +arenaRadius]`,
 угол — `uint16` в диапазоне `[0, 2π)`.
 
-**Версия протокола: 15** (`ProtocolVersion` в `server/internal/protocol`,
+**Версия протокола: 16** (`ProtocolVersion` в `server/internal/protocol`,
 `PROTOCOL_VERSION` в `client/src/net/protocol.ts`).
 
 Код-эталон: `server/internal/protocol/protocol.go` (константы), кодировщики в
@@ -23,7 +23,7 @@ cd ../client && npm test      # TS-декодер должен совпасть 
 скорости хвоста, повороты, палитра скинов); клиентский тест сверяет с ним
 `client/src/net/constants.ts`.
 
-**Снапшоты v15 зависят от состояния соединения.** Каждый снапшот — дельта
+**Снапшоты v16 зависят от состояния соединения.** Каждый снапшот — дельта
 к предыдущему, отправленному по тому же сокету: тик и `ackSeq`, тела чужих
 змей (след головы), еда по ячейкам, таблица слотов шариков, имена. Клиент
 держит это состояние в `ServerDecoder` (новый на каждый сокет) и
@@ -53,7 +53,7 @@ cd ../client && npm test      # TS-декодер должен совпасть 
 | Поле | Тип |
 |---|---|
 | type | u8 |
-| version | u8 (= 15) |
+| version | u8 (= 16) |
 | tokenLength | u16 |
 | token | UTF-8 |
 
@@ -149,7 +149,7 @@ f32 segmentsPerMass
 u16 baseSegments
 u16 maxSegments
 f32 playRadius          // текущий игровой радиус зоны
-u8  protocolVersion     // = 15
+u8  protocolVersion     // = 16
 ```
 
 ### `0x82 Snapshot`
@@ -182,7 +182,7 @@ repeat snakeCount:      // см. «Змеи» ниже
   uvarint flags         // bit0 boost, bit1 self, bit2 slowed, bit3 identity,
                         // bit4 emote, bit5 size, bit6 seed, bit7 speedUp,
                         // bit8 speedDown, bit9 protected, bit10 invisible,
-                        // bit11 inverted, bit12 pinned
+                        // bit11 inverted, bit12 pinned, bit13 score
   if identity:
     u8  skin
     str name
@@ -190,6 +190,7 @@ repeat snakeCount:      // см. «Змеи» ниже
     u8  emoteId         // 0..9 (клавиши 1..9, 0)
   if self:
     if size: f32 mass
+    if score: uvarint score  // счёт может быть больше 50,000
     u16 angle
     u16 headX           // квантованные координаты
     u16 headY
@@ -417,6 +418,12 @@ str victimName        // имя убитой змеи (u8 длина + UTF-8)
   столкновения погибают и получают `killerId` победителя. Контакты победителя
   с телами или границей чужих змей вне этого столкновения по-прежнему
   смертельны.
+- Ограничение размера (масса ≤ 5000, длина ≤ 50,000) действует только на
+  размер змеи: радиус, сегменты и масса дальше не растут. Еда, съеденная сверх
+  лимита массы, банкуется и продолжает приносить очки: `score = (mass +
+  bankedMass) × 10`, поэтому счёт может превышать 50,000. Ранг и лидерборд
+  сортируются по счёту. Своей змее сервер присылает `score` в снапшоте флагом
+  `FlagScore` (uvarint после массы), когда счёт изменился.
 - RMB-замедление авторитетно на сервере: `Stop` на 1 с (`StopDuration`)
   умножает скорость змеи на 0.5 (включая буст), следующий `Stop` принимается
   не раньше чем через 6 с после активации (`StopCooldown`). Клиент берёт

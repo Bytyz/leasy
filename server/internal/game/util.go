@@ -112,9 +112,12 @@ func turnTowardPlayer(current, target float64, vel *float64, maxRate, dt float64
 }
 
 const (
-	// maxSnakeMass caps both snake length (HUD length = mass * 10, so 50,000)
+	// maxSnakeMass caps snake size: length (HUD length = mass * 10, so 50,000)
 	// and growth beyond which food/cake no longer increase mass. Radius and
 	// segment count are additionally capped at maxBodyRadius and MaxSegments.
+	// This cap applies to size only: food clipped past it is banked in
+	// Snake.bankedMass and still adds to the score, so score is not capped at
+	// 50,000.
 	maxSnakeMass   = 5000.0
 	maxSnakeLength = maxSnakeMass * 10
 )
@@ -131,10 +134,14 @@ func radiusForMass(cfg Config, mass float64) float64 {
 }
 
 func scoreForMass(mass float64) uint32 {
-	if mass < 0 {
-		mass = 0
+	if mass <= 0 {
+		return 0
 	}
-	return uint32(mass * 10)
+	points := mass * 10
+	if points >= float64(math.MaxUint32) {
+		return math.MaxUint32
+	}
+	return uint32(points)
 }
 
 func (a *Arena) segmentCountForMass(mass float64) int {

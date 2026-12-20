@@ -39,7 +39,7 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 15
+const ProtocolVersion = 16
 
 // Client -> server message types.
 const (
@@ -115,6 +115,10 @@ const (
 	// pinned at its oldest point after fast growth). A uvarint trail length
 	// (1/2 units) follows the body; the client cuts its trail to it.
 	FlagPinned = 1 << 12
+	// FlagScore: a self record carries the player's score as a uvarint after
+	// the optional f32 mass. Sent when the score changes; the score keeps
+	// growing past maxSnakeLength even when mass is at the size cap.
+	FlagScore = 1 << 13
 )
 
 // Snapshot header flags (u8).

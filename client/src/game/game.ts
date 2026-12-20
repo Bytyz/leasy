@@ -541,7 +541,7 @@ export class Game {
         this.bonusUntil = now + Math.max(0, snapshot.bonusRemaining) * 1000;
       }
       if (this.ownEmote) this.applyEmote(this.ownEmote, selfSnap.emote, now);
-      const score = Math.round(selfSnap.mass * 10);
+      const score = selfSnap.score;
       const previousMass = this.predicted?.mass ?? 0;
       if (!this.predicted || this.predicted.skin !== selfSnap.skin || this.dead) {
         this.predicted = new PredictedSnake(
@@ -1161,7 +1161,7 @@ export class Game {
   }
 
   /**
-   * Automatic zoom only (no user zoom controls), non-linear by HUD LENGTH
+   * Automatic zoom only (no user zoom controls), non-linear by snake size (mass * 10)
    * (mass * 10). Zoom-out percentage = (1 - zoomFactor) * 100:
    *   spawn -> -50% (close-up), 5,000 -> 0%, 10,000 -> +10%,
    *   50,000 -> +50% (max far, factor 0.5).

@@ -8,7 +8,7 @@ import (
 	"leasy/server/internal/protocol"
 )
 
-// wireDecoder is the reference decoder for protocol v15, written the way the
+// wireDecoder is the reference decoder for protocol v16, written the way the
 // browser client decodes (client/src/net/protocol.ts): it keeps the
 // per-connection state the delta encoding relies on and rebuilds remote
 // bodies from their head trails.
@@ -23,6 +23,7 @@ type wireBody struct {
 
 type wireSnake struct {
 	mass    float64
+	score   uint32
 	bodyLen float64
 	body    wireBody
 }
@@ -83,6 +84,7 @@ type decodedSnake struct {
 	hasEmote bool
 	seed     bool
 	mass     float64
+	score    uint32
 	bodyLen  float64
 	angle    float64
 	head     Vec2
@@ -361,7 +363,10 @@ func (d *wireDecoder) decodeSnake(r *protocol.Reader) (decodedSnake, error) {
 			st.bodyLen = float64(r.Uvarint()) / 2
 		}
 	}
-	s.mass, s.bodyLen = st.mass, st.bodyLen
+	if s.flags&protocol.FlagScore != 0 {
+		st.score = uint32(r.Uvarint())
+	}
+	s.mass, s.score, s.bodyLen = st.mass, st.score, st.bodyLen
 	s.angle = protocol.DequantizeAngle(r.U16())
 	if self {
 		radius := d.quantRadius()

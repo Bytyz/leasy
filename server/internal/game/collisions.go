@@ -311,7 +311,7 @@ func (a *Arena) detectCollisions() {
 }
 
 // trackBestRanks records the best leaderboard position each snake reached.
-// snakes must already be sorted by mass and limited to the top 10.
+// snakes must already be sorted by score and limited to the top 10.
 func (a *Arena) trackBestRanks(snakes []*Snake) {
 	for i, s := range snakes {
 		rank := uint8(i + 1)
@@ -324,8 +324,9 @@ func (a *Arena) trackBestRanks(snakes []*Snake) {
 // currentRank returns the snake's position among all currently alive snakes.
 func (a *Arena) currentRank(target *Snake) int {
 	rank := 1
+	targetScore := target.Score()
 	for _, s := range a.snakes {
-		if s != target && s.Mass > target.Mass {
+		if s != target && s.Score() > targetScore {
 			rank++
 		}
 	}

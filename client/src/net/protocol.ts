@@ -1,7 +1,7 @@
 // Binary wire format. Keep in sync with server/internal/protocol and
 // protocol/PROTOCOL.md.
 //
-// Protocol v15 is stateful: snapshots are deltas against the previous one on
+// Protocol v16 is stateful: snapshots are deltas against the previous one on
 // the same connection (tick/ack, remote bodies, pellets by grid cell, orb
 // slots, names). ServerDecoder keeps that state and expands every snapshot
 // back into absolute values; it mirrors the reference decoder in
@@ -13,7 +13,7 @@ import { ORB_SPEED_MAX, snakeRadius } from './constants.ts';
 export { ORB_SPEED_MAX };
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 15;
+export const PROTOCOL_VERSION = 16;
 
 export const Msg = {
   Input: 0x01,
@@ -59,6 +59,8 @@ export const FlagInvisible = 1 << 10;
 export const FlagInverted = 1 << 11;
 /** The server trail is shorter than the body: cut the trail to TrailLen. */
 export const FlagPinned = 1 << 12;
+/** Self record carries the player's score as a uvarint after the mass. */
+export const FlagScore = 1 << 13;
 
 // Snapshot header flags (u8).
 export const SnapAbsolute = 1 << 0;
@@ -128,6 +130,8 @@ export interface SnakeState {
   seed: boolean;
   skin: number;
   mass: number;
+  /** Player score (self records only; remote records carry 0). */
+  score: number;
   /** Smoothed body length along the trail (remote snakes only). */
   bodyLen: number;
   head: Point;
@@ -529,6 +533,7 @@ class BodyTrail {
 
 interface SyncedSnake {
   mass: number;
+  score: number;
   bodyLen: number;
   body: BodyTrail;
 }
@@ -852,7 +857,7 @@ export class ServerDecoder {
     const emote = (flags & FlagEmote) !== 0 ? r.u8() : null;
     let st = this.snakes.get(id);
     if (!st) {
-      st = { mass: 0, bodyLen: 0, body: new BodyTrail() };
+      st = { mass: 0, score: 0, bodyLen: 0, body: new BodyTrail() };
       this.snakes.set(id, st);
     }
     const self = (flags & FlagSelf) !== 0;
@@ -864,6 +869,7 @@ export class ServerDecoder {
         st.bodyLen = r.uvarint() / 2;
       }
     }
+    if ((flags & FlagScore) !== 0) st.score = r.uvarint();
     const angle = dequantizeAngle(r.u16());
     const seed = (flags & FlagSeed) !== 0;
     let head: Point = { x: 0, y: 0 };
@@ -923,6 +929,7 @@ export class ServerDecoder {
       seed,
       skin: identity?.skin ?? 0,
       mass: st.mass,
+      score: st.score,
       bodyLen: st.bodyLen,
       head,
       angle,

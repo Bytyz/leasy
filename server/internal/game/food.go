@@ -96,11 +96,16 @@ func (a *Arena) consumeFood(s *Snake, f *Food) bool {
 		return false
 	}
 	a.removeFood(f)
-	if s.Mass < maxSnakeMass {
-		s.Mass += f.Value
-		if s.Mass > maxSnakeMass {
-			s.Mass = maxSnakeMass
-		}
+	if s.Mass >= maxSnakeMass {
+		// Size is capped, but eating always awards points: bank the mass
+		// clipped by the size cap so Score() keeps growing past 50,000.
+		s.bankedMass += f.Value
+		return true
+	}
+	s.Mass += f.Value
+	if s.Mass > maxSnakeMass {
+		s.bankedMass += s.Mass - maxSnakeMass
+		s.Mass = maxSnakeMass
 	}
 	return true
 }

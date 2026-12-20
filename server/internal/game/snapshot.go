@@ -31,8 +31,10 @@ type knownSnake struct {
 	epoch    uint32 // Snake.bodyEpoch the client's trail belongs to
 	trailSeq uint64 // last trail point the client has
 	level    int8   // LOD level of the last seed (re-seed when moving closer)
-	mass     uint32 // last sent mass: mass*10 (remote) or float32 bits (self)
-	bodyLen  uint32 // last sent body length * 2 (remote)
+	// mass     uint32 // last sent mass: mass*10 (remote) or float32 bits (self)
+	mass    uint32
+	score   uint32 // last sent self score
+	bodyLen uint32 // last sent body length * 2 (remote)
 }
 
 // orbSlot is one entry of the viewer's orb table (see writeOrbs).
@@ -47,7 +49,7 @@ type orbSlot struct {
 }
 
 // viewerSync holds the per-connection header/orb/leaderboard state that the
-// v15 delta encoding is relative to. Reset whenever the client is told to
+// v16 delta encoding is relative to. Reset whenever the client is told to
 // reset (first snapshot, or after a snapshot was dropped).
 type viewerSync struct {
 	valid      bool

@@ -18,7 +18,8 @@ func writeIdentityAndEmote(w *protocol.Writer, s *Snake, flags uint64) {
 }
 
 // writeSelf writes the viewer's own snake: no body (the client predicts it),
-// exact f32 mass when it changed, and the quantized authoritative head.
+// exact f32 mass and score when they changed, and the quantized authoritative
+// head.
 func (a *Arena) writeSelf(w *protocol.Writer, p *Player, s *Snake) {
 	flags := a.snakeFlags(s) | protocol.FlagSelf
 	k, had := p.known[s.netID]
@@ -30,17 +31,24 @@ func (a *Arena) writeSelf(w *protocol.Writer, p *Player, s *Snake) {
 	if fresh || massBits != k.mass {
 		flags |= protocol.FlagSize
 	}
+	score := s.Score()
+	if fresh || score != k.score {
+		flags |= protocol.FlagScore
+	}
 	w.U16(s.netID)
 	w.Uvarint(flags)
 	writeIdentityAndEmote(w, s, flags)
 	if flags&protocol.FlagSize != 0 {
 		w.F32(math.Float32frombits(massBits))
 	}
+	if flags&protocol.FlagScore != 0 {
+		w.Uvarint(uint64(score))
+	}
 	radius := a.quantRadius()
 	w.U16(protocol.QuantizeAngle(s.Angle))
 	w.U16(protocol.Quantize(s.Head.X, radius))
 	w.U16(protocol.Quantize(s.Head.Y, radius))
-	p.known[s.netID] = knownSnake{ident: s.ident, seen: p.snapCount, mass: massBits}
+	p.known[s.netID] = knownSnake{ident: s.ident, seen: p.snapCount, mass: massBits, score: score}
 }
 
 // maxTrailDelta caps how many new trail points a body delta may carry; a
