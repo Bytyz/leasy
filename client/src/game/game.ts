@@ -464,8 +464,8 @@ export class Game {
 
   applySnapshot(snapshot: Snapshot): void {
     if (!this.cfg) return;
-    this.setPlayRadius(snapshot.playRadius);
     const now = performance.now();
+    this.setPlayRadius(snapshot.playRadius, now);
     const serverMs = snapshot.tick * this.tickMs;
     this.clock.observe(serverMs, now);
     this.stopSnapshotRemaining = snapshot.stopRemaining;
@@ -956,7 +956,7 @@ export class Game {
     }
     if (this.reverseAnim && now >= this.reverseAnim.endMs) this.finishSelfReverse(now);
     this.backdrop.updateSweep(now);
-    this.updatePlayRadius(dt);
+    this.updatePlayRadius(dt, now);
     this.clock.advance(dt * 1000);
     const stopElapsed = Math.max(0, (now - this.stopSnapshotAt) / 1000);
     this.stopRemaining = Math.max(0, this.stopSnapshotRemaining - stopElapsed);
@@ -1232,15 +1232,17 @@ export class Game {
   }
 
   // The server updates the playable circle smoothly as players join and
-  // leave; the rendered backdrop follows it with a small critically damped
-  // visual lag so 10 Hz snapshots never make the border jump.
-  private setPlayRadius(radius: number): void {
+  // leave; the rendered backdrop follows it with velocity feed-forward and a
+  // critically damped correction so 10 Hz snapshots never make the border or
+  // the red hazard tint pulse between updates.
+  private setPlayRadius(radius: number, now: number): void {
     if (!Number.isFinite(radius) || radius <= 0) return;
     this.playRadiusTarget = radius;
+    this.radiusSmoother.setTarget(radius, now);
   }
 
-  private updatePlayRadius(dt: number): void {
-    const next = this.radiusSmoother.step(this.playRadiusTarget, dt);
+  private updatePlayRadius(dt: number, now: number): void {
+    const next = this.radiusSmoother.step(dt, now);
     if (next === this.playRadius) return;
     this.playRadius = next;
     this.backdrop.resize(next, this.welcome?.arenaRadius);
