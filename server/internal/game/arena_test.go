@@ -1822,6 +1822,76 @@ func TestFoodOverflowTrimRemovesVisibleAtCeiling(t *testing.T) {
 	}
 }
 
+func TestAmbientRefillsSpreadUniformlyOnSmallMap(t *testing.T) {
+	cfg := testConfig()
+	cfg.Bots = 0
+	cfg.MaxPlayers = 1000
+	cfg.Seed = 42
+	a := NewArena(cfg, nil)
+	for i := 1; i <= 4; i++ {
+		joinPlayer(a, uint32(i), 0, &fakeConn{})
+	}
+	for i := 0; i < 10 && math.Abs(a.arenaRadius-1250) > 1e-6; i++ {
+		a.step()
+	}
+	if math.Abs(a.arenaRadius-1250) > 1e-6 {
+		t.Fatalf("four-player arena radius = %v, want 1250", a.arenaRadius)
+	}
+	// 400 area-based + 4 players * 25 * 2 online bonus.
+	if a.foodTarget != 600 {
+		t.Fatalf("small arena food target = %d, want 600", a.foodTarget)
+	}
+
+	const cycles = 1200
+	sectors := make([]int, 12)
+	radial := make([]int, 5)
+	spawned := 0
+	for i := 0; i < cycles; i++ {
+		victim := a.foods[a.rng.Intn(len(a.foods))]
+		a.removeFood(victim)
+		before := a.foodAlive
+		a.fillFoodToTarget()
+		if a.foodAlive != before+1 {
+			t.Fatalf("refill %d: food alive %d, want %d", i, a.foodAlive, before+1)
+		}
+		nf := a.foods[len(a.foods)-1]
+		if nf.Kind != FoodAmbient || !nf.Alive {
+			t.Fatalf("refill %d spawned non-ambient food", i)
+		}
+		spawned++
+		ang := math.Atan2(nf.Pos.Y, nf.Pos.X)
+		if ang < 0 {
+			ang += 2 * math.Pi
+		}
+		sectors[int(ang/(2*math.Pi)*12)%12]++
+		r := math.Hypot(nf.Pos.X, nf.Pos.Y) / a.arenaRadius
+		bin := int(r * 5)
+		if bin > 4 {
+			bin = 4
+		}
+		radial[bin]++
+	}
+	if spawned != cycles {
+		t.Fatalf("refilled %d pellets, want %d", spawned, cycles)
+	}
+
+	// Uniform angular distribution: 12 equal sectors, ~100 refills each.
+	for i, count := range sectors {
+		if count < 50 || count > 150 {
+			t.Fatalf("refills are clustered by sector: sector %d = %d, sectors=%v", i, count, sectors)
+		}
+	}
+	// Uniform area distribution: radial bins cover 4%, 12%, 20%, 28%, 36%.
+	wantRadial := [5]float64{0.04, 0.12, 0.20, 0.28, 0.36}
+	for i, count := range radial {
+		lo := int(wantRadial[i]*cycles*0.70) - 5
+		hi := int(wantRadial[i]*cycles*1.30) + 5
+		if count < lo || count > hi {
+			t.Fatalf("refills are not uniform by radius: bin %d = %d, want %d..%d (all=%v)", i, count, lo, hi, radial)
+		}
+	}
+}
+
 func TestAmbientSpawnAvoidsDenseCenter(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	a.foods = nil

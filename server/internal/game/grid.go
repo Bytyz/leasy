@@ -115,6 +115,27 @@ func (g *foodGrid) remove(f *Food) {
 	f.cidx = -1
 }
 
+func (g *foodGrid) countWithin(x, y, radius float64) int {
+	if radius <= 0 {
+		return 0
+	}
+	x0, x1, y0, y1 := g.span(x, y, radius, 0)
+	r2 := radius * radius
+	p := Vec2{x, y}
+	count := 0
+	for cy := y0; cy <= y1; cy++ {
+		row := cy * g.n
+		for cx := x0; cx <= x1; cx++ {
+			for _, f := range g.cells[row+cx].foods {
+				if dist2(p, f.Pos) <= r2 {
+					count++
+				}
+			}
+		}
+	}
+	return count
+}
+
 func (g *foodGrid) query(x, y, radius float64, dst []*Food) []*Food {
 	dst = dst[:0]
 	if radius <= 0 {

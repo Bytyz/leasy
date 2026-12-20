@@ -48,10 +48,13 @@ const (
 	foodTrimFastRate        = 6.0  // extra fraction multiplier near the 20% buffer
 	foodTrimCurvePower      = 4.0
 
-	// Number of random candidates scored when placing a new ambient pellet in
-	// the emptiest spot (with a bias toward the arena center).
-	ambientSpawnCandidates   = 16
-	ambientSpawnCenterWeight = 6.0
+	// Ambient refill sampling: candidates are uniform over the playable disk;
+	// a candidate is rejected only when a local neighborhood is much denser
+	// than the target average, so normal refills stay uniformly spread (no
+	// edge/sector bias) while dense clusters such as corpse piles are avoided.
+	ambientSpawnCandidates     = 16
+	ambientSpawnLocalNeighbors = 24.0 // expected pellets inside the density window
+	ambientSpawnDensityFactor  = 2.0  // reject above this multiple of the expected count
 )
 
 // foodWireValue encodes a raw mass value as the 0.1-unit integer used on the
@@ -466,33 +469,34 @@ func (a *Arena) trimFoodOutsideArena() {
 	}
 }
 
-// localFoodCount returns how many live pellets are in the 3x3 block of food
-// cells around (x, y), used to rank candidate spawn spots.
-func (a *Arena) localFoodCount(x, y float64) int {
-	g := a.foodGrid
-	cx, cy := g.coord(x), g.coord(y)
-	count := 0
-	for oy := -1; oy <= 1; oy++ {
-		row := clampInt(cy+oy, 0, g.n-1) * g.n
-		for ox := -1; ox <= 1; ox++ {
-			count += len(g.cells[row+clampInt(cx+ox, 0, g.n-1)].foods)
-		}
-	}
-	return count
-}
-
-// pickAmbientSpawnPos samples random points in the playable circle and picks
-// the one with the fewest nearby pellets, with a mild bias toward the center.
-// This makes refills appear in the emptiest places instead of clumping.
+// pickAmbientSpawnPos picks a uniformly random point in the playable disk and
+// only resamples when that point's local neighborhood is unusually crowded
+// (for example a dense corpse pile). Unlike picking the emptiest of several
+// candidates, rejection sampling does not bias respawns toward boundary
+// sectors on small maps.
 func (a *Arena) pickAmbientSpawnPos() Vec2 {
-	best := a.randomFoodPos()
-	bestScore := math.Inf(1)
+	if a.arenaRadius <= 0 {
+		return Vec2{}
+	}
+	target := a.foodTarget
+	if target < 1 {
+		target = 1
+	}
+	queryR := a.arenaRadius * math.Sqrt(ambientSpawnLocalNeighbors/float64(target))
+	if queryR > a.arenaRadius {
+		queryR = a.arenaRadius
+	}
+	threshold := int(math.Ceil(ambientSpawnLocalNeighbors * ambientSpawnDensityFactor))
+	best := Vec2{}
+	bestCount := math.MaxInt
 	for i := 0; i < ambientSpawnCandidates; i++ {
 		cand := a.randomFoodPos()
-		r2 := (cand.X*cand.X + cand.Y*cand.Y) / (a.arenaRadius * a.arenaRadius)
-		score := float64(a.localFoodCount(cand.X, cand.Y)) + ambientSpawnCenterWeight*r2
-		if score < bestScore {
-			bestScore = score
+		count := a.foodGrid.countWithin(cand.X, cand.Y, queryR)
+		if count <= threshold {
+			return cand
+		}
+		if count < bestCount {
+			bestCount = count
 			best = cand
 		}
 	}

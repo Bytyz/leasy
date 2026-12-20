@@ -306,10 +306,12 @@ func TestReconnectResumesSnake(t *testing.T) {
 	conn := &fakeConn{}
 	joinPlayer(a, 1, 7, conn)
 	s := a.snakes[1]
-	s.Mass = 321
 	a.PostLeave(1, conn)
 	a.step()
 	head := s.Head
+	// Step may have picked up a nearby pellet; set the state after it and
+	// check that resuming preserves it.
+	s.Mass = 321
 
 	next := &fakeConn{}
 	joinPlayer(a, 2, 7, next)
