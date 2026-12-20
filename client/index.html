@@ -94,7 +94,7 @@
                 "name": "How many players can play in one arena?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Each arena supports up to 1,000 players and includes 150 AI opponents, so the .io arena always feels active."
+                  "text": "Each arena supports up to 1,000 players. The AI roster starts at 150 bots and scales down as more real players join."
                 }
               },
               {
@@ -111,6 +111,22 @@
                 "acceptedAnswer": {
                   "@type": "Answer",
                   "text": "Yes. LEasy Snake works on modern desktop and mobile browsers with touch steering, a boost button and a responsive HUD."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do collisions work in LEasy Snake?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Only contacts involving a head are deadly. Your head is the 120-degree sector facing your eyes; if it touches any part of another snake, including the sides or back of its head outside its own head sector, you crash and lose. Body-to-body contact does nothing, even when snakes overlap after spawn protection expires. Collisions use body capsules with hitboxes at 80% of the visible radius, capped so the visible shapes never overlap more than 10 world units before contact registers."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Who wins a head-to-head collision?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "When the 120-degree head sectors of two snakes touch, they collide head-on. The heavier snake (higher mass) always survives with no randomness. If both snakes have exactly the same mass, the snake further to the left wins (smaller head X coordinate; a lower player ID breaks an exact vertical tie). The loser is eliminated, and the winner is credited with the kill."
                 }
               }
             ]
@@ -349,7 +365,7 @@
             <ul>
               <li>Steer with the mouse, finger, or Left/Right arrow keys.</li>
               <li>Hold LMB, Space or Up arrow to boost and burn mass.</li>
-              <li>Press RMB or Down arrow to slow down for one second and turn sharply.</li>
+              <li>Press RMB or Down arrow to slow down to half speed for one second and turn sharply (6-second cooldown).</li>
               <li>Eat food to grow, avoid other snakes, and reach the top of the leaderboard.</li>
               <li>Press 1–0 to send quick reactions visible to nearby players.</li>
             </ul>
@@ -364,7 +380,7 @@
             </details>
             <details>
               <summary>How many players can play in one arena?</summary>
-              <p>Each arena supports up to 1,000 players and includes 150 AI opponents, so the .io arena always feels active.</p>
+              <p>Each arena supports up to 1,000 players. The AI roster starts at 150 bots and scales down as more real players join.</p>
             </details>
             <details>
               <summary>Is LEasy Snake similar to slither.io?</summary>
@@ -373,6 +389,14 @@
             <details>
               <summary>Can I play LEasy Snake on mobile?</summary>
               <p>Yes. LEasy Snake works on modern desktop and mobile browsers with touch steering, a boost button and a responsive HUD.</p>
+            </details>
+            <details>
+              <summary>How do collisions work in LEasy Snake?</summary>
+              <p>Only contacts involving a head are deadly. Your head is the 120-degree sector facing your eyes; if it touches any part of another snake, including the sides or back of its head outside its own head sector, you crash and lose. Body-to-body contact does nothing, even when snakes overlap after spawn protection expires. Collisions use body capsules with hitboxes at 80% of the visible radius, capped so the visible shapes never overlap more than 10 world units before contact registers.</p>
+            </details>
+            <details>
+              <summary>Who wins a head-to-head collision?</summary>
+              <p>When the 120-degree head sectors of two snakes touch, they collide head-on. The heavier snake (higher mass) always survives with no randomness. If both snakes have exactly the same mass, the snake further to the left wins (smaller head X coordinate; a lower player ID breaks an exact vertical tie). The loser is eliminated, and the winner is credited with the kill.</p>
             </details>
             </section>
           </details>
