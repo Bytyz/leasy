@@ -10,7 +10,9 @@ import { FoodLayer } from './food-layer';
 import { FxLayer } from './fx-layer';
 import { HeadHistory } from './head-history';
 import { Minimap } from './minimap';
+import { MouthLayer, type MouthSoundKind } from './mouth-layer';
 import { OrbLayer } from './orb-layer';
+import { RadiusSmoother } from './radius-smoother';
 import { CAMERA_ZOOM_RATE, MAX_SNAKE_RADIUS, OrbType, VIEW_HALF_DIAG } from '../net/constants.ts';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
 import { isRemoteListed, RemoteSnake, shouldForgetRemote, SnapshotClock } from './remote';
@@ -21,6 +23,7 @@ import type { ViewRect } from './util';
 
 export type BonusTimerKind = 'speed' | 'slow' | 'invis' | 'zoom' | 'antizoom' | 'invert' | 'magnet';
 const BONUS_TIMER_KINDS: readonly BonusTimerKind[] = ['speed', 'slow', 'invis', 'zoom', 'antizoom', 'invert', 'magnet'];
+const MOUTH_SOUND_RADIUS = 1000;
 
 export interface GameCallbacks {
   onScore(score: number, mass: number): void;
@@ -29,6 +32,7 @@ export interface GameCallbacks {
   onEatRequest(foodId: number): void;
   onStopState(stopRemaining: number, cooldownRemaining: number): void;
   onBonusTimer(kind: BonusTimerKind, remainingSeconds: number): void;
+  onMouthSound(kind: MouthSoundKind): void;
   /**
    * Control inversion started (true) or ended (false) for the live snake.
    * The server mirrors steering itself (pi - input) and re-anchors its stored
@@ -158,6 +162,7 @@ export class Game {
 
   private world = new Container();
   private backdrop = new ArenaBackdrop();
+  private mouths = new MouthLayer((x, y, kind) => this.handleMouthSound(x, y, kind));
   private food = new FoodLayer((foodId) => this.callbacks.onEatRequest(foodId));
   private orbs = new OrbLayer();
   private snakeLayer = new Container();
@@ -169,6 +174,8 @@ export class Game {
   private cfg: PredictionConfig | null = null;
   private playerId = 0;
   private playRadius = 8000;
+  private playRadiusTarget = 8000;
+  private radiusSmoother = new RadiusSmoother(8000);
   private dead = false;
 
   // RMB slow ability (server-driven): slow remaining, cooldown remaining,
@@ -260,6 +267,8 @@ export class Game {
       this.backdrop.hazard,
       this.food.container,
       this.food.glintContainer,
+      // Ground mouths sit above food but under every snake body.
+      this.mouths.container,
       this.snakeLayer,
       this.fx.container,
       this.backdrop.border,
@@ -278,6 +287,7 @@ export class Game {
 
     this.food.init();
     this.orbs.init();
+    await this.mouths.init();
     this.emoteTextures = await loadEmoteTextures();
     this.ownEmote = this.createEmoteView();
     this.ownInvertIcon = this.createInvertIcon();
@@ -393,6 +403,8 @@ export class Game {
     this.cfg = predictionConfig(welcome);
     this.playerId = welcome.playerId;
     this.playRadius = welcome.playRadius;
+    this.playRadiusTarget = welcome.playRadius;
+    this.radiusSmoother.reset(welcome.playRadius);
     this.dead = false;
     this.stopRemaining = 0;
     this.stopCooldownRemaining = 0;
@@ -431,6 +443,8 @@ export class Game {
     this.lastTotal = -1;
     this.food.reset();
     this.orbs.clear();
+    this.mouths.clear();
+    this.mouths.setWelcome(welcome);
     this.clearRemotes();
     this.hideEmote(this.ownEmote);
     if (this.ownInvertIcon) this.ownInvertIcon.visible = false;
@@ -453,13 +467,14 @@ export class Game {
 
   applySnapshot(snapshot: Snapshot): void {
     if (!this.cfg) return;
-    this.setPlayRadius(snapshot.playRadius);
     const now = performance.now();
+    this.setPlayRadius(snapshot.playRadius, now);
     const serverMs = snapshot.tick * this.tickMs;
     this.clock.observe(serverMs, now);
     this.stopSnapshotRemaining = snapshot.stopRemaining;
     this.stopSnapshotCooldown = snapshot.stopCooldown;
     this.stopSnapshotAt = now;
+    this.mouths.apply(snapshot.mouths, now);
     const gen = ++this.snapshotGen;
     const selfSnap = snapshot.snakes.find((s) => s.self || s.id === this.playerId) ?? null;
 
@@ -941,6 +956,7 @@ export class Game {
     }
     if (this.reverseAnim && now >= this.reverseAnim.endMs) this.finishSelfReverse(now);
     this.backdrop.updateSweep(now);
+    this.updatePlayRadius(dt, now);
     this.clock.advance(dt * 1000);
     const stopElapsed = Math.max(0, (now - this.stopSnapshotAt) / 1000);
     this.stopRemaining = Math.max(0, this.stopSnapshotRemaining - stopElapsed);
@@ -1119,7 +1135,8 @@ export class Game {
     }
 
     this.food.animate(now, this.viewRect, this.predicted);
-    this.orbs.animate(now, dt, this.playRadius, this.roundTripMs);
+    this.orbs.animate(now, dt, this.playRadiusTarget, this.roundTripMs);
+    this.mouths.animate(now);
     this.fx.draw(now);
     this.updateMinimap(now, false);
   }
@@ -1214,13 +1231,30 @@ export class Game {
     label.scale.set(1 / this.zoom);
   }
 
-  // The server updates the playable circle as players join and leave; the
-  // backdrop follows it (see ArenaBackdrop.resize).
-  private setPlayRadius(radius: number): void {
+  // The server updates the playable circle smoothly as players join and
+  // leave; the rendered backdrop follows it with velocity feed-forward and a
+  // critically damped correction so 10 Hz snapshots never make the border or
+  // the red hazard tint pulse between updates.
+  private setPlayRadius(radius: number, now: number): void {
     if (!Number.isFinite(radius) || radius <= 0) return;
-    if (Math.abs(radius - this.playRadius) < 0.01) return;
-    this.playRadius = radius;
-    this.backdrop.resize(radius, this.welcome?.arenaRadius);
+    this.playRadiusTarget = radius;
+    this.radiusSmoother.setTarget(radius, now);
+  }
+
+  private updatePlayRadius(dt: number, now: number): void {
+    const next = this.radiusSmoother.step(dt, now);
+    if (next === this.playRadius) return;
+    this.playRadius = next;
+    this.backdrop.resize(next, this.welcome?.arenaRadius);
+  }
+
+  private handleMouthSound(x: number, y: number, kind: MouthSoundKind): void {
+    if (this.dead) return;
+    const dx = x - this.cameraX;
+    const dy = y - this.cameraY;
+    if (dx * dx + dy * dy <= MOUTH_SOUND_RADIUS * MOUTH_SOUND_RADIUS) {
+      this.callbacks.onMouthSound(kind);
+    }
   }
 
   /** Hides a remote's visuals without dropping its interpolation buffer. */

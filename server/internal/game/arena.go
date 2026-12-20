@@ -196,9 +196,14 @@ type Arena struct {
 	foodGrid         *foodGrid
 	segGrid          *segGrid
 	orbs             []*Orb
+	mouths           []*Mouth
 	deathCauses      map[uint32]uint8
 	nextOrbID        uint32
+	nextMouthID      uint32
+	mouthWire        []mouthWire
+	mouthWireTick    uint64
 	orbSegScratch    []segEntry
+	mouthSegScratch  []segEntry
 	bombVictims      map[uint32]bool
 	foodTarget       int
 	maxFood          int
@@ -210,11 +215,12 @@ type Arena struct {
 	ambientAlive     int
 	nextFoodID       uint32
 
-	tick          uint64
-	lastHumanTick uint64
-	arenaRadius   float64 // current playable circle, driven by alive snakes
-	rng           *rand.Rand
-	netIDs        *netIDAlloc
+	tick           uint64
+	lastHumanTick  uint64
+	arenaRadius    float64 // current playable circle, driven by alive snakes
+	arenaRadiusVel float64 // units/sec, smoothed toward the target for inertia
+	rng            *rand.Rand
+	netIDs         *netIDAlloc
 
 	snapshotEvery    int
 	leaderboardEvery int
@@ -289,7 +295,9 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		deathCauses:     make(map[uint32]uint8, 64),
 		bombVictims:     make(map[uint32]bool, 16),
 		nextOrbID:       1,
+		nextMouthID:     1,
 		orbSegScratch:   make([]segEntry, 0, 64),
+		mouthSegScratch: make([]segEntry, 0, 64),
 		foodScratch:     make([]*Food, 0, 1024),
 		segScratch:      make([]segEntry, 0, 512),
 		superObstacles:  make([]superObstacle, 0, 128),
@@ -364,11 +372,16 @@ const (
 	// radius grows linearly to 120% at MaxPlayers (1000).
 	arenaMaxRadiusRatio   = 1.2
 	arenaRadiusFullSnakes = 150
-	arenaGrowRatePerSec   = 0.10 // fraction of configured radius per second
-	arenaShrinkRatePerSec = 0.01 // fraction of configured radius per second
+	arenaGrowRatePerSec   = 1.0 / 60.0  // fraction of configured radius per second
+	arenaShrinkRatePerSec = 1.0 / 600.0 // fraction of configured radius per second
 	// The wall never closes in faster than this share of base speed, so a
 	// snake heading inward always outruns it.
-	arenaShrinkMaxSpeedShare = 0.4
+	arenaShrinkMaxSpeedShare = 1.0 / 15.0
+	// Time to accelerate from rest to full speed (or brake back to rest):
+	// gives the zone a smooth, readable inertia instead of snapping at joins
+	// and stops.
+	arenaRadiusInertiaSeconds = 2.0
+	arenaRadiusStepSeconds    = 1.0 / 60.0
 )
 
 // aliveHumanCount returns the number of active human players (bots and
@@ -454,16 +467,86 @@ func (a *Arena) targetArenaRadius() float64 {
 
 // updateArenaRadius moves the playable circle toward its target. Growth is
 // quick, shrinking is slow enough for snakes near the edge to turn inward.
+// Speed changes are acceleration-limited with a little inertia, so joins,
+// deaths and target changes ease in and out instead of snapping.
 func (a *Arena) updateArenaRadius(dt float64) {
-	target := a.targetArenaRadius()
-	switch {
-	case target > a.arenaRadius:
-		step := a.cfg.ArenaRadius * arenaGrowRatePerSec * dt
-		a.arenaRadius = math.Min(target, a.arenaRadius+step)
-	case target < a.arenaRadius:
-		rate := math.Min(a.cfg.ArenaRadius*arenaShrinkRatePerSec, a.cfg.BaseSpeed*arenaShrinkMaxSpeedShare)
-		a.arenaRadius = math.Max(target, a.arenaRadius-rate*dt)
+	if dt <= 0 {
+		return
 	}
+	for dt > arenaRadiusStepSeconds {
+		a.updateArenaRadiusStep(arenaRadiusStepSeconds)
+		dt -= arenaRadiusStepSeconds
+	}
+	a.updateArenaRadiusStep(dt)
+}
+
+func (a *Arena) updateArenaRadiusStep(dt float64) {
+	target := a.targetArenaRadius()
+	diff := target - a.arenaRadius
+	if math.Abs(diff) < 1e-9 {
+		a.arenaRadius = target
+		a.arenaRadiusVel = 0
+		return
+	}
+	growMax := a.cfg.ArenaRadius * arenaGrowRatePerSec
+	shrinkMax := math.Min(a.cfg.ArenaRadius*arenaShrinkRatePerSec, a.cfg.BaseSpeed*arenaShrinkMaxSpeedShare)
+	growAccel := growMax / arenaRadiusInertiaSeconds
+	shrinkAccel := shrinkMax / arenaRadiusInertiaSeconds
+
+	moveMax, moveAccel := growMax, growAccel
+	if diff < 0 {
+		moveMax, moveAccel = shrinkMax, shrinkAccel
+	}
+	// Braking curve: top speed tapers near the target so the zone settles
+	// without a hard stop.
+	desiredSpeed := math.Min(moveMax, math.Sqrt(2*moveAccel*math.Abs(diff)))
+	desiredVel := desiredSpeed
+	if diff < 0 {
+		desiredVel = -desiredSpeed
+	}
+
+	// Inertia: positive motion ramps with growth acceleration, negative
+	// motion with shrink acceleration; reversing crosses zero smoothly.
+	oldV := a.arenaRadiusVel
+	v := approachArenaVelocity(oldV, desiredVel, dt, growAccel, shrinkAccel)
+
+	next := a.arenaRadius + (oldV+v)*0.5*dt
+	if (diff > 0 && next >= target) || (diff < 0 && next <= target) {
+		a.arenaRadius = target
+		a.arenaRadiusVel = 0
+		return
+	}
+	a.arenaRadius = next
+	a.arenaRadiusVel = v
+}
+
+// approachArenaVelocity moves radius velocity toward desiredVel with the
+// growth/shrink acceleration limits, splitting a step at zero when inertia
+// carries the zone through a reversal.
+func approachArenaVelocity(v, desiredVel, dt, growAccel, shrinkAccel float64) float64 {
+	if desiredVel > v {
+		if v < 0 {
+			stop := -v / shrinkAccel
+			if stop >= dt {
+				return v + shrinkAccel*dt
+			}
+			dt -= stop
+			return math.Min(desiredVel, growAccel*dt)
+		}
+		return math.Min(desiredVel, v+growAccel*dt)
+	}
+	if desiredVel < v {
+		if v > 0 {
+			stop := v / growAccel
+			if stop >= dt {
+				return v - growAccel*dt
+			}
+			dt -= stop
+			return math.Max(desiredVel, -shrinkAccel*dt)
+		}
+		return math.Max(desiredVel, v-shrinkAccel*dt)
+	}
+	return v
 }
 
 func maxInt(a, b int) int {
@@ -630,6 +713,7 @@ func (a *Arena) step() {
 	}
 	a.foodTarget = a.foodTargetForRadius(a.arenaRadius, a.aliveHumans)
 	a.maxFood = a.foodAmbientCap()
+	a.updateMouths()
 
 	a.rebuildOrder()
 	// End inversions before applying this tick's input: a client that already
@@ -697,6 +781,7 @@ func (a *Arena) step() {
 	clear(a.bombVictims)
 	a.detectCollisions()
 	a.detectOrbHits()
+	a.detectMouthHits()
 	a.expireDisconnected()
 	a.applyDeaths()
 	if a.tick%uint64(a.cfg.TickRate) == 0 {

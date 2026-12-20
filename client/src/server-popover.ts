@@ -25,36 +25,57 @@ function byId<T extends HTMLElement>(id: string): T {
   return element as T;
 }
 
+interface Anchor {
+  button: HTMLButtonElement;
+  ping: HTMLSpanElement;
+}
+
 export class ServerPopover {
-  private button = byId<HTMLButtonElement>('server-button');
-  private pingEl = byId<HTMLSpanElement>('server-ping');
+  /** Buttons that open the popover: the menu and the respawn screen. */
+  private anchors: Anchor[] = [
+    { button: byId<HTMLButtonElement>('server-button'), ping: byId<HTMLSpanElement>('server-ping') },
+    { button: byId<HTMLButtonElement>('respawn-server-button'), ping: byId<HTMLSpanElement>('respawn-server-ping') },
+  ];
   private popover = byId<HTMLDivElement>('server-popover');
   private list = byId<HTMLDivElement>('server-list');
   private servers: GameServer[] = [];
   private selectedId = '';
   private pings = new Map<string, number | null>();
   private open = false;
+  /** The button the open popover hangs from. */
+  private anchor: HTMLButtonElement | null = null;
 
   private readonly handlers: ServerPopoverHandlers;
 
   constructor(handlers: ServerPopoverHandlers) {
     this.handlers = handlers;
-    this.button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      const next = !this.open;
-      this.setOpen(next);
-      if (next) this.handlers.onOpen();
-    });
+    for (const { button } of this.anchors) {
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (this.open && this.anchor === button) {
+          this.setOpen(false);
+          return;
+        }
+        this.setOpen(true, button);
+        this.handlers.onOpen();
+      });
+    }
     document.addEventListener('pointerdown', (event) => {
       if (!this.open) return;
       const target = event.target;
-      if (target instanceof Node && (this.popover.contains(target) || this.button.contains(target))) return;
+      if (
+        target instanceof Node &&
+        (this.popover.contains(target) || this.anchors.some(({ button }) => button.contains(target)))
+      ) {
+        return;
+      }
       this.setOpen(false);
     });
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && this.open) {
+        const anchor = this.anchor ?? this.anchors[0].button;
         this.setOpen(false);
-        this.button.focus();
+        if (anchor.offsetParent !== null) anchor.focus();
       }
     });
     window.addEventListener('resize', () => {
@@ -167,29 +188,39 @@ export class ServerPopover {
   private updateButton(): void {
     const value = this.pings.get(this.selectedId);
     const label = serverPingText(value);
-    this.pingEl.textContent = label;
-    this.button.classList.toggle('bad', serverPingBad(value));
-    this.button.classList.toggle('offline', value === null);
+    const bad = serverPingBad(value);
     const server = this.servers.find((candidate) => candidate.id === this.selectedId);
     const aria = server ? `Select server. ${server.name}, ${label}` : 'Select server';
-    this.button.setAttribute('aria-label', aria);
-    this.button.title = server ? `${server.name} · ${label}` : 'Select server';
-  }
-
-  private setOpen(open: boolean): void {
-    if (open === this.open) return;
-    this.open = open;
-    this.button.setAttribute('aria-expanded', String(open));
-    if (open) {
-      this.popover.classList.remove('hidden');
-      this.position();
-    } else {
-      this.popover.classList.add('hidden');
+    const title = server ? `${server.name} · ${label}` : 'Select server';
+    for (const { button, ping } of this.anchors) {
+      ping.textContent = label;
+      button.classList.toggle('bad', bad);
+      button.classList.toggle('offline', value === null);
+      button.setAttribute('aria-label', aria);
+      button.title = title;
     }
   }
 
+  private setOpen(open: boolean, anchor?: HTMLButtonElement): void {
+    if (open) {
+      const next = anchor ?? this.anchor ?? this.anchors[0].button;
+      if (this.open && this.anchor === next) return;
+      this.open = true;
+      this.anchor = next;
+      for (const { button } of this.anchors) button.setAttribute('aria-expanded', String(button === next));
+      this.popover.classList.remove('hidden');
+      this.position();
+      return;
+    }
+    if (!this.open) return;
+    this.open = false;
+    this.anchor = null;
+    for (const { button } of this.anchors) button.setAttribute('aria-expanded', 'false');
+    this.popover.classList.add('hidden');
+  }
+
   private position(): void {
-    const rect = this.button.getBoundingClientRect();
+    const rect = (this.anchor ?? this.anchors[0].button).getBoundingClientRect();
     const popover = this.popover;
     const margin = 12;
     const height = popover.offsetHeight;

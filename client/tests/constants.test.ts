@@ -111,7 +111,7 @@ test('orb types, bonus durations and death causes match the server', () => {
     server.orbDurations,
   );
   assert.deepEqual(
-    { none: DeathCause.None, headOnSmaller: DeathCause.HeadOnSmaller, headOnEqual: DeathCause.HeadOnEqual },
+    { none: DeathCause.None, headOnSmaller: DeathCause.HeadOnSmaller, headOnEqual: DeathCause.HeadOnEqual, mouth: DeathCause.Mouth },
     server.deathCauses,
   );
 });

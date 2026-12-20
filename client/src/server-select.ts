@@ -229,7 +229,8 @@ export class ServerSelect {
 
   /**
    * Probes every server's /api/ping. force skips the cadence check (menu
-   * shown, selector opened, server picked) but never probes during a game.
+   * shown, selector opened, server picked); during a game only while the
+   * selector is open (the respawn screen).
    */
   async probePings(force = false): Promise<void> {
     if (this.pingInFlight || this.servers.length === 0) return;
@@ -238,7 +239,10 @@ export class ServerSelect {
       hidden: document.hidden,
       selectorOpen: this.view.isServerPopoverOpen,
     };
-    if (force ? state.inGame || state.hidden : !pingProbeDue(performance.now(), this.lastProbe, state)) return;
+    // A forced probe also runs on the respawn screen once its selector is
+    // opened (the player is dead, so no game traffic competes).
+    const blocked = state.hidden || (state.inGame && !state.selectorOpen);
+    if (force ? blocked : !pingProbeDue(performance.now(), this.lastProbe, state)) return;
     this.pingInFlight = true;
     this.lastProbe = performance.now();
     try {

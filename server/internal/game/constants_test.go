@@ -91,6 +91,7 @@ func buildSharedConstants() sharedConstants {
 			"none":          int(protocol.DeathCauseNone),
 			"headOnSmaller": int(protocol.DeathCauseHeadOnSmaller),
 			"headOnEqual":   int(protocol.DeathCauseHeadOnEqual),
+			"mouth":         int(protocol.DeathCauseMouth),
 		},
 	}
 	for _, m := range []float64{-5, 0, 10, 30, 250, 1000, 5000, 40000} {

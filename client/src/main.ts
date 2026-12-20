@@ -117,6 +117,11 @@ const game = new Game(gameRoot, minimap, {
   onEatRequest: (foodId) => client?.eat(foodId),
   onStopState: (stopRemaining, cooldownRemaining) => ui?.setStopState(stopRemaining, cooldownRemaining),
   onBonusTimer: (kind, remainingSeconds) => ui?.setBonusTimer(kind, remainingSeconds),
+  onMouthSound: (kind) => {
+    if (kind === 'appear') audio.mouthAppear();
+    else if (kind === 'disappear') audio.mouthDisappear();
+    else audio.mouthChew(kind, 0);
+  },
   onControlInvert() {
     // The server re-anchors its stored input the same way at both ends of
     // the inversion, so the snake keeps its course until the next input.
@@ -425,6 +430,16 @@ async function play(name: string, skin: number): Promise<void> {
 }
 
 function respawn(): void {
+  const server = serverSelect.current();
+  const name = lastPlay?.name ?? ui.name;
+  const skin = ui.selectedSkin;
+  // The dead snake still lives on its original connection. If the player
+  // picked another server on the respawn screen, open a fresh connection to
+  // the selected one instead of respawning on the old map.
+  if (!client || client.serverId !== server.id) {
+    void play(name, skin);
+    return;
+  }
   enterGameFullscreen();
   clearDeathUiTimer();
   audio.ensure();
@@ -434,7 +449,7 @@ function respawn(): void {
   game.markRespawning();
   resetInputState();
   applyControl();
-  client?.respawn(ui.selectedSkin);
+  client.respawn(skin);
 }
 
 function exitToMenu(): void {

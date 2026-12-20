@@ -39,13 +39,14 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 19
+const ProtocolVersion = 20
 
 // Death cause codes in MsgDeath.
 const (
 	DeathCauseNone          uint8 = 0
 	DeathCauseHeadOnSmaller uint8 = 1 // lost a head-on crash: victim mass < winner mass
 	DeathCauseHeadOnEqual   uint8 = 2 // lost a head-on crash on equal-mass tie-break
+	DeathCauseMouth         uint8 = 3 // swallowed by a stationary ground mouth
 )
 
 // Client -> server message types.

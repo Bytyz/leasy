@@ -1,9 +1,9 @@
 [
   {
     "kind": "welcome",
-    "data": "gQcAAAAAAB4KAAFwAAAAAADA0kAAAAAAAEbUwAAAAAAAAHlAaAAKAADwQQAAoEEAADRDAACgQ7gehUDNzEw9AADgQGZmhj+amRk/zcyMPg4AoAAAAHpEEw==",
+    "data": "gQcAAAAAAB4KAAFwAAAAAADA0kAAAAAAAEbUwAAAAAAAAHlAaAAKAADwQQAAoEEAADRDAACgQ7gehUDNzEw9AADgQGZmhj+amRk/zcyMPg4AoAAAAHpEFA==",
     "playerId": 7,
-    "protocolVersion": 19,
+    "protocolVersion": 20,
     "arenaRadius": 19200,
     "foodOrigin": -20760,
     "foodCellSize": 400,
@@ -12,7 +12,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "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",
+    "data": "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",
     "rank": 1,
     "total": 1,
     "realPlayers": 1,
@@ -435,7 +435,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "ghAAAAICAQICzOYAAOiEAQAsAQQFw5ZsYWaEB/EFvijyJ/sDAADxBQGtBvMJAAAAAAAAAA==",
+    "data": "ghAAAAICAQICzOYAAOiEAQAsAQQFw5ZsYWaEB/EFvijyJ/sDAADxBQGtBvMJAAAAAAAAAAAAAA==",
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -620,7 +620,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "ggADAAICzOYAAAgAmi8DMFIBAgkGAAAAAAAAAA==",
+    "data": "ggADAAICzOYAAAgAmi8DMFIBAgkGAAAAAAAAAAAAAA==",
     "tick": 3,
     "rank": 2,
     "total": 2,
@@ -805,7 +805,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "ggADAAICzOYAALggAAf0A94BlTkDAwAJBAcAuQYAAAAAAAAA",
+    "data": "ggADAAICzOYAALggAAf0A94BlTkDAwAJBAcAuQYAAAAAAAAAAAAA",
     "tick": 6,
     "rank": 2,
     "total": 2,
@@ -1003,7 +1003,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "ggADAAICzOYAADgAAG6RQwMFAgcABwDdBgABkAOpgIV/gxQAAAAAAA==",
+    "data": "ggADAAICzOYAADgAAG6RQwMFAgcABwDdBgABkAOpgIV/gxQAAAAAAAAAAA==",
     "tick": 9,
     "rank": 2,
     "total": 2,
@@ -1211,7 +1211,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "ggADAAICzOYAADgAADKMTQMHAQcABwOBBwAAAAGQAwAAAA==",
+    "data": "ggADAAICzOYAADgAADKMTQMHAQcABwOBBwAAAAGQAwAAAAAAAA==",
     "tick": 12,
     "rank": 2,
     "total": 2,
@@ -1427,7 +1427,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "giADAAECAszmAAA4AAAWiFcDBQEHAwUDpQcAAAAAAAABAE0Pgbh/AMgl/w==",
+    "data": "giADAAECAszmAAA4AAAWiFcDBQEHAwUDpQcAAAAAAAABAE0Pgbh/AMgl/wAAAA==",
     "tick": 15,
     "rank": 2,
     "total": 2,
@@ -1651,7 +1651,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "gggDAASpAgKCAczmAAAoAAAKg2EDBwMDAwUHAAAAAAABACgAhokCxQIA",
+    "data": "gggDAASpAgKCAczmAAAoAAAKg2EDBwMDAwUHAAAAAAABACgAhokCxQIAAAAA",
     "tick": 18,
     "rank": 2,
     "total": 2,
@@ -1876,7 +1876,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "gigDAASmAgACggHM5gAAKAAABH5rAwUDAwUDBwAAAAABAAAA",
+    "data": "gigDAASmAgACggHM5gAAKAAABH5rAwUDAwUDBwAAAAABAAAAAAAA",
     "tick": 21,
     "rank": 2,
     "total": 2,
@@ -2090,8 +2090,454 @@
   },
   {
     "kind": "snapshot",
-    "data": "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",
-    "tick": 27,
+    "data": "gggCAASkAgKCAczmAAAoAAACJnICAwcBBQAAAAAAAAAAAAEAhAfLf8l/AEkA",
+    "tick": 23,
+    "rank": 2,
+    "total": 2,
+    "realPlayers": 1,
+    "snakes": [
+      {
+        "id": 7,
+        "name": "p",
+        "self": true,
+        "mass": 30,
+        "score": 300,
+        "angle": 5.664694,
+        "head": [
+          68.848707,
+          -71.778439
+        ],
+        "points": []
+      },
+      {
+        "id": 300,
+        "name": "Ölaf",
+        "self": false,
+        "mass": 115,
+        "angle": 2.801667,
+        "head": [
+          280.25,
+          80.375
+        ],
+        "points": [
+          [
+            290.452478,
+            76.398362
+          ],
+          [
+            299.911782,
+            70.906422
+          ],
+          [
+            308.468901,
+            64.085576
+          ],
+          [
+            315.892872,
+            56.052362
+          ],
+          [
+            322.127099,
+            47.061385
+          ],
+          [
+            326.906666,
+            37.216142
+          ],
+          [
+            330.175216,
+            26.772072
+          ],
+          [
+            331.805908,
+            15.954104
+          ],
+          [
+            331.782519,
+            5.015226
+          ],
+          [
+            330.257145,
+            -5.821745
+          ],
+          [
+            327.039615,
+            -16.275962
+          ],
+          [
+            322.375481,
+            -26.167599
+          ],
+          [
+            316.69339,
+            -35.532505
+          ],
+          [
+            310.767985,
+            -44.749802
+          ],
+          [
+            304.84258,
+            -53.967098
+          ],
+          [
+            298.917175,
+            -63.184395
+          ],
+          [
+            292.99177,
+            -72.401691
+          ],
+          [
+            287.066365,
+            -81.618988
+          ],
+          [
+            281.14096,
+            -90.836284
+          ],
+          [
+            275.215555,
+            -100.053581
+          ],
+          [
+            269.29015,
+            -109.270878
+          ],
+          [
+            263.364745,
+            -118.488174
+          ],
+          [
+            257.43934,
+            -127.705471
+          ],
+          [
+            251.513935,
+            -136.922767
+          ],
+          [
+            245.58853,
+            -146.140064
+          ],
+          [
+            239.663125,
+            -155.35736
+          ],
+          [
+            233.737721,
+            -164.574657
+          ],
+          [
+            227.812316,
+            -173.791954
+          ],
+          [
+            221.886911,
+            -183.00925
+          ],
+          [
+            215.961506,
+            -192.226547
+          ],
+          [
+            210.036101,
+            -201.443843
+          ],
+          [
+            204.110696,
+            -210.66114
+          ],
+          [
+            198.185291,
+            -219.878436
+          ],
+          [
+            192.259886,
+            -229.095733
+          ],
+          [
+            186.334481,
+            -238.31303
+          ],
+          [
+            180.409076,
+            -247.530326
+          ],
+          [
+            174.483671,
+            -256.747623
+          ],
+          [
+            168.558266,
+            -265.964919
+          ],
+          [
+            162.632861,
+            -275.182216
+          ],
+          [
+            156.707456,
+            -284.399512
+          ],
+          [
+            150.782051,
+            -293.616809
+          ],
+          [
+            144.856646,
+            -302.834105
+          ],
+          [
+            138.931242,
+            -312.051402
+          ],
+          [
+            133.310805,
+            -320.794303
+          ]
+        ]
+      }
+    ],
+    "mouths": [
+      {
+        "id": 900,
+        "x": 32715,
+        "y": 32713,
+        "warning": true,
+        "remaining": 2.433333
+      }
+    ],
+    "bonusRemaining": 9.733334,
+    "playRadius": 1000
+  },
+  {
+    "kind": "snapshot",
+    "data": "gggCAASiAgKCAczmAAAIAM54AgMFAAkAAAAAAAAAAAEAAAABqgIBAA==",
+    "tick": 25,
+    "rank": 2,
+    "total": 2,
+    "realPlayers": 1,
+    "snakes": [
+      {
+        "id": 7,
+        "name": "p",
+        "self": true,
+        "mass": 30,
+        "score": 300,
+        "angle": 5.664694,
+        "head": [
+          68.848707,
+          -71.778439
+        ],
+        "points": []
+      },
+      {
+        "id": 300,
+        "name": "Ölaf",
+        "self": false,
+        "mass": 115,
+        "angle": 2.965038,
+        "head": [
+          268.5,
+          83
+        ],
+        "points": [
+          [
+            279.190681,
+            80.668003
+          ],
+          [
+            289.443441,
+            76.834082
+          ],
+          [
+            299.0008,
+            71.521335
+          ],
+          [
+            307.657738,
+            64.827211
+          ],
+          [
+            315.211825,
+            56.915022
+          ],
+          [
+            321.578881,
+            48.013259
+          ],
+          [
+            326.470945,
+            38.225179
+          ],
+          [
+            329.903318,
+            27.837003
+          ],
+          [
+            331.714633,
+            17.049402
+          ],
+          [
+            331.873794,
+            6.110524
+          ],
+          [
+            330.507611,
+            -4.75157
+          ],
+          [
+            327.428431,
+            -15.248162
+          ],
+          [
+            322.903392,
+            -25.203588
+          ],
+          [
+            317.28782,
+            -34.607836
+          ],
+          [
+            311.362415,
+            -43.825132
+          ],
+          [
+            305.43701,
+            -53.042429
+          ],
+          [
+            299.511605,
+            -62.259725
+          ],
+          [
+            293.5862,
+            -71.477022
+          ],
+          [
+            287.660795,
+            -80.694318
+          ],
+          [
+            281.73539,
+            -89.911615
+          ],
+          [
+            275.809985,
+            -99.128912
+          ],
+          [
+            269.88458,
+            -108.346208
+          ],
+          [
+            263.959176,
+            -117.563505
+          ],
+          [
+            258.033771,
+            -126.780801
+          ],
+          [
+            252.108366,
+            -135.998098
+          ],
+          [
+            246.182961,
+            -145.215394
+          ],
+          [
+            240.257556,
+            -154.432691
+          ],
+          [
+            234.332151,
+            -163.649988
+          ],
+          [
+            228.406746,
+            -172.867284
+          ],
+          [
+            222.481341,
+            -182.084581
+          ],
+          [
+            216.555936,
+            -191.301877
+          ],
+          [
+            210.630531,
+            -200.519174
+          ],
+          [
+            204.705126,
+            -209.73647
+          ],
+          [
+            198.779721,
+            -218.953767
+          ],
+          [
+            192.854316,
+            -228.171064
+          ],
+          [
+            186.928911,
+            -237.38836
+          ],
+          [
+            181.003506,
+            -246.605657
+          ],
+          [
+            175.078102,
+            -255.822953
+          ],
+          [
+            169.152697,
+            -265.04025
+          ],
+          [
+            163.227292,
+            -274.257546
+          ],
+          [
+            157.301887,
+            -283.474843
+          ],
+          [
+            151.376482,
+            -292.692139
+          ],
+          [
+            145.451077,
+            -301.909436
+          ],
+          [
+            139.83064,
+            -310.652337
+          ]
+        ]
+      }
+    ],
+    "mouths": [
+      {
+        "id": 900,
+        "x": 32715,
+        "y": 32713,
+        "remaining": 9.933333,
+        "chew": 1
+      }
+    ],
+    "bonusRemaining": 9.666667,
+    "playRadius": 1000
+  },
+  {
+    "kind": "snapshot",
+    "data": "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",
+    "tick": 31,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -2116,187 +2562,187 @@
         "self": false,
         "seed": true,
         "mass": 115,
-        "angle": 3.128314,
+        "angle": 3.454961,
         "head": [
-          256.5,
-          83.625
+          233.125,
+          79.125
         ],
         "points": [
           [
-            267.376427,
-            82.754209
+            243.722364,
+            81.700333
           ],
           [
-            278.156522,
-            80.829193
+            254.559876,
+            83.226743
           ],
           [
-            288.264291,
-            76.743504
+            265.454167,
+            82.753819
           ],
           [
-            297.997178,
-            71.823646
+            276.260836,
+            81.378529
           ],
           [
-            306.607853,
-            65.058115
+            286.581372,
+            77.735986
           ],
           [
-            314.207415,
-            57.281471
+            296.111752,
+            72.601867
           ],
           [
-            320.972946,
-            48.670796
+            304.922667,
+            66.109614
           ],
           [
-            325.678391,
-            38.80754
+            312.981538,
+            58.841678
           ],
           [
-            329.596279,
-            28.637862
+            319.743272,
+            50.235835
           ],
           [
-            331.5,
-            17.883437
+            324.508656,
+            40.478359
           ],
           [
-            331.5,
-            6.932815
+            328.573333,
+            30.316667
           ],
           [
-            330.270496,
-            -3.879081
+            330.978074,
+            19.763118
           ],
           [
-            327.830425,
-            -14.554389
+            331.886963,
+            8.856445
           ],
           [
-            323.058165,
-            -24.3611
+            330.380764,
+            -1.945544
           ],
           [
-            317.755735,
-            -33.935183
+            327.85272,
+            -12.524015
           ],
           [
-            311.833368,
-            -43.146138
+            323.323863,
+            -22.4875
           ],
           [
-            305.911,
-            -52.357093
+            318.732081,
+            -32.416689
           ],
           [
-            299.988632,
-            -61.568048
+            312.813037,
+            -41.622475
           ],
           [
-            294.066265,
-            -70.779003
+            306.893993,
+            -50.828261
           ],
           [
-            288.143897,
-            -79.989958
+            300.974949,
+            -60.034048
           ],
           [
-            282.22153,
-            -89.200913
+            295.055905,
+            -69.239834
           ],
           [
-            276.299162,
-            -98.411868
+            289.136861,
+            -78.44562
           ],
           [
-            270.376794,
-            -107.622823
+            283.217816,
+            -87.651406
           ],
           [
-            264.454427,
-            -116.833778
+            277.298772,
+            -96.857192
           ],
           [
-            258.532059,
-            -126.044733
+            271.379728,
+            -106.062978
           ],
           [
-            252.609692,
-            -135.255688
+            265.460684,
+            -115.268764
           ],
           [
-            246.687324,
-            -144.466643
+            259.54164,
+            -124.47455
           ],
           [
-            240.764956,
-            -153.677598
+            253.622596,
+            -133.680336
           ],
           [
-            234.842589,
-            -162.888554
+            247.703552,
+            -142.886123
           ],
           [
-            228.920221,
-            -172.099509
+            241.784507,
+            -152.091909
           ],
           [
-            222.997854,
-            -181.310464
+            235.865463,
+            -161.297695
           ],
           [
-            217.075486,
-            -190.521419
+            229.946419,
+            -170.503481
           ],
           [
-            211.153118,
-            -199.732374
+            224.027375,
+            -179.709267
           ],
           [
-            205.230751,
-            -208.943329
+            218.108331,
+            -188.915053
           ],
           [
-            199.308383,
-            -218.154284
+            212.189287,
+            -198.120839
           ],
           [
-            193.386016,
-            -227.365239
+            206.270242,
+            -207.326625
           ],
           [
-            187.463648,
-            -236.576194
+            200.351198,
+            -216.532411
           ],
           [
-            181.54128,
-            -245.787149
+            194.432154,
+            -225.738198
           ],
           [
-            175.618913,
-            -254.998104
+            188.51311,
+            -234.943984
           ],
           [
-            169.696545,
-            -264.209059
+            182.594066,
+            -244.14977
           ],
           [
-            163.774178,
-            -273.420014
+            176.675022,
+            -253.355556
           ],
           [
-            157.85181,
-            -282.630969
+            170.755978,
+            -262.561342
           ],
           [
-            151.929443,
-            -291.841924
+            164.836933,
+            -271.767128
           ],
           [
-            146.041607,
-            -300.999171
+            158.952402,
+            -280.919237
           ]
         ]
       }
@@ -2700,238 +3146,21 @@
       398,
       399
     ],
-    "bonusRemaining": 9.6,
-    "playRadius": 1000
-  },
-  {
-    "kind": "snapshot",
-    "data": "gggDANydAqkCqQKpAqkCAoIZzOYAAIgIAHGJAwAFAgcABwADcYZ6LIMEAzTseoWDAASPAV59uYUFAQAAAAAA",
-    "tick": 30,
-    "rank": 2,
-    "total": 2,
-    "realPlayers": 1,
-    "snakes": [
+    "mouths": [
       {
-        "id": 7,
-        "name": "p",
-        "self": true,
-        "invisible": true,
-        "inverted": true,
-        "mass": 30,
-        "score": 300,
-        "angle": 5.664694,
-        "head": [
-          68.848707,
-          -71.778439
-        ],
-        "points": []
-      },
-      {
-        "id": 300,
-        "name": "Ölaf",
-        "self": false,
-        "invisible": true,
-        "mass": 115,
-        "angle": 3.373371,
-        "head": [
-          238.75,
-          81
-        ],
-        "points": [
-          [
-            249.493537,
-            83.100101
-          ],
-          [
-            260.426726,
-            83.625
-          ],
-          [
-            271.240108,
-            82.064266
-          ],
-          [
-            281.868217,
-            79.65081
-          ],
-          [
-            291.837297,
-            75.119411
-          ],
-          [
-            301.08332,
-            69.39882
-          ],
-          [
-            309.693995,
-            62.633289
-          ],
-          [
-            316.632241,
-            54.19533
-          ],
-          [
-            322.771085,
-            45.203614
-          ],
-          [
-            327.302484,
-            35.234534
-          ],
-          [
-            330.396758,
-            24.79556
-          ],
-          [
-            331.5,
-            13.958638
-          ],
-          [
-            331.5,
-            3.008016
-          ],
-          [
-            329.395953,
-            -7.705206
-          ],
-          [
-            326.354367,
-            -18.156486
-          ],
-          [
-            321.216825,
-            -27.827152
-          ],
-          [
-            315.633106,
-            -37.236471
-          ],
-          [
-            309.710739,
-            -46.447426
-          ],
-          [
-            303.788371,
-            -55.658381
-          ],
-          [
-            297.866004,
-            -64.869336
-          ],
-          [
-            291.943636,
-            -74.080291
-          ],
-          [
-            286.021268,
-            -83.291246
-          ],
-          [
-            280.098901,
-            -92.502201
-          ],
-          [
-            274.176533,
-            -101.713156
-          ],
-          [
-            268.254166,
-            -110.924111
-          ],
-          [
-            262.331798,
-            -120.135066
-          ],
-          [
-            256.40943,
-            -129.346021
-          ],
-          [
-            250.487063,
-            -138.556976
-          ],
-          [
-            244.564695,
-            -147.767931
-          ],
-          [
-            238.642328,
-            -156.978886
-          ],
-          [
-            232.71996,
-            -166.189841
-          ],
-          [
-            226.797593,
-            -175.400796
-          ],
-          [
-            220.875225,
-            -184.611751
-          ],
-          [
-            214.952857,
-            -193.822706
-          ],
-          [
-            209.03049,
-            -203.033661
-          ],
-          [
-            203.108122,
-            -212.244616
-          ],
-          [
-            197.185755,
-            -221.455571
-          ],
-          [
-            191.263387,
-            -230.666526
-          ],
-          [
-            185.341019,
-            -239.877481
-          ],
-          [
-            179.418652,
-            -249.088436
-          ],
-          [
-            173.496284,
-            -258.299391
-          ],
-          [
-            167.573917,
-            -267.510346
-          ],
-          [
-            161.651549,
-            -276.721301
-          ],
-          [
-            155.763714,
-            -285.878548
-          ]
-        ]
+        "id": 900,
+        "x": 32715,
+        "y": 32713,
+        "remaining": 9.733333,
+        "chew": 1
       }
     ],
-    "adds": [
-      113,
-      165,
-      308
-    ],
-    "bonusRemaining": 9.5,
-    "invisRemaining": 9.9,
-    "zoomRemaining": 9.9,
-    "invertRemaining": 9.9,
-    "magnetRemaining": 9.9,
+    "bonusRemaining": 9.466666,
     "playRadius": 1000
   },
   {
     "kind": "snapshot",
-    "data": "gggDAOyaAqYCqQKmAqYCAoIZzOYAAIgIAGyTAwQHAAcGBQAAArkraQAAAAA=",
+    "data": "gggCAASaAgKCAczmAAAIAGyTAgAHBgUAAAAAAAAAAQAAAA==",
     "tick": 33,
     "rank": 2,
     "total": 2,
@@ -2941,8 +3170,6 @@
         "id": 7,
         "name": "p",
         "self": true,
-        "invisible": true,
-        "inverted": true,
         "mass": 30,
         "score": 300,
         "angle": 5.664694,
@@ -2956,7 +3183,6 @@
         "id": 300,
         "name": "Ölaf",
         "self": false,
-        "invisible": true,
         "mass": 115,
         "angle": 3.618332,
         "head": [
@@ -2969,176 +3195,619 @@
             78.706281
           ],
           [
-            242.596314,
-            81.900201
+            242.657531,
+            81.550356
           ],
           [
-            253.426977,
-            83.432936
+            253.495043,
+            83.076767
           ],
           [
-            264.346842,
-            83.295207
+            264.382538,
+            82.843122
           ],
           [
-            275.126937,
-            81.37019
+            275.246798,
+            81.736424
           ],
           [
-            285.46263,
-            78.016986
+            285.567334,
+            78.093882
           ],
           [
-            295.431709,
-            73.485587
+            295.246041,
+            73.239759
           ],
           [
-            304.187952,
-            66.959467
+            304.056956,
+            66.747506
           ],
           [
-            312.306064,
-            59.701373
+            312.317168,
+            59.68724
           ],
           [
-            319.071594,
-            51.090698
+            319.078902,
+            51.081397
           ],
           [
-            324.404909,
-            41.609201
+            324.109284,
+            41.47679
           ],
           [
-            328.936308,
-            31.640122
+            328.173961,
+            31.315098
           ],
           [
-            331.202034,
-            20.930238
+            330.888771,
+            20.834746
           ],
           [
-            331.5,
-            10.010324
+            331.797661,
+            9.928074
           ],
           [
-            330.956241,
-            -0.878946
+            330.562458,
+            -0.885662
           ],
           [
-            328.516171,
-            -11.554253
+            328.2977,
+            -11.545059
           ],
           [
-            324.501995,
-            -21.643304
+            323.768844,
+            -21.508544
           ],
           [
-            319.364453,
-            -31.31397
+            319.239987,
+            -31.472029
           ],
           [
-            313.497761,
-            -40.557537
+            313.394609,
+            -40.717966
           ],
           [
-            307.575393,
-            -49.768492
+            307.475565,
+            -49.923753
           ],
           [
-            301.653025,
-            -58.979447
+            301.556521,
+            -59.129539
           ],
           [
-            295.730658,
-            -68.190402
+            295.637477,
+            -68.335325
           ],
           [
-            289.80829,
-            -77.401357
+            289.718433,
+            -77.541111
           ],
           [
-            283.885923,
-            -86.612312
+            283.799388,
+            -86.746897
           ],
           [
-            277.963555,
-            -95.823267
+            277.880344,
+            -95.952683
           ],
           [
-            272.041187,
-            -105.034222
+            271.9613,
+            -105.158469
           ],
           [
-            266.11882,
-            -114.245177
+            266.042256,
+            -114.364255
           ],
           [
-            260.196452,
-            -123.456132
+            260.123212,
+            -123.570041
           ],
           [
-            254.274085,
-            -132.667087
+            254.204168,
+            -132.775828
           ],
           [
-            248.351717,
-            -141.878042
+            248.285124,
+            -141.981614
           ],
           [
-            242.429349,
-            -151.088997
+            242.366079,
+            -151.1874
           ],
           [
-            236.506982,
-            -160.299952
+            236.447035,
+            -160.393186
           ],
           [
-            230.584614,
-            -169.510907
+            230.527991,
+            -169.598972
           ],
           [
-            224.662247,
-            -178.721862
+            224.608947,
+            -178.804758
           ],
           [
-            218.739879,
-            -187.932817
+            218.689903,
+            -188.010544
           ],
           [
-            212.817511,
-            -197.143772
+            212.770859,
+            -197.21633
           ],
           [
-            206.895144,
-            -206.354727
+            206.851815,
+            -206.422116
           ],
           [
-            200.972776,
-            -215.565682
+            200.93277,
+            -215.627903
           ],
           [
-            195.050409,
-            -224.776637
+            195.013726,
+            -224.833689
           ],
           [
-            189.128041,
-            -233.987592
+            189.094682,
+            -234.039475
           ],
           [
-            183.205673,
-            -243.198547
+            183.175638,
+            -243.245261
           ],
           [
-            177.283306,
-            -252.409502
+            177.256594,
+            -252.451047
           ],
           [
-            171.360938,
-            -261.620457
+            171.33755,
+            -261.656833
           ],
           [
-            165.473103,
-            -270.777704
+            165.453019,
+            -270.808942
+          ]
+        ]
+      }
+    ],
+    "bonusRemaining": 9.4,
+    "playRadius": 1000
+  },
+  {
+    "kind": "snapshot",
+    "data": "gggDANyXAqkCqQKpAqkCAoIZzOYAAIgIAGedAwIFBAcGAwADcYZ6LIMEAzTseoWDAASPAV59uYUFAQAAAAAAAAAA",
+    "tick": 36,
+    "rank": 2,
+    "total": 2,
+    "realPlayers": 1,
+    "snakes": [
+      {
+        "id": 7,
+        "name": "p",
+        "self": true,
+        "invisible": true,
+        "inverted": true,
+        "mass": 30,
+        "score": 300,
+        "angle": 5.664694,
+        "head": [
+          68.848707,
+          -71.778439
+        ],
+        "points": []
+      },
+      {
+        "id": 300,
+        "name": "Ölaf",
+        "self": false,
+        "invisible": true,
+        "mass": 115,
+        "angle": 3.863294,
+        "head": [
+          207.75,
+          63.375
+        ],
+        "points": [
+          [
+            216.276363,
+            70.243962
+          ],
+          [
+            225.701069,
+            75.807703
+          ],
+          [
+            235.799697,
+            80.016566
+          ],
+          [
+            246.511251,
+            82.093134
+          ],
+          [
+            257.354179,
+            83.428818
+          ],
+          [
+            268.260852,
+            82.519929
+          ],
+          [
+            278.916686,
+            80.44117
+          ],
+          [
+            289.237223,
+            76.798627
+          ],
+          [
+            298.379122,
+            70.931173
+          ],
+          [
+            307.190038,
+            64.43892
+          ],
+          [
+            314.721579,
+            56.627081
+          ],
+          [
+            321.483313,
+            48.021238
+          ],
+          [
+            325.554646,
+            37.863385
+          ],
+          [
+            329.619323,
+            27.701693
+          ],
+          [
+            331.211964,
+            16.956433
+          ],
+          [
+            331.754113,
+            6.065657
+          ],
+          [
+            329.904892,
+            -4.721463
+          ],
+          [
+            326.68728,
+            -15.087984
+          ],
+          [
+            322.158423,
+            -25.051469
+          ],
+          [
+            317.208895,
+            -34.785674
+          ],
+          [
+            311.289851,
+            -43.99146
+          ],
+          [
+            305.370807,
+            -53.197246
+          ],
+          [
+            299.451763,
+            -62.403032
+          ],
+          [
+            293.532719,
+            -71.608818
+          ],
+          [
+            287.613674,
+            -80.814605
+          ],
+          [
+            281.69463,
+            -90.020391
+          ],
+          [
+            275.775586,
+            -99.226177
+          ],
+          [
+            269.856542,
+            -108.431963
+          ],
+          [
+            263.937498,
+            -117.637749
+          ],
+          [
+            258.018454,
+            -126.843535
+          ],
+          [
+            252.09941,
+            -136.049321
+          ],
+          [
+            246.180365,
+            -145.255107
+          ],
+          [
+            240.261321,
+            -154.460893
+          ],
+          [
+            234.342277,
+            -163.66668
+          ],
+          [
+            228.423233,
+            -172.872466
+          ],
+          [
+            222.504189,
+            -182.078252
+          ],
+          [
+            216.585145,
+            -191.284038
+          ],
+          [
+            210.6661,
+            -200.489824
+          ],
+          [
+            204.747056,
+            -209.69561
+          ],
+          [
+            198.828012,
+            -218.901396
+          ],
+          [
+            192.908968,
+            -228.107182
+          ],
+          [
+            186.989924,
+            -237.312969
+          ],
+          [
+            181.07088,
+            -246.518755
+          ],
+          [
+            175.186349,
+            -255.670863
+          ]
+        ]
+      }
+    ],
+    "adds": [
+      113,
+      165,
+      308
+    ],
+    "bonusRemaining": 9.3,
+    "invisRemaining": 9.9,
+    "zoomRemaining": 9.9,
+    "invertRemaining": 9.9,
+    "magnetRemaining": 9.9,
+    "playRadius": 1000
+  },
+  {
+    "kind": "snapshot",
+    "data": "gggDAOyUAqYCqQKmAqYCAoIZzOYAAIgIAGOnAwYHBgMEBQAAArkraQAAAAAAAAA=",
+    "tick": 39,
+    "rank": 2,
+    "total": 2,
+    "realPlayers": 1,
+    "snakes": [
+      {
+        "id": 7,
+        "name": "p",
+        "self": true,
+        "invisible": true,
+        "inverted": true,
+        "mass": 30,
+        "score": 300,
+        "angle": 5.664694,
+        "head": [
+          68.848707,
+          -71.778439
+        ],
+        "points": []
+      },
+      {
+        "id": 300,
+        "name": "Ölaf",
+        "self": false,
+        "invisible": true,
+        "mass": 115,
+        "angle": 4.108351,
+        "head": [
+          196.375,
+          49.375
+        ],
+        "points": [
+          [
+            202.931252,
+            58.144378
+          ],
+          [
+            210.660937,
+            65.88164
+          ],
+          [
+            219.501897,
+            72.324328
+          ],
+          [
+            229.168084,
+            77.454302
+          ],
+          [
+            239.473653,
+            81.101923
+          ],
+          [
+            250.311165,
+            82.628333
+          ],
+          [
+            261.178342,
+            83.110138
+          ],
+          [
+            272.085015,
+            82.201249
+          ],
+          [
+            282.535335,
+            79.164
+          ],
+          [
+            292.657543,
+            75.147074
+          ],
+          [
+            301.468458,
+            68.65482
+          ],
+          [
+            310.279373,
+            62.162567
+          ],
+          [
+            317.092419,
+            53.609648
+          ],
+          [
+            322.915151,
+            44.462124
+          ],
+          [
+            326.979827,
+            34.300432
+          ],
+          [
+            330.621755,
+            24.038942
+          ],
+          [
+            331.530644,
+            13.13227
+          ],
+          [
+            331.105728,
+            2.283412
+          ],
+          [
+            329.256507,
+            -8.503708
+          ],
+          [
+            325.099345,
+            -18.581441
+          ],
+          [
+            320.570488,
+            -28.544926
+          ],
+          [
+            315.133524,
+            -38.013462
+          ],
+          [
+            309.21448,
+            -47.219248
+          ],
+          [
+            303.295436,
+            -56.425034
+          ],
+          [
+            297.376392,
+            -65.63082
+          ],
+          [
+            291.457348,
+            -74.836606
+          ],
+          [
+            285.538304,
+            -84.042392
+          ],
+          [
+            279.61926,
+            -93.248179
+          ],
+          [
+            273.700215,
+            -102.453965
+          ],
+          [
+            267.781171,
+            -111.659751
+          ],
+          [
+            261.862127,
+            -120.865537
+          ],
+          [
+            255.943083,
+            -130.071323
+          ],
+          [
+            250.024039,
+            -139.277109
+          ],
+          [
+            244.104995,
+            -148.482895
+          ],
+          [
+            238.185951,
+            -157.688681
+          ],
+          [
+            232.266906,
+            -166.894468
+          ],
+          [
+            226.347862,
+            -176.100254
+          ],
+          [
+            220.428818,
+            -185.30604
+          ],
+          [
+            214.509774,
+            -194.511826
+          ],
+          [
+            208.59073,
+            -203.717612
+          ],
+          [
+            202.671686,
+            -212.923398
+          ],
+          [
+            196.752641,
+            -222.129184
+          ],
+          [
+            190.833597,
+            -231.33497
+          ],
+          [
+            184.949066,
+            -240.487079
           ]
         ]
       }
@@ -3148,7 +3817,7 @@
       165,
       308
     ],
-    "bonusRemaining": 9.4,
+    "bonusRemaining": 9.2,
     "invisRemaining": 9.8,
     "antiZoomRemaining": 9.9,
     "invertRemaining": 9.8,
@@ -3157,8 +3826,8 @@
   },
   {
     "kind": "snapshot",
-    "data": "gggAAOyaAqYCqQKmAqYCAoIZzOYAAIgIAGyTAAABkQMghYV/AgoAAAAAAA==",
-    "tick": 33,
+    "data": "gggAAOyUAqYCqQKmAqYCAoIZzOYAAIgIAGOnAAABkQMghYV/AgoAAAAAAAAAAA==",
+    "tick": 39,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -3184,187 +3853,187 @@
         "self": false,
         "invisible": true,
         "mass": 115,
-        "angle": 3.618332,
+        "angle": 4.108351,
         "head": [
-          222.25,
-          74
+          196.375,
+          49.375
         ],
         "points": [
           [
-            232.133298,
-            78.706281
+            202.931252,
+            58.144378
           ],
           [
-            242.596314,
-            81.900201
+            210.660937,
+            65.88164
           ],
           [
-            253.426977,
-            83.432936
+            219.501897,
+            72.324328
           ],
           [
-            264.346842,
-            83.295207
+            229.168084,
+            77.454302
           ],
           [
-            275.126937,
-            81.37019
+            239.473653,
+            81.101923
           ],
           [
-            285.46263,
-            78.016986
+            250.311165,
+            82.628333
           ],
           [
-            295.431709,
-            73.485587
+            261.178342,
+            83.110138
           ],
           [
-            304.187952,
-            66.959467
+            272.085015,
+            82.201249
           ],
           [
-            312.306064,
-            59.701373
+            282.535335,
+            79.164
           ],
           [
-            319.071594,
-            51.090698
+            292.657543,
+            75.147074
           ],
           [
-            324.404909,
-            41.609201
+            301.468458,
+            68.65482
           ],
           [
-            328.936308,
-            31.640122
+            310.279373,
+            62.162567
           ],
           [
-            331.202034,
-            20.930238
+            317.092419,
+            53.609648
           ],
           [
-            331.5,
-            10.010324
+            322.915151,
+            44.462124
           ],
           [
-            330.956241,
-            -0.878946
+            326.979827,
+            34.300432
           ],
           [
-            328.516171,
-            -11.554253
+            330.621755,
+            24.038942
           ],
           [
-            324.501995,
-            -21.643304
+            331.530644,
+            13.13227
           ],
           [
-            319.364453,
-            -31.31397
+            331.105728,
+            2.283412
           ],
           [
-            313.497761,
-            -40.557537
+            329.256507,
+            -8.503708
           ],
           [
-            307.575393,
-            -49.768492
+            325.099345,
+            -18.581441
           ],
           [
-            301.653025,
-            -58.979447
+            320.570488,
+            -28.544926
           ],
           [
-            295.730658,
-            -68.190402
+            315.133524,
+            -38.013462
           ],
           [
-            289.80829,
-            -77.401357
+            309.21448,
+            -47.219248
           ],
           [
-            283.885923,
-            -86.612312
+            303.295436,
+            -56.425034
           ],
           [
-            277.963555,
-            -95.823267
+            297.376392,
+            -65.63082
           ],
           [
-            272.041187,
-            -105.034222
+            291.457348,
+            -74.836606
           ],
           [
-            266.11882,
-            -114.245177
+            285.538304,
+            -84.042392
           ],
           [
-            260.196452,
-            -123.456132
+            279.61926,
+            -93.248179
           ],
           [
-            254.274085,
-            -132.667087
+            273.700215,
+            -102.453965
           ],
           [
-            248.351717,
-            -141.878042
+            267.781171,
+            -111.659751
           ],
           [
-            242.429349,
-            -151.088997
+            261.862127,
+            -120.865537
           ],
           [
-            236.506982,
-            -160.299952
+            255.943083,
+            -130.071323
           ],
           [
-            230.584614,
-            -169.510907
+            250.024039,
+            -139.277109
           ],
           [
-            224.662247,
-            -178.721862
+            244.104995,
+            -148.482895
           ],
           [
-            218.739879,
-            -187.932817
+            238.185951,
+            -157.688681
           ],
           [
-            212.817511,
-            -197.143772
+            232.266906,
+            -166.894468
           ],
           [
-            206.895144,
-            -206.354727
+            226.347862,
+            -176.100254
           ],
           [
-            200.972776,
-            -215.565682
+            220.428818,
+            -185.30604
           ],
           [
-            195.050409,
-            -224.776637
+            214.509774,
+            -194.511826
           ],
           [
-            189.128041,
-            -233.987592
+            208.59073,
+            -203.717612
           ],
           [
-            183.205673,
-            -243.198547
+            202.671686,
+            -212.923398
           ],
           [
-            177.283306,
-            -252.409502
+            196.752641,
+            -222.129184
           ],
           [
-            171.360938,
-            -261.620457
+            190.833597,
+            -231.33497
           ],
           [
-            165.473103,
-            -270.777704
+            184.949066,
+            -240.487079
           ]
         ]
       }
@@ -3372,7 +4041,7 @@
     "adds": [
       401
     ],
-    "bonusRemaining": 9.4,
+    "bonusRemaining": 9.2,
     "invisRemaining": 9.8,
     "antiZoomRemaining": 9.9,
     "invertRemaining": 9.8,
@@ -3381,8 +4050,8 @@
   },
   {
     "kind": "snapshot",
-    "data": "gggAAMyaAqYCpgKmAgGCGczm/xcAAANxhnosgwQDNOx6hYMABI8BXn25hQUBDZwoAWcBAWcBZwFmAWYBAAAAAA==",
-    "tick": 33,
+    "data": "gggAAMyUAqYCpgKmAgGCGczm/xcAAANxhnosgwQDNOx6hYMABI8BXn25hQUBDZwoAWcBAWcBZwFmAWYBAAAAAAAAAA==",
+    "tick": 39,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -3571,7 +4240,7 @@
       399,
       401
     ],
-    "bonusRemaining": 9.4,
+    "bonusRemaining": 9.2,
     "invisRemaining": 9.8,
     "invertRemaining": 9.8,
     "magnetRemaining": 9.8,
@@ -3579,8 +4248,8 @@
   },
   {
     "kind": "snapshot",
-    "data": "gogAAMyaAqYCpgKmAgIsAQP+CAXDlmxhZgcAAawCdXqFfwFwAYIZzOYAAAAAAAAAAAA=",
-    "tick": 33,
+    "data": "gogAAMyUAqYCpgKmAgIsAQP+CAXDlmxhZgcAAawCdXqFfwFwAYIZzOYAAAAAAAAAAAAAAAA=",
+    "tick": 39,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -3601,7 +4270,7 @@
         "points": []
       }
     ],
-    "bonusRemaining": 9.4,
+    "bonusRemaining": 9.2,
     "invisRemaining": 9.8,
     "invertRemaining": 9.8,
     "magnetRemaining": 9.8,
@@ -3625,8 +4294,8 @@
   },
   {
     "kind": "snapshot",
-    "data": "gogAAMyaAqYCpgKmAgIsAQL+CAcAAKwCdXqFfwGCGczmAAAAAAAAAAAA",
-    "tick": 33,
+    "data": "gogAAMyUAqYCpgKmAgIsAQL+CAcAAKwCdXqFfwGCGczmAAAAAAAAAAAAAAAA",
+    "tick": 39,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -3647,7 +4316,7 @@
         "points": []
       }
     ],
-    "bonusRemaining": 9.4,
+    "bonusRemaining": 9.2,
     "invisRemaining": 9.8,
     "invertRemaining": 9.8,
     "magnetRemaining": 9.8,
@@ -3671,8 +4340,8 @@
   },
   {
     "kind": "snapshot",
-    "data": "gggDAMyXAqMCowKjAgKCGczmgBgAaAD+CMQHZ538GfYHSD6VCQpSLl4SSAVYIzgrOE0cWwNfLW2tBvEJDJwoCBoEXrsPA4IBAPypDQFWAoZRFQO6AQP46xABSAGg4RIEDgLacxUChgIEvk0SARYEwjANAwEEuwMDkv4WApoBBvx9FAE6BOqeFgIIBu6tFQJnGKUEAFaKGgEUBqL5CAIqAkQ1HwMwA8LSCwECByh0BgEgA0KyGwQWAMR7BgFABdSbBgQeAxI5CQMWAMZVDAMkAv4hBgISAbDZCQFgBSC0HAEKANIcAQIQAlTRCgQwBj7iBwMQA0otBAMMAorLGAMKB3KyBAEWBLC6CwM8BDSjBQEMB6ZpCQE8Aso7BwQyBgjaFwQBF/EFA7qfGAEQAzSQGwICALjeCQMQA8h6BwMoAeodDAFKA/rgAgQeA4qSCQEOBw64CAECBN7/BAImAUiHCwEaB4IHHAI4A7oPBwESBSRSBgQyAmYmDAFcBGgIBwEYAiaHHAIuACwYHAIiBCTnGAQCACJAAgQOAgz6CQMuA0y/CQQgBVCJDAImAMbCCQJoHacFAhgvFwIKAmBHAAEEAv6tHgEoAGTCDwMCB6BCFwMUAHKyGAIOA6BIHgFCAtivHAIgBoDWEwRABRgmGwMIA4p2DQMoA74XDgQWBuRdDwIaBfbxHAQQBwC2HwFKB7qKHgIMBkbwDQIEBbJwHwISAoivGwQYBX43AQIIBvgqDQE0BI5eDwMSBAoyFAECB54BAgFYAUaqHAISA14IEQIyBHQaHwMIB9i3HwEOAkAqHAoBBJEGAjYsHwEYBwzkFAJSBYQbEQSeAQDk6xkCZxWXAgY6vwwDDAcW4goEGgYMHxQCcANkKhUBZgJM0Q4BCAbAGhUCOAFCyAkCAgOMWBACMABGGRUEBga6yAkBEgPk1goDOAPoMQUEMgDYoAUEKAb42BIEJADYPgcBFAUAkAIEEgSGNgUEEgRamgIEPAbIGAQCCgEyxgQBLAUQLgkEAQf7AwVa5AwDNALq4xIBNgXYVAMDjAEEVnwCAloH0PsKAqIBA8hTDwIiA4A0DQNmFO8FBhiyAQJSA9KYFwI0BNC7BAQQA6L4AgEKBEIlBwEsBIwCAwJIA4IECwMOAr59FwQWB9YjGQIwBqxgGAQCBJIZHQIqASzaHAEqBpJLGwOGAQXe+gsCDgF6VQQBPAGKpRwDKgHIFRgDCgT+jBkDFAWAtAkDFgHc4x8EAQuvBQDAwB0EEABEaB0CKgXmzQQBxAEGytAFAyQHUDccAmoFKsgGBDgCVHobAbQBBDr3GQIyBjYQGAEaAh5hHgIEAfxtGgRmBK8FBQK8EAIcAVSTDwTGAQLeLRECrAMGLPcPBAEFwQUH+AsNA7ABBDxKEgQ8AcS5DQMeB6TiDQLAAgaAahEEAYUBt4VcfQACArkraQAAAAA=",
-    "tick": 36,
+    "data": "gggDAMyRAqMCowKjAgKCGczmgBgAaAD+CMQHXrHMF5IEIlrdCQ4yUCQiPCZcGDACRgsuETwnPEckWQYvBUctba0G8QkMnCgIGgReuw8DggEA/KkNAVYChlEVA7oBA/jrEAFIAaDhEgQOAtpzFQKGAgS+TRIBFgTCMA0DAQS7AwOS/hYCmgEG/H0UAToE6p4WAggG7q0VAmcYpQQAVooaARQGovkIAioCRDUfAzADwtILAQIHKHQGASADQrIbBBYAxHsGAUAF1JsGBB4DEjkJAxYAxlUMAyQC/iEGAhIBsNkJAWAFILQcAQoA0hwBAhACVNEKBDAGPuIHAxADSi0EAwwCissYAwoHcrIEARYEsLoLAzwENKMFAQwHpmkJATwCyjsHBDIGCNoXBAEX8QUDup8YARADNJAbAgIAuN4JAxADyHoHAygB6h0MAUoD+uACBB4DipIJAQ4HDrgIAQIE3v8EAiYBSIcLARoHggccAjgDug8HARIFJFIGBDICZiYMAVwEaAgHARgCJoccAi4ALBgcAiIEJOcYBAIAIkACBA4CDPoJAy4DTL8JBCAFUIkMAiYAxsIJAmgdpwUCGC8XAgoCYEcAAQQC/q0eASgAZMIPAwIHoEIXAxQAcrIYAg4DoEgeAUIC2K8cAiAGgNYTBEAFGCYbAwgDinYNAygDvhcOBBYG5F0PAhoF9vEcBBAHALYfAUoHuooeAgwGRvANAgQFsnAfAhICiK8bBBgFfjcBAggG+CoNATQEjl4PAxIECjIUAQIHngECAVgBRqocAhIDXggRAjIEdBofAwgH2LcfAQ4CQCocCgEEkQYCNiwfARgHDOQUAlIFhBsRBJ4BAOTrGQJnFZcCBjq/DAMMBxbiCgQaBgwfFAJwA2QqFQFmAkzRDgEIBsAaFQI4AULICQICA4xYEAIwAEYZFQQGBrrICQESA+TWCgM4A+gxBQQyANigBQQoBvjYEgQkANg+BwEUBQCQAgQSBIY2BQQSBFqaAgQ8BsgYBAIKATLGBAEsBRAuCQQBB/sDBVrkDAM0AurjEgE2BdhUAwOMAQRWfAICWgfQ+woCogEDyFMPAiIDgDQNA2YU7wUGGLIBAlID0pgXAjQE0LsEBBADovgCAQoEQiUHASwEjAIDAkgDggQLAw4Cvn0XBBYH1iMZAjAGrGAYBAIEkhkdAioBLNocASoGkksbA4YBBd76CwIOAXpVBAE8AYqlHAMqAcgVGAMKBP6MGQMUBYC0CQMWAdzjHwQBC68FAMDAHQQQAERoHQIqBebNBAHEAQbK0AUDJAdQNxwCagUqyAYEOAJUehsBtAEEOvcZAjIGNhAYARoCHmEeAgQB/G0aBGYErwUFArwQAhwBVJMPBMYBAt4tEQKsAwYs9w8EAQXBBQf4Cw0DsAEEPEoSBDwBxLkNAx4HpOINAsACBoBqEQQBhQG3hVx9AAICuStpAAAAAAAAAA==",
+    "tick": 42,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -3698,187 +4367,187 @@
         "self": false,
         "seed": true,
         "mass": 115,
-        "angle": 3.863294,
+        "angle": 4.353312,
         "head": [
-          207.75,
-          63.375
+          188.75,
+          33.125
         ],
         "points": [
           [
-            216.609115,
-            69.718414
+            193.487245,
+            42.939937
           ],
           [
-            226.12747,
-            75.108326
+            199.277211,
+            52.226814
           ],
           [
-            235.986318,
-            79.571848
+            205.653565,
+            61.033923
           ],
           [
-            246.729598,
-            81.629072
+            213.78981,
+            68.31688
           ],
           [
-            257.487132,
-            83.417739
+            223.035458,
+            74.172457
           ],
           [
-            268.387823,
-            82.509348
+            232.976061,
+            78.428538
           ],
           [
-            278.947357,
-            80.180627
+            243.565605,
+            81.191027
           ],
           [
-            289.071429,
-            76.038961
+            254.274198,
+            83.157258
           ],
           [
-            298.790021,
-            71.200698
+            265.172021,
+            83.041939
           ],
           [
-            307.391144,
-            64.442672
+            275.95861,
+            81.19281
           ],
           [
-            314.573576,
-            56.32609
+            286.373049,
+            78.006198
           ],
           [
-            320.952969,
-            47.440507
+            296.025059,
+            72.983294
           ],
           [
-            325.914035,
-            37.853883
+            305.130966,
+            66.912689
           ],
           [
-            329.0989,
-            27.38933
+            312.452796,
+            58.856645
           ],
           [
-            331.387937,
-            16.810483
+            319.458935,
+            50.449278
           ],
           [
-            330.932562,
-            5.881491
+            324.380392,
+            40.799021
           ],
           [
-            330.288587,
-            -5.005552
+            328.444868,
+            30.637829
           ],
           [
-            326.068457,
-            -15.097169
+            331.171069,
+            20.131452
           ],
           [
-            321.848326,
-            -25.188785
+            331.646153,
+            9.253839
           ],
           [
-            317.076998,
-            -34.990811
+            330.737309,
+            -1.652296
           ],
           [
-            311.1612,
-            -44.191548
+            327.380231,
+            -11.960316
           ],
           [
-            305.245402,
-            -53.392286
+            323.157993,
+            -22.056974
           ],
           [
-            299.329604,
-            -62.593023
+            318.90994,
+            -32.140069
           ],
           [
-            293.413806,
-            -71.793761
+            312.991187,
+            -41.345401
           ],
           [
-            287.498008,
-            -80.994498
+            307.072435,
+            -50.550734
           ],
           [
-            281.582211,
-            -90.195235
+            301.153682,
+            -59.756067
           ],
           [
-            275.666413,
-            -99.395973
+            295.234929,
+            -68.9614
           ],
           [
-            269.750615,
-            -108.59671
+            289.316177,
+            -78.166733
           ],
           [
-            263.834817,
-            -117.797447
+            283.397424,
+            -87.372065
           ],
           [
-            257.919019,
-            -126.998185
+            277.478671,
+            -96.577398
           ],
           [
-            252.003221,
-            -136.198922
+            271.559919,
+            -105.782731
           ],
           [
-            246.087423,
-            -145.399659
+            265.641166,
+            -114.988064
           ],
           [
-            240.171625,
-            -154.600397
+            259.722413,
+            -124.193397
           ],
           [
-            234.255827,
-            -163.801134
+            253.80366,
+            -133.39873
           ],
           [
-            228.340029,
-            -173.001871
+            247.884908,
+            -142.604062
           ],
           [
-            222.424231,
-            -182.202609
+            241.966155,
+            -151.809395
           ],
           [
-            216.508433,
-            -191.403346
+            236.047402,
+            -161.014728
           ],
           [
-            210.592635,
-            -200.604084
+            230.12865,
+            -170.220061
           ],
           [
-            204.676837,
-            -209.804821
+            224.209897,
+            -179.425394
           ],
           [
-            198.761039,
-            -219.005558
+            218.291144,
+            -188.630726
           ],
           [
-            192.845241,
-            -228.206296
+            212.372392,
+            -197.836059
           ],
           [
-            186.929443,
-            -237.407033
+            206.453639,
+            -207.041392
           ],
           [
-            181.013645,
-            -246.60777
+            200.534886,
+            -216.246725
           ],
           [
-            175.132341,
-            -255.75486
+            194.650645,
+            -225.398383
           ]
         ]
       }
@@ -4051,7 +4720,7 @@
       165,
       308
     ],
-    "bonusRemaining": 9.3,
+    "bonusRemaining": 9.1,
     "invisRemaining": 9.7,
     "invertRemaining": 9.7,
     "magnetRemaining": 9.7,
@@ -4059,8 +4728,8 @@
   },
   {
     "kind": "snapshot",
-    "data": "gkgDAMyUAqACoAKgAgEsAQGCGczmAAAC7CkcxAaIZi0BFQKI9sQAFQKIwsQfFQSI3jwfFQKI+qQdFQKIoKQdFQKIoNwbFQKILHQcFQKIOqwZFQKIsKwcFQKI4ssZFQKIbqMXFQKIOpwZFQKIzCIYFQKIjHsWFQKIyBMYFQKIZFsWFQKIwAoWFQKIEjsUFQKI0HIVFQKIJFsTFQKIdPoVFQKILBoUFQKIPiMTFQKIWgoUFQKI8EESFQKIfnITFQKIxAESFWgRV4jusgUVAojY6QMVAojIMgQVAog68wQVAoiIKwYVAohc6wUVAoiGqwcVAoikAwcVAojKqwcVAoh4nAYVAoiK3AUVAojIpAMVAojO/AUVAogMZAUVAohSLAMVAogWJAUVCIjAbAIVAAAAAAAA",
-    "tick": 39,
+    "data": "gkgDAMyOAqACoAKgAgEsAQGCGczmAAAC7CkbpgaIntEAFSKItvQBFQSI7oQBFQKIJMUfFQKI2KwfFQKI7OQdFQKIdDweFQKIwPwbFQKIzIwfFQKIXuQbFQKIGgQZFQKIjGQcFQKISLsYFQKIDlQYFQKIGBQaFQKIyBsYFQKIHkMXFQKIfNsVFQKIJOMWFQKIhBMVFQKIulIXFQKIfGoVFQKIjvMUFQKIoooVFQKIPpoTFQKIwgoVFQKIDmoTFWgSV4hsIgQVBIhwkgIVAojG+gMVAojukgUVAojOKgUVAojKGgcVAoj6wgYVAogMowcVAojQgwcVAojq+wYVAohULAUVAogylAcVAoiOWwYVAoj0owQVAoisYwYVAoguxQMVAojS7AIVBIikdAQVAAAAAAAAAAAA",
+    "tick": 45,
     "rank": 2,
     "total": 2,
     "realPlayers": 1,
@@ -4128,7 +4797,7 @@
       445,
       446
     ],
-    "bonusRemaining": 9.2,
+    "bonusRemaining": 9,
     "invisRemaining": 9.6,
     "invertRemaining": 9.6,
     "magnetRemaining": 9.6,

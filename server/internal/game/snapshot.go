@@ -47,21 +47,39 @@ type orbSlot struct {
 	speed uint8
 }
 
+// mouthSlot is one entry of the viewer's mouth table (see writeMouths).
+type mouthSlot struct {
+	id     uint32
+	used   bool
+	seen   uint32
+	x, y   uint16
+	state  uint8
+	remain uint32
+	chew   uint8
+}
+
+type mouthChange struct {
+	slot int
+	wire int
+}
+
 // viewerSync holds the per-connection header/orb/leaderboard state that the
-// v18 delta encoding is relative to. Reset whenever the client is told to
+// v19 delta encoding is relative to. Reset whenever the client is told to
 // reset (first snapshot, or after a snapshot was dropped).
 type viewerSync struct {
-	valid    bool
-	tick     uint32
-	ack      uint32
-	playR8   int32 // play radius in 1/8 units
-	rank     uint16
-	total    uint16
-	real     uint16
-	orbTotal uint16
-	orbs     []orbSlot
-	lbNames  map[uint16]uint32 // leaderboard names sent: net ID -> ident
-	slots    slotTable         // remote record slots (N15)
+	valid      bool
+	tick       uint32
+	ack        uint32
+	playR8     int32 // play radius in 1/8 units
+	rank       uint16
+	total      uint16
+	real       uint16
+	orbTotal   uint16
+	orbs       []orbSlot
+	mouths     []mouthSlot
+	mouthIndex map[uint32]int
+	lbNames    map[uint16]uint32 // leaderboard names sent: net ID -> ident
+	slots      slotTable         // remote record slots (N15)
 }
 
 // slotTable maps net IDs to the one-byte record slots of one viewer. A slot
@@ -121,6 +139,15 @@ type orbWire struct {
 	speed uint8
 }
 
+// mouthWire is a mouth's quantized state, prepared once per snapshot batch.
+type mouthWire struct {
+	mouth  *Mouth
+	x, y   uint16
+	state  uint8
+	remain uint32
+	chew   uint8
+}
+
 // snapEncoder holds all scratch state for building snapshots. There is one per
 // worker goroutine; nothing in it is shared, which is what lets snapshots be
 // encoded in parallel.
@@ -137,6 +164,9 @@ type snapEncoder struct {
 	orbNew    []int
 	orbUpd    []int
 	orbGone   []int
+	mouthNew  []int
+	mouthUpd  []mouthChange
+	mouthGone []int
 	subPool   []*foodSub
 	lod       lodScratch
 	// visStamp[slot] == visGen marks a snake of Arena.order already tested
@@ -221,6 +251,7 @@ func (a *Arena) sendSnapshots() {
 	a.prepareOrbWire()
 	a.prepareVisGrid()
 	a.foodGrid.sortDirty()
+	a.prepareMouthWire()
 	const chunk = 16
 	workers := (len(due) + chunk - 1) / chunk
 	if workers > len(a.encoders) {
@@ -286,6 +317,9 @@ func (a *Arena) sendSnapshot(p *Player) bool {
 	// Tests move snakes between calls within a tick: always re-index.
 	a.prepareVisGrid()
 	a.foodGrid.sortDirty()
+	if a.mouthWireTick != a.tick+1 {
+		a.prepareMouthWire()
+	}
 	ok := a.sendSnapshotWith(p, a.encoders[0])
 	a.collectEncoderStats()
 	return ok
@@ -338,6 +372,8 @@ func (a *Arena) resetViewer(p *Player, enc *snapEncoder) {
 	sy.slots.reset()
 	// The client drops its leaderboard name cache on reset too.
 	clear(sy.lbNames)
+	sy.mouths = sy.mouths[:0]
+	clear(sy.mouthIndex)
 	sy.valid = true
 }
 
@@ -516,6 +552,7 @@ func (a *Arena) encodeSnapshot(p *Player, enc *snapEncoder) []byte {
 
 	a.writeFood(w, enc)
 	a.writeOrbs(w, p, enc)
+	a.writeMouths(w, p, enc)
 
 	// Forget snakes not seen for a while so the map stays small.
 	if p.snapCount%64 == 0 {

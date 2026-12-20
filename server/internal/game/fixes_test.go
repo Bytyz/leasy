@@ -659,8 +659,8 @@ func TestWallShrinkNeverOutrunsSnakes(t *testing.T) {
 	a.arenaRadius = cfg.ArenaRadius
 	before := a.arenaRadius
 	a.updateArenaRadius(1)
-	if shrink := before - a.arenaRadius; shrink > cfg.BaseSpeed*0.5 {
-		t.Fatalf("wall closed in by %v per second, base speed %v", shrink, cfg.BaseSpeed)
+	if shrink := before - a.arenaRadius; shrink <= 0 || shrink > cfg.BaseSpeed*arenaShrinkMaxSpeedShare {
+		t.Fatalf("wall closed in by %v per second, limit %v", shrink, cfg.BaseSpeed*arenaShrinkMaxSpeedShare)
 	}
 }
 

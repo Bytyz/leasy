@@ -20,6 +20,9 @@ export class AudioManager {
   private lastTrackIndex = -1;
   private boosting = false;
   private lastEat = 0;
+  private lastMouthChew = 0;
+  private lastMouthAppear = 0;
+  private lastMouthDisappear = 0;
   private backgroundPaused = false;
   private stoppingMusic: HTMLAudioElement | null = null;
 
@@ -283,6 +286,262 @@ export class AudioManager {
     this.blip(540 + Math.random() * 280, 0.07, 0.09, 'sine');
   }
 
+  /** Low growl + airy swell when an active mouth grows in nearby (~1s). */
+  mouthAppear(): void {
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    const now = performance.now();
+    if (now - this.lastMouthAppear < 140) return;
+    this.lastMouthAppear = now;
+    const ctx = this.ctx;
+    const master = this.master;
+    const t = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(68, t);
+    osc.frequency.exponentialRampToValueAtTime(132, t + 0.76);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(260, t);
+    filter.frequency.exponentialRampToValueAtTime(780, t + 0.64);
+    filter.Q.value = 1.2;
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.0001, t);
+    oscGain.gain.exponentialRampToValueAtTime(0.085, t + 0.12);
+    oscGain.gain.exponentialRampToValueAtTime(0.02, t + 0.6);
+    oscGain.gain.exponentialRampToValueAtTime(0.0001, t + 1.0);
+    osc.connect(filter);
+    filter.connect(oscGain);
+    oscGain.connect(master);
+    osc.start(t);
+    osc.stop(t + 1.04);
+
+    const len = Math.max(1, Math.floor(ctx.sampleRate * 0.72));
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(280, t);
+    noiseFilter.frequency.exponentialRampToValueAtTime(720, t + 0.6);
+    noiseFilter.Q.value = 0.8;
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, t);
+    noiseGain.gain.exponentialRampToValueAtTime(0.04, t + 0.16);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.78);
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(master);
+    noise.start(t);
+    noise.stop(t + 0.8);
+  }
+
+  /**
+   * Wet chomps when a mouth kills someone or chews while idle. Three variants
+   * differ in rhythm, squelch filter sweep and crunch texture.
+   */
+  mouthChew(kind: 'kill' | 'idle' = 'kill', variant?: number): void {
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    const now = performance.now();
+    if (now - this.lastMouthChew < 120) return;
+    this.lastMouthChew = now;
+    const v =
+      variant === undefined ? 0 : Math.max(0, Math.min(2, Math.trunc(variant)));
+    const buffer = this.createChewBuffer(v);
+    if (!buffer) return;
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    const gain = this.ctx.createGain();
+    gain.gain.value = kind === 'idle' ? 0.38 : 0.85;
+    source.connect(gain);
+    gain.connect(this.master);
+    source.start(this.ctx.currentTime);
+  }
+
+  /** Procedural wet/crunchy chewing buffers (0.7–1.0 s) built sample-by-sample. */
+  private createChewBuffer(variant: number): AudioBuffer | null {
+    const ctx = this.ctx;
+    if (!ctx) return null;
+    const sr = ctx.sampleRate;
+    const presets = [
+      { // 0: slow soft — 3 unhurried wet chomps without high-frequency clicks
+        duration: 0.96,
+        starts: [0.04, 0.3, 0.56],
+        chompDur: 0.23,
+        attack: 0.022,
+        decayShape: 0.5,
+        squelchHz: 20,
+        wetFrom: 340,
+        wetTo: 170,
+        wetQ: 3.2,
+        wetLevel: 0.82,
+        crunchMin: 0,
+        crunchMax: 0,
+        crunchSpread: 0,
+        grainMin: 0.006,
+        grainMax: 0.018,
+        crunchFreq: 1700,
+        crunchQ: 0.75,
+        crunchLevel: 0,
+        thudFrom: 78,
+        thudTo: 52,
+        thudDecay: 0.065,
+        thudLevel: 0.24,
+        peak: 0.7,
+      },
+      { // 1: original fast wet chewing, softened — 4 quick bites
+        duration: 0.74,
+        starts: [0.025, 0.16, 0.29, 0.42],
+        chompDur: 0.14,
+        attack: 0.011,
+        decayShape: 0.4,
+        squelchHz: 34,
+        wetFrom: 370,
+        wetTo: 185,
+        wetQ: 4.5,
+        wetLevel: 0.78,
+        crunchMin: 2,
+        crunchMax: 4,
+        crunchSpread: 0.055,
+        grainMin: 0.005,
+        grainMax: 0.014,
+        crunchFreq: 2100,
+        crunchQ: 0.8,
+        crunchLevel: 0.3,
+        thudFrom: 84,
+        thudTo: 60,
+        thudDecay: 0.036,
+        thudLevel: 0.24,
+        peak: 0.7,
+      },
+      { // 2: soft quick nibbles — 5 gentle wet chews
+        duration: 0.72,
+        starts: [0.025, 0.135, 0.245, 0.355, 0.465],
+        chompDur: 0.115,
+        attack: 0.01,
+        decayShape: 0.38,
+        squelchHz: 36,
+        wetFrom: 330,
+        wetTo: 180,
+        wetQ: 4.2,
+        wetLevel: 0.76,
+        crunchMin: 2,
+        crunchMax: 3,
+        crunchSpread: 0.045,
+        grainMin: 0.005,
+        grainMax: 0.012,
+        crunchFreq: 1850,
+        crunchQ: 0.75,
+        crunchLevel: 0.28,
+        thudFrom: 78,
+        thudTo: 54,
+        thudDecay: 0.03,
+        thudLevel: 0.22,
+        peak: 0.68,
+      },
+    ] as const;
+    const p = presets[variant] ?? presets[0];
+    const len = Math.ceil(p.duration * sr);
+    const buffer = ctx.createBuffer(1, len, sr);
+    const out = buffer.getChannelData(0);
+
+    const chomps = p.starts.map((start, i) => ({
+      start,
+      dur: p.chompDur * (0.9 + Math.random() * 0.2),
+      phase: Math.random() * Math.PI * 2,
+      amp: (i === p.starts.length - 1 ? 1.1 : 1) * (0.88 + Math.random() * 0.18),
+    }));
+    const grains: { start: number; dur: number; amp: number }[] = [];
+    for (const chomp of chomps) {
+      const count = p.crunchMin + Math.floor(Math.random() * (p.crunchMax - p.crunchMin + 1));
+      for (let j = 0; j < count; j++) {
+        grains.push({
+          start: chomp.start + Math.random() * p.crunchSpread,
+          dur: p.grainMin + Math.random() * (p.grainMax - p.grainMin),
+          amp: 0.45 + Math.random() * 0.55,
+        });
+      }
+    }
+    grains.sort((a, b) => a.start - b.start);
+
+    let lowWet = 0;
+    let bandWet = 0;
+    let lowCrunch = 0;
+    let bandCrunch = 0;
+    let thudPhase = 0;
+    let peak = 0;
+    const dampWet = 1 / p.wetQ;
+    const dampCrunch = 1 / p.crunchQ;
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      const noise = Math.random() * 2 - 1;
+      let wetEnv = 0;
+      let thudEnv = 0;
+      let wetFreq = p.wetFrom;
+      for (const chomp of chomps) {
+        const tau = t - chomp.start;
+        if (tau < 0 || tau >= chomp.dur) continue;
+        const u = tau / chomp.dur;
+        const wet =
+          Math.min(1, tau / p.attack) *
+          Math.exp(-tau / (chomp.dur * p.decayShape)) *
+          (0.62 + 0.38 * Math.sin(tau * p.squelchHz * Math.PI * 2 + chomp.phase)) *
+          chomp.amp;
+        if (wet > wetEnv) {
+          wetEnv = wet;
+          wetFreq = p.wetFrom + (p.wetTo - p.wetFrom) * u;
+        }
+        const th =
+          (1 - Math.exp(-tau / 0.004)) * Math.exp(-tau / p.thudDecay) * chomp.amp;
+        if (th > thudEnv) thudEnv = th;
+      }
+      let crunchEnv = 0;
+      for (const grain of grains) {
+        if (t < grain.start) break;
+        const u = (t - grain.start) / grain.dur;
+        if (u < 0 || u >= 1) continue;
+        const env = Math.pow(1 - u, 2.2) * grain.amp;
+        if (env > crunchEnv) crunchEnv = env;
+      }
+
+      const fWet = 2 * Math.sin(Math.PI * Math.min(sr * 0.45, wetFreq) / sr);
+      lowWet += fWet * bandWet;
+      const highWet = noise - lowWet - dampWet * bandWet;
+      bandWet += fWet * highWet;
+
+      const fcCrunch = Math.min(sr * 0.45, p.crunchFreq);
+      const fCrunch = 2 * Math.sin((Math.PI * fcCrunch) / sr);
+      lowCrunch += fCrunch * bandCrunch;
+      const highCrunch = noise - lowCrunch - dampCrunch * bandCrunch;
+      bandCrunch += fCrunch * highCrunch;
+
+      const thudFreq = p.thudFrom + (p.thudTo - p.thudFrom) * Math.min(1, t / p.duration);
+      thudPhase += (Math.PI * 2 * thudFreq) / sr;
+      let sample =
+        bandWet * wetEnv * p.wetLevel +
+        highCrunch * crunchEnv * p.crunchLevel +
+        Math.sin(thudPhase) * thudEnv * p.thudLevel;
+
+      let fade = 1;
+      if (t < 0.003) fade = t / 0.003;
+      const remain = p.duration - t;
+      if (remain < 0.025) fade *= Math.max(0, remain / 0.025);
+      sample *= fade;
+      out[i] = sample;
+      const mag = Math.abs(sample);
+      if (mag > peak) peak = mag;
+    }
+    if (peak > 0) {
+      const scale = p.peak / peak;
+      for (let i = 0; i < len; i++) out[i] *= scale;
+    }
+    return buffer;
+  }
+
   /** Bright rising chime when a positive bonus orb is collected. */
   positiveBonus(): void {
     this.ensure();
@@ -414,6 +673,14 @@ export class AudioManager {
     osc.stop(t + 0.7);
   }
 
+  /** A mouth disappearing uses the fifth sound — the player death sound. */
+  mouthDisappear(): void {
+    const now = performance.now();
+    if (now - this.lastMouthDisappear < 250) return;
+    this.lastMouthDisappear = now;
+    this.death();
+  }
+
   death(): void {
     this.ensure();
     if (!this.ctx || !this.master) return;
@@ -423,44 +690,44 @@ export class AudioManager {
     bus.gain.value = 1;
     bus.connect(this.master);
 
-    // Soft descending body tone (sine instead of a harsh saw).
+    // Soft descending body tone (sine instead of a harsh saw), ~3s total.
     const tone = ctx.createOscillator();
     tone.type = 'sine';
     tone.frequency.setValueAtTime(205, t);
-    tone.frequency.exponentialRampToValueAtTime(76, t + 1.25);
+    tone.frequency.exponentialRampToValueAtTime(76, t + 2.5);
     const toneGain = ctx.createGain();
     toneGain.gain.setValueAtTime(0.0001, t);
-    toneGain.gain.exponentialRampToValueAtTime(0.09, t + 0.14);
-    toneGain.gain.exponentialRampToValueAtTime(0.05, t + 0.5);
-    toneGain.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+    toneGain.gain.exponentialRampToValueAtTime(0.09, t + 0.28);
+    toneGain.gain.exponentialRampToValueAtTime(0.05, t + 1.0);
+    toneGain.gain.exponentialRampToValueAtTime(0.0001, t + 2.8);
     tone.connect(toneGain);
     toneGain.connect(bus);
     tone.start(t);
-    tone.stop(t + 1.5);
+    tone.stop(t + 3.0);
 
     // Mellow filtered harmonic for a little warmth.
     const harmonic = ctx.createOscillator();
     harmonic.type = 'triangle';
     harmonic.frequency.setValueAtTime(322, t);
-    harmonic.frequency.exponentialRampToValueAtTime(124, t + 1.25);
+    harmonic.frequency.exponentialRampToValueAtTime(124, t + 2.5);
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(760, t);
-    filter.frequency.exponentialRampToValueAtTime(190, t + 1.3);
+    filter.frequency.exponentialRampToValueAtTime(190, t + 2.6);
     filter.Q.value = 0.6;
     const harmonicGain = ctx.createGain();
     harmonicGain.gain.setValueAtTime(0.0001, t);
-    harmonicGain.gain.exponentialRampToValueAtTime(0.026, t + 0.18);
-    harmonicGain.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
+    harmonicGain.gain.exponentialRampToValueAtTime(0.026, t + 0.36);
+    harmonicGain.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
     harmonic.connect(filter);
     filter.connect(harmonicGain);
     harmonicGain.connect(bus);
     harmonic.start(t);
-    harmonic.stop(t + 1.4);
+    harmonic.stop(t + 2.8);
 
     // Gentle low-passed air swell behind the tone.
     const noise = ctx.createBufferSource();
-    const noiseLen = Math.floor(ctx.sampleRate * 1.35);
+    const noiseLen = Math.floor(ctx.sampleRate * 2.7);
     const buffer = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < noiseLen; i++) data[i] = Math.random() * 2 - 1;
@@ -468,17 +735,17 @@ export class AudioManager {
     const noiseFilter = ctx.createBiquadFilter();
     noiseFilter.type = 'lowpass';
     noiseFilter.frequency.setValueAtTime(620, t);
-    noiseFilter.frequency.exponentialRampToValueAtTime(170, t + 1.2);
+    noiseFilter.frequency.exponentialRampToValueAtTime(170, t + 2.4);
     noiseFilter.Q.value = 0.7;
     const noiseGain = ctx.createGain();
     noiseGain.gain.setValueAtTime(0.0001, t);
-    noiseGain.gain.exponentialRampToValueAtTime(0.032, t + 0.2);
-    noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 1.35);
+    noiseGain.gain.exponentialRampToValueAtTime(0.032, t + 0.4);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 2.7);
     noise.connect(noiseFilter);
     noiseFilter.connect(noiseGain);
     noiseGain.connect(bus);
     noise.start(t);
-    noise.stop(t + 1.4);
+    noise.stop(t + 2.8);
   }
 
   setBoosting(active: boolean): void {

@@ -158,6 +158,8 @@ func (a *Arena) applyDeaths() {
 			if a.bombVictims[victimID] {
 				killerLabel = bombDeathReason
 				deathCause = protocol.DeathCauseNone
+			} else if deathCause == protocol.DeathCauseMouth {
+				killerLabel = "Mouth"
 			}
 			newRecord := false
 			if p.ProfileID != 0 && a.statsSink != nil {

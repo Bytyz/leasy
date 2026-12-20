@@ -679,14 +679,17 @@ export class UI {
   ): void {
     this.deathScore.textContent = score.toLocaleString('en-US');
     const headOn = deathCause === DeathCause.HeadOnSmaller || deathCause === DeathCause.HeadOnEqual;
-    this.deathKicker.textContent =
-      killerName === 'Boom-shakalaka!'
-        ? 'Blown up by a bomb'
-        : killerName
-          ? headOn
-            ? `You crashed head-on into ${killerName}`
-            : `You crashed into ${killerName}`
-          : 'You crashed into the zone';
+    const deathKicker =
+      deathCause === DeathCause.Mouth
+        ? 'Eaten by a mouth'
+        : killerName === 'Boom-shakalaka!'
+          ? 'Blown up by a bomb'
+          : killerName
+            ? headOn
+              ? `You crashed head-on into ${killerName}`
+              : `You crashed into ${killerName}`
+            : 'You crashed into the zone';
+    this.deathKicker.textContent = deathKicker;
     if (headOn) {
       this.deathReason.textContent =
         deathCause === DeathCause.HeadOnSmaller
@@ -714,6 +717,7 @@ export class UI {
   }
 
   hideDeath(): void {
+    this.serverPopover.close();
     this.cancelDeathFade();
     this.resetRankMilestones();
     if (this.death.classList.contains('hidden')) return;

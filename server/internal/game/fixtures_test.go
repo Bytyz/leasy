@@ -48,6 +48,15 @@ type fixtureOrb struct {
 	VY   float64 `json:"vy"`
 }
 
+type fixtureMouth struct {
+	ID        uint32  `json:"id"`
+	X         uint16  `json:"x"`
+	Y         uint16  `json:"y"`
+	Warning   bool    `json:"warning,omitempty"`
+	Remaining float64 `json:"remaining,omitempty"`
+	Chew      uint8   `json:"chew,omitempty"`
+}
+
 type fixtureLeader struct {
 	ID     uint16 `json:"id"`
 	Score  uint32 `json:"score"`
@@ -80,6 +89,7 @@ type fixtureMsg struct {
 	Adds              []uint32       `json:"adds,omitempty"`
 	Removes           []uint32       `json:"removes,omitempty"`
 	Orbs              []fixtureOrb   `json:"orbs,omitempty"`
+	Mouths            []fixtureMouth `json:"mouths,omitempty"`
 	OrbTotal          uint16         `json:"orbTotal,omitempty"`
 	StopRemaining     float32        `json:"stopRemaining,omitempty"`
 	BonusRemaining    float32        `json:"bonusRemaining,omitempty"`
@@ -182,6 +192,12 @@ func describeFixtures(t *testing.T, cfg Config, msgs [][]byte) []fixtureMsg {
 			for _, o := range s.orbs {
 				fm.Orbs = append(fm.Orbs, fixtureOrb{ID: o.id, Type: o.typ, X: o.x, Y: o.y, VX: round6(o.vx), VY: round6(o.vy)})
 			}
+			for _, m := range s.mouths {
+				fm.Mouths = append(fm.Mouths, fixtureMouth{
+					ID: m.id, X: m.x, Y: m.y, Warning: m.state == 0,
+					Remaining: round6(float64(m.remain) / d.tickRate), Chew: m.chew,
+				})
+			}
 			fm.OrbTotal = s.orbTotal
 			fm.BonusRemaining = s.bonusRemaining
 			fm.InvisRemaining = s.invisRemaining
@@ -281,11 +297,23 @@ func buildFixtureStream(t *testing.T) (Config, [][]byte) {
 	orb.Alive = false
 	advance(3)
 	a.sendSnapshot(p) // orb removed
+	mouth := &Mouth{ID: 900, Pos: Vec2{X: self.Head.X - 100, Y: self.Head.Y + 40}, State: mouthStateWarning, Until: a.tick + 75}
+	a.mouths = append(a.mouths, mouth)
+	advance(2)
+	a.sendSnapshot(p) // one warning mouth with remaining ripple time
+	mouth.State = mouthStateActive
+	mouth.Until = a.tick + 300
+	mouth.ChewSeq = 1
+	advance(2)
+	a.sendSnapshot(p) // mouth turns active and chews
 	conn.fail = 1
 	advance(3)
-	a.sendSnapshot(p) // dropped
+	a.sendSnapshot(p) // dropped (mouth kept)
 	advance(3)
-	a.sendSnapshot(p) // reset: everything resent (seed again)
+	a.sendSnapshot(p) // reset: everything resent (mouth warning/active resent)
+	a.mouths = nil
+	advance(2)
+	a.sendSnapshot(p) // mouth removed
 	a.applyOrbInvis(other)
 	a.applyOrbInvis(self)
 	a.applyOrbZoom(self)
@@ -357,7 +385,7 @@ func TestProtocolFixtures(t *testing.T) {
 	if err := json.Unmarshal(committed, &msgs); err != nil {
 		t.Fatal(err)
 	}
-	var seeds, deltas, drops, orbs, hidden, deaths, boards int
+	var seeds, deltas, drops, orbs, mouths, hidden, deaths, boards int
 	for _, m := range msgs {
 		deaths += len(m.Deaths)
 		if m.HasLeaderboard {
@@ -373,6 +401,9 @@ func TestProtocolFixtures(t *testing.T) {
 		if len(m.Orbs) > 0 {
 			orbs++
 		}
+		if len(m.Mouths) > 0 {
+			mouths++
+		}
 		if len(m.Removes) > 0 {
 			drops++
 		}
@@ -382,8 +413,8 @@ func TestProtocolFixtures(t *testing.T) {
 			}
 		}
 	}
-	if seeds < 2 || deltas < 3 || drops < 2 || orbs < 2 || hidden < 1 || deaths < 1 || boards < 2 {
-		t.Fatalf("fixture coverage: seeds=%d deltas=%d drops=%d orbs=%d hidden=%d deaths=%d boards=%d",
-			seeds, deltas, drops, orbs, hidden, deaths, boards)
+	if seeds < 2 || deltas < 3 || drops < 2 || orbs < 2 || mouths < 3 || hidden < 1 || deaths < 1 || boards < 2 {
+		t.Fatalf("fixture coverage: seeds=%d deltas=%d drops=%d orbs=%d mouths=%d hidden=%d deaths=%d boards=%d",
+			seeds, deltas, drops, orbs, mouths, hidden, deaths, boards)
 	}
 }
