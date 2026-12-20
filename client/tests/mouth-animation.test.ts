@@ -5,9 +5,12 @@ import assert from 'node:assert/strict';
 import {
   MOUTH_APPEAR_MS,
   MOUTH_DISAPPEAR_MS,
+  MOUTH_IDLE_CHEW_MAX_MS,
+  MOUTH_IDLE_CHEW_MIN_MS,
   mouthAppearScale,
   mouthDisappearFactor,
   mouthDisappearFinished,
+  mouthIdleChewDelay,
 } from '../src/game/mouth-animation.ts';
 
 test('mouth appear scale grows smoothly from 0 to 1', () => {
@@ -33,5 +36,20 @@ test('mouth disappear factor collapses smoothly from 1 to 0', () => {
     const factor = mouthDisappearFactor(2000 + t, 2000);
     assert.ok(factor <= previous && factor >= 0 && factor <= 1);
     previous = factor;
+  }
+});
+
+test('idle mouth chewing delays are deterministic and not too frequent', () => {
+  assert.equal(MOUTH_IDLE_CHEW_MIN_MS, 30000);
+  assert.equal(MOUTH_IDLE_CHEW_MAX_MS, 50000);
+  for (let id = 1; id <= 50; id++) {
+    for (let sequence = 0; sequence < 5; sequence++) {
+      const delay = mouthIdleChewDelay(id, sequence);
+      assert.ok(
+        delay >= MOUTH_IDLE_CHEW_MIN_MS && delay <= MOUTH_IDLE_CHEW_MAX_MS,
+        `delay(${id},${sequence}) = ${delay}`,
+      );
+      assert.equal(delay, mouthIdleChewDelay(id, sequence));
+    }
   }
 });

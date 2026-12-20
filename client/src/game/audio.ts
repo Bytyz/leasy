@@ -20,6 +20,7 @@ export class AudioManager {
   private lastTrackIndex = -1;
   private boosting = false;
   private lastEat = 0;
+  private lastMouthChew = 0;
   private backgroundPaused = false;
   private stoppingMusic: HTMLAudioElement | null = null;
 
@@ -281,6 +282,59 @@ export class AudioManager {
     if (now - this.lastEat < 45) return;
     this.lastEat = now;
     this.blip(540 + Math.random() * 280, 0.07, 0.09, 'sine');
+  }
+
+  /** Low wet chomps when a mouth kills someone or chews while idle. */
+  mouthChew(kind: 'kill' | 'idle' = 'kill'): void {
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    const now = performance.now();
+    if (now - this.lastMouthChew < 120) return;
+    this.lastMouthChew = now;
+    const ctx = this.ctx;
+    const master = this.master;
+    const t = ctx.currentTime;
+    const chomps = kind === 'idle' ? 2 : 3;
+    const level = kind === 'idle' ? 0.55 : 1;
+    const gap = 0.17;
+    for (let i = 0; i < chomps; i++) {
+      const start = t + i * gap;
+      // Low thump body of the bite.
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(175 - i * 10, start);
+      osc.frequency.exponentialRampToValueAtTime(62, start + 0.14);
+      const oscGain = ctx.createGain();
+      oscGain.gain.setValueAtTime(0.0001, start);
+      oscGain.gain.exponentialRampToValueAtTime(0.07 * level, start + 0.02);
+      oscGain.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
+      osc.connect(oscGain);
+      oscGain.connect(master);
+      osc.start(start);
+      osc.stop(start + 0.18);
+
+      // Short crunchy teeth noise.
+      const len = Math.max(1, Math.floor(ctx.sampleRate * 0.1));
+      const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let s = 0; s < len; s++) data[s] = (Math.random() * 2 - 1) * (1 - s / len);
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(650 + i * 80, start);
+      filter.frequency.exponentialRampToValueAtTime(240, start + 0.09);
+      filter.Q.value = 0.9;
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.0001, start);
+      noiseGain.gain.exponentialRampToValueAtTime(0.055 * level, start + 0.008);
+      noiseGain.gain.exponentialRampToValueAtTime(0.0001, start + 0.1);
+      noise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(master);
+      noise.start(start);
+      noise.stop(start + 0.12);
+    }
   }
 
   /** Bright rising chime when a positive bonus orb is collected. */

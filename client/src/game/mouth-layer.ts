@@ -5,6 +5,7 @@ import {
   mouthAppearScale,
   mouthDisappearFactor,
   mouthDisappearFinished,
+  mouthIdleChewDelay,
 } from './mouth-animation';
 import { seed01 } from './util';
 
@@ -35,10 +36,15 @@ interface MouthVisual {
   disappearStartMs: number;
   chewSeq: number;
   chewStartMs: number;
+  nextIdleChewMs: number;
+  idleChewSeq: number;
   phase: number;
   sprite: Sprite | null;
   seenGen: number;
 }
+
+export type MouthChewKind = 'kill' | 'idle';
+export type MouthChewListener = (x: number, y: number, kind: MouthChewKind) => void;
 
 async function loadMouthFrames(): Promise<Texture[]> {
   const img = new Image();
@@ -72,8 +78,10 @@ export class MouthLayer {
   private generation = 0;
   private mouthRadius = 40;
   private warningDrawn = false;
+  private readonly onChew: MouthChewListener | undefined;
 
-  constructor() {
+  constructor(onChew?: MouthChewListener) {
+    this.onChew = onChew;
     this.container.addChild(this.warningGfx);
   }
 
@@ -125,6 +133,8 @@ export class MouthLayer {
           disappearStartMs: 0,
           chewSeq: m.chewSeq,
           chewStartMs: 0,
+          nextIdleChewMs: m.warning ? 0 : now + mouthIdleChewDelay(m.id, 0),
+          idleChewSeq: 0,
           phase: seed01(m.id, 73) * Math.PI * 2,
           sprite: null,
           seenGen: gen,
@@ -151,15 +161,24 @@ export class MouthLayer {
           v.warnStartMs = now - elapsed * 1000;
           v.appearStartMs = v.warnStartMs;
           v.chewStartMs = 0;
+          v.nextIdleChewMs = 0;
         } else if (wasWarning || !v.sprite) {
           this.ensureSprite(v);
-          if (wasWarning) v.appearStartMs = now;
-          v.chewStartMs = 0;
+          if (wasWarning) {
+            v.appearStartMs = now;
+            v.chewStartMs = 0;
+            v.nextIdleChewMs = now + mouthIdleChewDelay(v.id, v.idleChewSeq);
+          }
         }
       }
       if (m.chewSeq !== v.chewSeq) {
         v.chewSeq = m.chewSeq;
-        if (!v.warning) v.chewStartMs = now;
+        if (!v.warning) {
+          v.chewStartMs = now;
+          v.idleChewSeq++;
+          v.nextIdleChewMs = now + mouthIdleChewDelay(v.id, v.idleChewSeq);
+          this.onChew?.(v.x, v.y, 'kill');
+        }
       }
     }
     // Keep missing mouths around briefly so the active sprite can collapse
@@ -192,6 +211,15 @@ export class MouthLayer {
       }
       const sprite = v.sprite;
       if (!sprite || this.frames.length === 0) continue;
+      if (!v.disappearing) {
+        const sinceChew = v.chewStartMs > 0 ? now - v.chewStartMs : Number.POSITIVE_INFINITY;
+        if (now >= v.nextIdleChewMs && sinceChew >= MOUTH_CHEW_MS) {
+          v.chewStartMs = now;
+          v.idleChewSeq++;
+          v.nextIdleChewMs = now + mouthIdleChewDelay(v.id, v.idleChewSeq);
+          this.onChew?.(v.x, v.y, 'idle');
+        }
+      }
       const baseScale = this.mouthRadius / MOUTH_TEXTURE_RADIUS;
       const t = now * 0.001;
       let frame = 0;

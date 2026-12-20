@@ -3,6 +3,11 @@
 
 export const MOUTH_APPEAR_MS = 450;
 export const MOUTH_DISAPPEAR_MS = 400;
+// Idle mouths occasionally chew on their own, but not too often.
+export const MOUTH_IDLE_CHEW_MIN_MS = 30000;
+export const MOUTH_IDLE_CHEW_MAX_MS = 50000;
+
+import { seed01 } from './util.ts';
 
 function smoothstep01(value: number): number {
   const u = Math.min(1, Math.max(0, value));
@@ -21,4 +26,10 @@ export function mouthDisappearFactor(now: number, disappearStartMs: number): num
 
 export function mouthDisappearFinished(now: number, disappearStartMs: number): boolean {
   return now - disappearStartMs >= MOUTH_DISAPPEAR_MS;
+}
+
+/** Deterministic per-mouth delay before the next idle chewing animation. */
+export function mouthIdleChewDelay(id: number, sequence: number): number {
+  const t = seed01((id % 0xffffffff) + sequence * 7919, 197);
+  return MOUTH_IDLE_CHEW_MIN_MS + t * (MOUTH_IDLE_CHEW_MAX_MS - MOUTH_IDLE_CHEW_MIN_MS);
 }

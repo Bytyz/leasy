@@ -41,6 +41,18 @@ func TestMouthCountScalesWithLiveSnakes(t *testing.T) {
 			t.Fatalf("mouth spawned outside playable circle: dist=%v radius=%v mouthR=%v", dist, arena.arenaRadius, arena.mouthRadius())
 		}
 	}
+	minDist := math.MaxFloat64
+	for i := range arena.mouths {
+		for j := i + 1; j < len(arena.mouths); j++ {
+			if d := math.Sqrt(dist2(arena.mouths[i].Pos, arena.mouths[j].Pos)); d < minDist {
+				minDist = d
+			}
+		}
+	}
+	if minDist < 1000 {
+		t.Fatalf("mouths spawned too close together: min distance = %v", minDist)
+	}
+
 	// Drop 10 snakes: the regular roster shrinks by one mouth.
 	removed := 0
 	for id := range arena.snakes {

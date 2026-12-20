@@ -23,8 +23,8 @@ type Mouth struct {
 const (
 	mouthCountDivisor   = 10
 	mouthWarningSeconds = 5
-	mouthLifeMinSeconds = 10
-	mouthLifeMaxSeconds = 20
+	mouthLifeMinSeconds = 15
+	mouthLifeMaxSeconds = 30
 	mouthStateWarning   = uint8(0)
 	mouthStateActive    = uint8(1)
 	// Mouths are rendered and collide at half the head radius of a maximum
@@ -48,16 +48,18 @@ func (a *Arena) targetMouthCount() int {
 func (a *Arena) pickMouthSpawnPos() Vec2 {
 	radius := a.mouthRadius()
 	maxR := a.arenaRadius - radius
-	if maxR < 0 {
-		maxR = 0
+	if maxR <= 0 {
+		return Vec2{}
 	}
-	// Spread warnings/mouths out a little so two mouths do not sit on top of
-	// each other when there are many snakes. Fall back to the roomiest sample.
+	// Prefer spots away from existing mouths: sample several candidates and
+	// keep the roomiest one. The target separation shrinks as the map fills
+	// with mouths, so dense arenas still find valid positions.
+	count := len(a.mouths) + 1
+	targetSep := math.Max(2*radius+40, maxR*0.9/math.Sqrt(float64(count)))
+	targetSep2 := targetSep * targetSep
 	best := Vec2{}
 	bestMinD2 := -1.0
-	sep := 2*radius + 40
-	sep2 := sep * sep
-	for try := 0; try < 24; try++ {
+	for try := 0; try < 64; try++ {
 		r := maxR * 0.98 * math.Sqrt(a.rng.Float64())
 		ang := a.rng.Float64() * 2 * math.Pi
 		pos := Vec2{X: math.Cos(ang) * r, Y: math.Sin(ang) * r}
@@ -73,7 +75,7 @@ func (a *Arena) pickMouthSpawnPos() Vec2 {
 		if minD2 > bestMinD2 {
 			bestMinD2 = minD2
 			best = pos
-			if bestMinD2 >= sep2 {
+			if bestMinD2 >= targetSep2 {
 				break
 			}
 		}

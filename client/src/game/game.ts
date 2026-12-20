@@ -10,7 +10,7 @@ import { FoodLayer } from './food-layer';
 import { FxLayer } from './fx-layer';
 import { HeadHistory } from './head-history';
 import { Minimap } from './minimap';
-import { MouthLayer } from './mouth-layer';
+import { MouthLayer, type MouthChewKind } from './mouth-layer';
 import { OrbLayer } from './orb-layer';
 import { RadiusSmoother } from './radius-smoother';
 import { CAMERA_ZOOM_RATE, MAX_SNAKE_RADIUS, VIEW_HALF_DIAG } from '../net/constants.ts';
@@ -23,6 +23,7 @@ import type { ViewRect } from './util';
 
 export type BonusTimerKind = 'speed' | 'slow' | 'invis' | 'zoom' | 'antizoom' | 'invert' | 'magnet';
 const BONUS_TIMER_KINDS: readonly BonusTimerKind[] = ['speed', 'slow', 'invis', 'zoom', 'antizoom', 'invert', 'magnet'];
+const MOUTH_SOUND_RADIUS = 1000;
 
 export interface GameCallbacks {
   onScore(score: number, mass: number): void;
@@ -31,6 +32,7 @@ export interface GameCallbacks {
   onEatRequest(foodId: number): void;
   onStopState(stopRemaining: number, cooldownRemaining: number): void;
   onBonusTimer(kind: BonusTimerKind, remainingSeconds: number): void;
+  onMouthChew(kind: MouthChewKind): void;
   /**
    * Control inversion started (true) or ended (false) for the live snake.
    * The server mirrors steering itself (pi - input) and re-anchors its stored
@@ -161,7 +163,7 @@ export class Game {
 
   private world = new Container();
   private backdrop = new ArenaBackdrop();
-  private mouths = new MouthLayer();
+  private mouths = new MouthLayer((x, y, kind) => this.handleMouthChew(x, y, kind));
   private food = new FoodLayer((foodId) => this.callbacks.onEatRequest(foodId));
   private orbs = new OrbLayer();
   private snakeLayer = new Container();
@@ -1247,6 +1249,15 @@ export class Game {
     if (next === this.playRadius) return;
     this.playRadius = next;
     this.backdrop.resize(next, this.welcome?.arenaRadius);
+  }
+
+  private handleMouthChew(x: number, y: number, kind: MouthChewKind): void {
+    if (this.dead) return;
+    const dx = x - this.cameraX;
+    const dy = y - this.cameraY;
+    if (dx * dx + dy * dy <= MOUTH_SOUND_RADIUS * MOUTH_SOUND_RADIUS) {
+      this.callbacks.onMouthChew(kind);
+    }
   }
 
   /** Hides a remote's visuals without dropping its interpolation buffer. */
