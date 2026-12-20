@@ -243,6 +243,42 @@ func (a *Arena) dropPlayer(id uint32) {
 	a.removeSnake(id)
 }
 
+// deathRetrySeconds is how long a refused Death message is retried before
+// the player is treated as gone.
+const deathRetrySeconds = 5
+
+// retryDeathMessages resends Death messages a full send queue refused.
+func (a *Arena) retryDeathMessages() {
+	if len(a.deathRetries) == 0 {
+		return
+	}
+	limit := a.cfg.secondsToTicks(deathRetrySeconds)
+	keep := a.deathRetries[:0]
+	for _, id := range a.deathRetries {
+		p := a.players[id]
+		if p == nil || p.deathMsg == nil {
+			continue
+		}
+		if p.Conn == nil {
+			p.deathMsg = nil
+			continue
+		}
+		if p.Conn.TrySend(p.deathMsg) {
+			p.deathMsg = nil
+			continue
+		}
+		if a.tick-p.deathMsgTick >= limit {
+			p.deathMsg = nil
+			conn := p.Conn
+			a.disconnectPlayer(p)
+			conn.Close()
+			continue
+		}
+		keep = append(keep, id)
+	}
+	a.deathRetries = keep
+}
+
 // handleLeave processes a closed connection. conn == nil forces the leave.
 func (a *Arena) handleLeave(id uint32, conn Conn) {
 	if len(a.spawnQueue) > 0 {
@@ -308,7 +344,7 @@ func (a *Arena) kickIdle() {
 
 func (a *Arena) handleRespawn(e Event) {
 	p := a.players[e.ID]
-	if p == nil || p.Alive || p.Conn == nil {
+	if p == nil || p.Alive || p.Conn == nil || p.deathMsg != nil {
 		return
 	}
 	if a.tick-p.LastRespawnTick < uint64(a.cfg.TickRate/2) {

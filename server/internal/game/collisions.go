@@ -482,9 +482,11 @@ func (a *Arena) applyDeaths() {
 			if p.Conn != nil {
 				msg := a.encodeDeath(a.snakeNetID(s), ds.killerNets[killerID], score, best, newRecord, killerLabel, ds.ranks[victimID], deathCause)
 				if !p.Conn.TrySend(msg) {
-					conn := p.Conn
-					a.disconnectPlayer(p)
-					conn.Close()
+					// A momentarily full queue (a burst of pops) must not cost
+					// the player the death screen and the session: retry.
+					p.deathMsg = msg
+					p.deathMsgTick = a.tick
+					a.deathRetries = append(a.deathRetries, victimID)
 				}
 			} else {
 				// Disconnected during the grace period: the game is over.

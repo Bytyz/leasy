@@ -661,3 +661,61 @@ func TestCorpseFoodNotLostAtAmbientCap(t *testing.T) {
 		t.Fatal("corpse food dropped because ambient food reached its cap")
 	}
 }
+
+// ---- S12: a full send queue at death must not end the session ----
+
+type gateConn struct {
+	fakeConn
+	full bool
+}
+
+func (c *gateConn) TrySend(msg []byte) bool {
+	if c.full {
+		return false
+	}
+	return c.fakeConn.TrySend(msg)
+}
+
+func TestDeathMessageRetriedWhenQueueFull(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &gateConn{}
+	joinPlayer(a, 3, 0, conn)
+	conn.full = true
+	a.deaths[3] = 0
+	a.applyDeaths()
+	p := a.players[3]
+	if p == nil || p.Conn == nil || conn.closed {
+		t.Fatal("player disconnected because the Death message did not fit")
+	}
+	a.handleRespawn(Event{Type: EventRespawn, ID: 3})
+	if p.Alive {
+		t.Fatal("respawned before the Death message was delivered")
+	}
+	conn.full = false
+	a.step()
+	if p.deathMsg != nil || len(a.deathRetries) != 0 {
+		t.Fatal("Death message not resent")
+	}
+	found := false
+	for _, m := range conn.msgs {
+		found = found || (len(m) > 0 && m[0] == protocol.MsgDeath)
+	}
+	if !found {
+		t.Fatal("no Death message sent")
+	}
+}
+
+func TestDeathMessageGivesUpAfterTimeout(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &gateConn{}
+	joinPlayer(a, 3, 0, conn)
+	conn.full = true
+	a.deaths[3] = 0
+	a.applyDeaths()
+	for i := uint64(0); i <= a.cfg.secondsToTicks(deathRetrySeconds)+1; i++ {
+		a.step()
+	}
+	if !conn.closed {
+		t.Fatal("stuck connection not closed after the retry window")
+	}
+}

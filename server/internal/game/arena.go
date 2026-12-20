@@ -94,6 +94,11 @@ type Player struct {
 	// snapshot regardless of its stagger slot (join, resume, respawn). If
 	// that one cannot be queued the player is disconnected.
 	greetPending bool
+	// deathMsg is a Death message the full send queue refused; it is
+	// retried every tick (S12) and the player is only disconnected if the
+	// queue stays full for deathRetrySeconds.
+	deathMsg     []byte
+	deathMsgTick uint64
 }
 
 type Bot struct {
@@ -142,6 +147,9 @@ type Arena struct {
 	// At most spawnsPerTick run per tick, the rest wait here in order.
 	spawnQueue  []Event
 	spawnBudget int
+
+	// deathRetries lists players holding an unsent Death message.
+	deathRetries []uint32
 
 	players        map[uint32]*Player
 	snakes         map[uint32]*Snake
@@ -598,6 +606,7 @@ func (a *Arena) step() {
 	a.runSpawnQueue()
 	a.drainEvents()
 	a.processLeaves()
+	a.retryDeathMessages()
 	a.aliveHumans = a.aliveHumanCount()
 	tEvents := time.Now()
 
