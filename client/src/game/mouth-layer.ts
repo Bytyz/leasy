@@ -1,6 +1,11 @@
 import { Container, Graphics, Sprite, Texture } from 'pixi.js';
 import type { MouthState, Welcome } from '../net/protocol';
 import { snakeRadius } from '../net/constants';
+import {
+  mouthAppearScale,
+  mouthDisappearFactor,
+  mouthDisappearFinished,
+} from './mouth-animation';
 import { seed01 } from './util';
 
 // Stationary ground mouths: warning ripples, a subtly swaying idle mouth, and
@@ -25,6 +30,9 @@ interface MouthVisual {
   y: number;
   warning: boolean;
   warnStartMs: number;
+  appearStartMs: number;
+  disappearing: boolean;
+  disappearStartMs: number;
   chewSeq: number;
   chewStartMs: number;
   phase: number;
@@ -105,12 +113,16 @@ export class MouthLayer {
       let v = this.visuals.get(m.id);
       if (!v) {
         const elapsed = m.warning ? Math.max(0, Math.min(MOUTH_WARNING_SECONDS, MOUTH_WARNING_SECONDS - m.remaining)) : 0;
+        const warnStartMs = now - elapsed * 1000;
         v = {
           id: m.id,
           x: m.x,
           y: m.y,
           warning: m.warning,
-          warnStartMs: now - elapsed * 1000,
+          warnStartMs,
+          appearStartMs: m.warning ? warnStartMs : now,
+          disappearing: false,
+          disappearStartMs: 0,
           chewSeq: m.chewSeq,
           chewStartMs: 0,
           phase: seed01(m.id, 73) * Math.PI * 2,
@@ -122,6 +134,10 @@ export class MouthLayer {
         continue;
       }
       v.seenGen = gen;
+      if (v.disappearing) {
+        v.disappearing = false;
+        v.disappearStartMs = 0;
+      }
       const moved = Math.abs(v.x - m.x) > 1e-3 || Math.abs(v.y - m.y) > 1e-3;
       const switched = v.warning !== m.warning;
       if (moved || switched) {
@@ -133,9 +149,11 @@ export class MouthLayer {
           this.destroySprite(v);
           const elapsed = Math.max(0, Math.min(MOUTH_WARNING_SECONDS, MOUTH_WARNING_SECONDS - m.remaining));
           v.warnStartMs = now - elapsed * 1000;
+          v.appearStartMs = v.warnStartMs;
           v.chewStartMs = 0;
         } else if (wasWarning || !v.sprite) {
           this.ensureSprite(v);
+          if (wasWarning) v.appearStartMs = now;
           v.chewStartMs = 0;
         }
       }
@@ -144,24 +162,32 @@ export class MouthLayer {
         if (!v.warning) v.chewStartMs = now;
       }
     }
-    for (const [id, v] of this.visuals) {
-      if (v.seenGen !== gen) {
-        this.destroySprite(v);
-        this.visuals.delete(id);
-      }
+    // Keep missing mouths around briefly so the active sprite can collapse
+    // smoothly into its center instead of vanishing on a snapshot boundary.
+    for (const v of this.visuals.values()) {
+      if (v.seenGen === gen || v.disappearing) continue;
+      v.disappearing = true;
+      v.disappearStartMs = now;
     }
   }
 
   /** Advances warning ripples, idle sway and chewing animations. */
   animate(now: number): void {
     let drewWarning = false;
-    for (const v of this.visuals.values()) {
+    for (const [id, v] of this.visuals) {
+      if (v.disappearing && mouthDisappearFinished(now, v.disappearStartMs)) {
+        this.destroySprite(v);
+        this.visuals.delete(id);
+        continue;
+      }
+      const disappearFactor = v.disappearing ? mouthDisappearFactor(now, v.disappearStartMs) : 1;
+      const lifeScale = mouthAppearScale(now, v.appearStartMs) * disappearFactor;
       if (v.warning) {
         if (!drewWarning) {
           this.warningGfx.clear();
           drewWarning = true;
         }
-        this.drawWarning(v, now);
+        this.drawWarning(v, now, lifeScale);
         continue;
       }
       const sprite = v.sprite;
@@ -188,10 +214,12 @@ export class MouthLayer {
         sx *= breath;
         sy *= breath;
       }
+      const scale = Math.max(0, lifeScale);
+      sprite.visible = scale > 0.001;
       sprite.texture = this.frames[frame];
       sprite.position.set(v.x, v.y);
       sprite.rotation = rotation;
-      sprite.scale.set(baseScale * sx, baseScale * sy);
+      sprite.scale.set(baseScale * sx * scale, baseScale * sy * scale);
     }
     if (!drewWarning && this.warningDrawn) {
       this.warningGfx.clear();
@@ -201,9 +229,10 @@ export class MouthLayer {
     }
   }
 
-  private drawWarning(v: MouthVisual, now: number): void {
+  private drawWarning(v: MouthVisual, now: number, lifeScale: number): void {
+    if (lifeScale <= 0.001) return;
     const g = this.warningGfx;
-    const radius = this.mouthRadius;
+    const radius = this.mouthRadius * lifeScale;
     const duration = MOUTH_WARNING_SECONDS * 1000;
     const progress = Math.max(0, Math.min(1, (now - v.warnStartMs) / duration));
     const pulse = 0.5 + 0.5 * Math.sin(now * 0.009 + v.phase);
@@ -211,11 +240,14 @@ export class MouthLayer {
     // A stable footprint ring shows the exact danger spot while the waves
     // expand around it.
     g.circle(v.x, v.y, radius * 0.92).stroke({
-      width: 3,
+      width: Math.max(0.4, 3 * lifeScale),
       color: 0xff3b55,
-      alpha: 0.22 + 0.18 * pulse,
+      alpha: (0.22 + 0.18 * pulse) * lifeScale,
     });
-    g.circle(v.x, v.y, radius * 0.28).fill({ color: 0xff3b55, alpha: 0.08 + 0.12 * pulse });
+    g.circle(v.x, v.y, radius * 0.28).fill({
+      color: 0xff3b55,
+      alpha: (0.08 + 0.12 * pulse) * lifeScale,
+    });
 
     const waves = 4;
     const waveLife = 0.34;
@@ -226,15 +258,15 @@ export class MouthLayer {
       const u = age / waveLife;
       const ease = 1 - (1 - u) * (1 - u);
       const rr = radius * (0.18 + 1.55 * ease);
-      const alpha = (1 - u) * (0.75 - 0.1 * i);
+      const alpha = (1 - u) * (0.75 - 0.1 * i) * lifeScale;
       g.circle(v.x, v.y, rr).stroke({
-        width: Math.max(1.5, 5 * (1 - u) + 1.5),
+        width: Math.max(0.4, (5 * (1 - u) + 1.5) * lifeScale),
         color: 0xff4a60,
         alpha,
       });
       if (i % 2 === 0) {
         g.circle(v.x, v.y, rr * 0.72).stroke({
-          width: 2,
+          width: Math.max(0.3, 2 * lifeScale),
           color: 0xff8a98,
           alpha: alpha * 0.55,
         });
