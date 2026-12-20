@@ -269,34 +269,46 @@ jobs:
           purge_files
 
           # Make sure the public root already serves the new hashed entry
-          # script. If URL purge did not take effect (e.g. a cache rule or an
-          # unexpected edge cache), fall back to a full purge.
+          # script. Fall back to a full purge only when the edge returned the
+          # real page (HTTP 200 HTML, no Cloudflare challenge) without the new
+          # hash: a bot challenge to the runner says nothing about the cache,
+          # and a needless full purge evicts every immutable /assets file (S16).
           asset=$(sed -n 's/.*src="\(\/assets\/index-[^"]*\.js\)".*/\1/p' artifacts/client/index.html | head -1)
-          updated=0
+          headers=$(mktemp)
+          page=$(mktemp)
+          # Sets page_state to updated, stale (real HTML without the hash) or
+          # unknown (challenge, error, non-HTML).
+          check_public_html() {
+            local code
+            code=$(curl -sS --max-time 10 -D "$headers" -o "$page" -w '%{http_code}' "https://${PUBLIC_HOST}/" || true)
+            if grep -Fq "$asset" "$page"; then
+              page_state=updated
+            elif [ "$code" = "200" ] &&
+              ! grep -qi '^cf-mitigated:' "$headers" &&
+              grep -qi '^content-type:[[:space:]]*text/html' "$headers"; then
+              page_state=stale
+            else
+              page_state=unknown
+            fi
+          }
+          page_state=updated
           if [ -n "$asset" ]; then
             for _ in 1 2 3 4 5; do
-              body=$(curl -sS --max-time 10 "https://${PUBLIC_HOST}/" || true)
-              if printf '%s' "$body" | grep -Fq "$asset"; then
-                updated=1
-                break
-              fi
+              check_public_html
+              [ "$page_state" = updated ] && break
               sleep 3
             done
-          else
-            updated=1
           fi
-          if [ "$updated" -ne 1 ]; then
+          if [ "$page_state" = stale ]; then
             echo "::warning::Selective purge did not expose ${asset} on https://${PUBLIC_HOST}/; falling back to purge_everything"
             purge_everything
             sleep 5
-            body=$(curl -sS --max-time 10 "https://${PUBLIC_HOST}/" || true)
-            if printf '%s' "$body" | grep -Fq "$asset"; then
-              updated=1
-            fi
+            check_public_html
           fi
-          if [ "$updated" -ne 1 ]; then
-            echo "::warning::Could not verify ${asset} on public HTML (possible Cloudflare bot challenge); full purge was issued if needed"
+          if [ "$page_state" != updated ]; then
+            echo "::warning::Could not verify ${asset} on public HTML (state: ${page_state}; a Cloudflare bot challenge is likely when unknown)"
           fi
+          rm -f "$headers" "$page"
           echo "purged ${#urls[@]} URLs"
 
       # Through Cloudflare: the origin no longer serves the game by IP.

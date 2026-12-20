@@ -28,15 +28,14 @@
 	# cache them for a day (purge them from your CDN cache if they change).
 	@public path /emotes/* /favicon.svg /icon-192.png /icon-512.png /apple-touch-icon.png /og-image.png /robots.txt /sitemap.xml /site.webmanifest /.well-known/*
 	header @public Cache-Control "public, max-age=86400"
+	# The server directory changes rarely and is purged on deploy (N12).
+	@directory path /servers.json
+	header @directory Cache-Control "public, max-age=300"
 	header {
 		# HSTS is ignored by browsers over plain HTTP; it takes effect once
 		# this site is served over HTTPS (domain instead of :80).
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		# WebSockets only to this site ({hostport} is the requested host).
-		Content-Security-Policy "default-src 'self'; script-src 'self'; connect-src 'self' ws://{hostport} wss://{hostport}; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
-		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 		X-Content-Type-Options nosniff
-		X-Frame-Options DENY
 		Referrer-Policy no-referrer
 		-Server
 	}
@@ -71,12 +70,25 @@
 		file_server
 	}
 
+	handle @directory {
+		try_files {path} =404
+		file_server
+	}
+
 	handle {
 		# Everything else, the HTML first of all, is revalidated on every
 		# load. Header matchers see the request path before try_files, so a
 		# rule on /index.html alone would miss "/" and SPA routes; "?" only
 		# sets the header when the rules above did not.
 		header ?Cache-Control "no-cache"
+		# Document-only headers (N21): HSTS, nosniff and Referrer-Policy
+		# above apply everywhere; these matter only for the HTML page.
+		header {
+			# WebSockets only to this site ({hostport} is the requested host).
+			Content-Security-Policy "default-src 'self'; script-src 'self'; connect-src 'self' ws://{hostport} wss://{hostport}; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+			Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+			X-Frame-Options DENY
+		}
 		try_files {path} /index.html
 		file_server
 	}

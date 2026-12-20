@@ -42,14 +42,14 @@ Cloudflare. Для второго сервера в DNS Cloudflare нужна п
 |---|---|
 | `/opt/leasy/releases/<sha>/` | релизы: `game` (Go-бинарник), `client/` (статика) и `Caddyfile` |
 | `/opt/leasy/current` | симлинк на активный релиз; его используют systemd и Caddy |
-| `/etc/systemd/system/leasy-game.service` | unit игрового сервера (`127.0.0.1:8080`, 1000 игроков, 150 ботов: 3 super + 49 medium / 49 smart / 49 pro), sandbox и лимиты (`MemoryMax=8G`, `TasksMax=4096`, `GOMEMLIMIT=6GiB`) |
-| `/etc/systemd/system/leasy-game-super.service` | unit второго сервера Super Arena (`127.0.0.1:8082`, 3 superбота, 0 обычных ботов), отдельный `GOMEMLIMIT=1GiB` / `MemoryMax=2G` |
+| `/etc/systemd/system/leasy-game.service` | unit игрового сервера (`127.0.0.1:8080`, 1000 игроков, 150 ботов: 3 super + 49 medium / 49 smart / 49 pro), sandbox и лимиты (`MemoryMax=8G`, `TasksMax=4096`, `GOMEMLIMIT=6GiB`, `CPUWeight=100`); `/var/lib/leasy-super` ему недоступен |
+| `/etc/systemd/system/leasy-game-super.service` | unit второго сервера Super Arena (`127.0.0.1:8082`, 3 superбота, 0 обычных ботов, до 300 игроков), отдельный `GOMEMLIMIT=1GiB` / `MemoryMax=2G`, `CPUWeight=50` (под нагрузкой CPU уступает основной арене); `/var/lib/leasy` ему недоступен |
 | `/etc/leasy/game.env` | `JOIN_SECRET` (генерируется при провижининге, `chmod 600`), при ротации ещё `JOIN_SECRET_PREVIOUS` |
 | `/etc/leasy/game-super.env` | отдельный `JOIN_SECRET` второго сервера и `CORS_ORIGINS=https://leasy.fun,https://www.leasy.fun` |
 | `/var/lib/leasy/` | `profiles.json` и запасной `join.secret`; единственная записываемая директория сервиса |
 | `/var/lib/leasy-super/` | отдельные `profiles.json` и `join.secret` второго сервера |
 | `/etc/caddy/Caddyfile` | Caddy: статика + reverse proxy `/api/*`, `/ws*` → `127.0.0.1:8080` для `leasy.fun` / `www.leasy.fun`, и `/api/*`, `/ws*` → `127.0.0.1:8082` для `s2.leasy.fun` (остальное на `s2` редиректит на основную страницу), security-заголовки, `trusted_proxies` Cloudflare; обновляется при деплое из `Caddyfile` релиза |
-| `/usr/local/sbin/leasy-install-caddyfile` | helper деплоя: проверяет путь, валидирует новый `Caddyfile`, атомарно ставит его и перезагружает Caddy (при ошибке возвращает прежний конфиг) |
+| `/usr/local/sbin/leasy-install-caddyfile` | helper деплоя: проверяет путь, читает файл с правами `deploy` (симлинк на root-файл не откроется), валидирует его под пользователем `caddy`, атомарно ставит и перезагружает Caddy (при ошибке возвращает прежний конфиг) |
 | `/usr/local/sbin/leasy-cf-firewall-sync` | синхронизирует правила ufw 80/443 со списком IP Cloudflare |
 | `/etc/systemd/system/leasy-cf-firewall-sync.{service,timer}` | еженедельный запуск синхронизации |
 | `/etc/leasy/cloudflare-ips.txt` | последний применённый список диапазонов Cloudflare |
@@ -308,7 +308,10 @@ Caddy отдаёт `Strict-Transport-Security` (1 год, `includeSubDomains`: �
 `frame-ancestors 'none'`; `form-action 'self'`; в Docker-варианте
 `connect-src` также разрешает `ws://{hostport}`), `Permissions-Policy`,
 `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` и убирает
-заголовок `Server`. Если новая версия клиента грузит что-то со сторонних
+заголовок `Server`. CSP, `Permissions-Policy` и `X-Frame-Options` нужны только
+документу, поэтому идут только с HTML; HSTS, `nosniff` и `Referrer-Policy`
+отдаются на все ответы. `servers.json` кешируется на 5 минут (деплой чистит его
+в Cloudflare), отсутствующий файл даёт 404, а не `index.html`. Если новая версия клиента грузит что-то со сторонних
 доменов (шрифты, аналитика, CDN), добавьте их в CSP. Иначе браузер заблокирует
 запросы, ошибки будут видны в консоли DevTools.
 

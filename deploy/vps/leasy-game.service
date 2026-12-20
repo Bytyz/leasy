@@ -24,6 +24,8 @@ TimeoutStopSec=10
 LimitNOFILE=65536
 MemoryMax=8G
 TasksMax=4096
+# Twice leasy-game-super's weight (CPUWeight=50 there).
+CPUWeight=100
 
 # Sandboxing.
 NoNewPrivileges=true
@@ -32,6 +34,8 @@ PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/leasy
+# The super arena's profiles and join secret are not ours to read (S15).
+InaccessiblePaths=-/var/lib/leasy-super
 UMask=0077
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

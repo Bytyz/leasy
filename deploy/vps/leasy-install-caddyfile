@@ -31,15 +31,38 @@ case "$SRC" in
 esac
 
 DEST="/etc/caddy/Caddyfile"
-TMP="/etc/caddy/.Caddyfile.new.$$"
 BACKUP="/etc/caddy/.Caddyfile.prev.$$"
-trap 'rm -f "$TMP"' EXIT
 
-install -o root -g root -m 0644 "$SRC" "$TMP"
-if ! caddy validate --config "$TMP" --adapter caddyfile; then
+# The release directory belongs to the deploy account, so its owner can swap
+# the file for a symlink between the checks above and the copy (S13). Read it
+# with the caller's rights instead of root's: a symlink to a root-only file
+# then fails to open. Validation also runs unprivileged, as the user Caddy
+# itself runs as, and the file is published only after it passes.
+CALLER="${SUDO_USER:-deploy}"
+CADDY_USER="caddy"
+if ! id -u "$CADDY_USER" >/dev/null 2>&1; then
+	echo "user $CADDY_USER not found (is the caddy package installed?)" >&2
+	exit 1
+fi
+CADDY_HOME="$(getent passwd "$CADDY_USER" | cut -d: -f6)"
+
+TMP="$(mktemp /etc/caddy/.Caddyfile.new.XXXXXX)" # 0600 root
+trap 'rm -f "$TMP"' EXIT
+if ! runuser -u "$CALLER" -- cat -- "$SRC" >"$TMP"; then
+	echo "cannot read $SRC as $CALLER" >&2
+	exit 1
+fi
+# Caddy must read the candidate to validate it; it holds only what the
+# caller could read anyway.
+chown "root:$CADDY_USER" "$TMP"
+chmod 0640 "$TMP"
+if ! runuser -u "$CADDY_USER" -- env HOME="$CADDY_HOME" \
+	caddy validate --config "$TMP" --adapter caddyfile; then
 	echo "Caddyfile validation failed: $SRC" >&2
 	exit 1
 fi
+chown root:root "$TMP"
+chmod 0644 "$TMP"
 
 had_prev=0
 if [ -f "$DEST" ]; then
