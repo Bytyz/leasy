@@ -88,9 +88,10 @@ func (a *Arena) detectCollisions() {
 		if s.removed || a.tick < s.ProtectUntil {
 			continue
 		}
-		headR := a.radiusOf(s)
+		fullR := a.radiusOf(s)
+		headR := fullR * snakeCollisionScale
 		dirX, dirY := math.Cos(s.Angle), math.Sin(s.Angle)
-		items := a.segGrid.query(s.Head.X, s.Head.Y, headR+maxBodyRadius+4, a.segScratch)
+		items := a.segGrid.query(s.Head.X, s.Head.Y, headR+maxBodyRadius*snakeCollisionScale+4, a.segScratch)
 		a.segScratch = items[:0]
 		for i := range items {
 			e := &items[i]
@@ -101,32 +102,48 @@ func (a *Arena) detectCollisions() {
 			if other == nil || a.tick < other.ProtectUntil {
 				continue
 			}
-			depth := headR + a.radiusOf(other) - e.Dist
+			otherR := a.radiusOf(other) * snakeCollisionScale
+			if e.Head {
+				// Two heads collide as heads only where their 120° eye-facing
+				// sectors touch. The rest of a head's circle is its body: a
+				// nose sector running into it kills only the hitting snake.
+				if e.Dist <= headR+otherR {
+					otherDirX, otherDirY := math.Cos(other.Angle), math.Sin(other.Angle)
+					if noseSectorsOverlap(s.Head.X, s.Head.Y, dirX, dirY, headR,
+						other.Head.X, other.Head.Y, otherDirX, otherDirY, otherR) {
+						c.headEdges[s.ID] = append(c.headEdges[s.ID], headHit{id: e.SnakeID, depth: headR + otherR - e.Dist})
+					}
+				}
+				depth := otherR - pointSectorDistance(other.Head.X, other.Head.Y, s.Head.X, s.Head.Y, dirX, dirY, headR)
+				if depth > 0 {
+					if h, ok := c.bodyHit[s.ID]; !ok || depth > h.depth ||
+						(depth == h.depth && e.SnakeID < h.killer) {
+						c.bodyHit[s.ID] = bodyHit{killer: e.SnakeID, depth: depth}
+					}
+				}
+				continue
+			}
+			// Body segments are capsules with the scaled collision radius;
+			// the head sector must actually reach the capsule, not merely
+			// point toward it.
+			depth := otherR - sectorSegmentDistance(s.Head.X, s.Head.Y, dirX, dirY, headR, e.X1, e.Y1, e.X2, e.Y2)
 			if depth <= 0 {
 				continue
 			}
-			// Only the front half of the head circle counts as a hit:
-			// the obstacle must lie ahead of the head's diameter line.
-			cx, cy := closestPointOnSegment(s.Head.X, s.Head.Y, e.X1, e.Y1, e.X2, e.Y2)
-			if (cx-s.Head.X)*dirX+(cy-s.Head.Y)*dirY < 0 {
-				continue
-			}
-			if e.Head {
-				c.headEdges[s.ID] = append(c.headEdges[s.ID], headHit{id: e.SnakeID, depth: depth})
-			} else if h, ok := c.bodyHit[s.ID]; !ok || depth > h.depth ||
+			if h, ok := c.bodyHit[s.ID]; !ok || depth > h.depth ||
 				(depth == h.depth && e.SnakeID < h.killer) {
 				c.bodyHit[s.ID] = bodyHit{killer: e.SnakeID, depth: depth}
 			}
 		}
-		if math.Hypot(s.Head.X, s.Head.Y)+headR >= a.arenaRadius {
+		if math.Hypot(s.Head.X, s.Head.Y)+fullR >= a.arenaRadius {
 			c.border[s.ID] = true
 		}
 	}
 
-	// Head-on contacts form clusters of snakes whose heads touch each other
-	// with their front halves. A non-mutual frontal head contact (one snake's
-	// front half hitting the other's rear/side head) counts as that snake
-	// crashing into the other's head: only the hitting snake dies.
+	// Head-on contacts form clusters of snakes whose 120° eye-facing head
+	// sectors touch each other. A non-zero frontal head hit without a mutual
+	// sector contact counts as that snake crashing into the other's head:
+	// only the hitting snake dies.
 	// Every mutual cluster has exactly one winner (heaviest, then lowest ID);
 	// every other member loses to that winner, so two worms can never
 	// eliminate each other in a clean head-on crash. Contacts with snakes
@@ -214,6 +231,17 @@ func (a *Arena) detectCollisions() {
 				}
 				if w == nil {
 					w = s
+					continue
+				}
+				// Equal mass: deterministic geometric tie-break — the snake
+				// further left (smaller head X) survives, with a lower ID
+				// breaking an exact vertical tie. Unequal mass keeps the mass
+				// odds. This makes mirrored head-on meetings always end the
+				// same way (the left snake wins).
+				if w.Mass == s.Mass {
+					if s.Head.X < w.Head.X || (s.Head.X == w.Head.X && s.ID < w.ID) {
+						w = s
+					}
 					continue
 				}
 				if a.rng.Float64() >= headOnWinChance(w.Mass, s.Mass) {

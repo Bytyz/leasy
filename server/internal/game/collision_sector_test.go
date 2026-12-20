@@ -1,0 +1,142 @@
+package game
+
+import (
+	"math"
+	"testing"
+)
+
+func TestHeadSectorIs120DegreesTowardEyes(t *testing.T) {
+	// Sector at the origin pointing along +X, radius 10.
+	const r = 10.0
+	if d := pointSectorDistance(8, 0, 0, 0, 1, 0, r); d != 0 {
+		t.Fatalf("point straight ahead inside sector: distance = %v, want 0", d)
+	}
+	// 55° off heading: still inside the 120° sector.
+	inside := 55 * math.Pi / 180
+	if d := pointSectorDistance(8*math.Cos(inside), 8*math.Sin(inside), 0, 0, 1, 0, r); d != 0 {
+		t.Fatalf("point 55° off heading should be inside: distance = %v", d)
+	}
+	// 70° off heading at distance 8: the old 180° front half included it,
+	// the 120° sector does not. Nearest boundary is the +60° side ray.
+	out := 70 * math.Pi / 180
+	want := 8 * math.Sin(out-headSectorHalfAngle)
+	if got := pointSectorDistance(8*math.Cos(out), 8*math.Sin(out), 0, 0, 1, 0, r); math.Abs(got-want) > 1e-9 {
+		t.Fatalf("point 70° off heading: distance = %v, want %v", got, want)
+	}
+	// A segment lying fully to the side outside the sector must not collide,
+	// even though the head's old front half-plane pointed at its start.
+	px, py := 22*math.Cos(out), 22*math.Sin(out)
+	if d := sectorSegmentDistance(0, 0, 1, 0, r, px, py, px, py); d <= 0 {
+		t.Fatalf("side segment distance = %v, want > 0", d)
+	}
+}
+
+func TestNoseSectorsTouchAtArcTips(t *testing.T) {
+	const r = 10.0
+	// Two 120° sectors facing each other along X: their forward arc tips
+	// meet at center distance 2r.
+	if !noseSectorsOverlap(0, 0, 1, 0, r, 19.5, 0, -1, 0, r) {
+		t.Fatal("facing sectors at distance 19.5 should overlap")
+	}
+	if noseSectorsOverlap(0, 0, 1, 0, r, 20.5, 0, -1, 0, r) {
+		t.Fatal("facing sectors at distance 20.5 should not overlap")
+	}
+}
+
+func TestDeep120HeadOnLeftSnakeAlwaysWins(t *testing.T) {
+	cfg := testConfig()
+	cfg.ArenaRadius = 16000
+	cfg.Bots = 0
+	const mass = 500.0
+	const sep = 80.0
+	const startY = 620.0
+	thetaLeft := -math.Pi/2 + math.Pi/180
+	thetaRight := -math.Pi/2 - math.Pi/180
+	dt := 1.0 / float64(cfg.TickRate)
+	rFull := radiusForMass(cfg, mass)
+	rCol := rFull * snakeCollisionScale
+
+	for _, tc := range []struct {
+		name      string
+		leftID    uint32
+		rightID   uint32
+		leftMass  float64
+		rightMass float64
+		seed      int64
+	}{
+		{name: "left lower id", leftID: 1, rightID: 2, leftMass: mass, rightMass: mass, seed: 1},
+		{name: "left higher id", leftID: 2, rightID: 1, leftMass: mass, rightMass: mass, seed: 7},
+		{name: "repeat", leftID: 1, rightID: 2, leftMass: mass, rightMass: mass, seed: 42},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := cfg
+			c.Seed = tc.seed
+			a := NewArena(c, nil)
+			left := a.newSnake(tc.leftID, "left", 0, false, Vec2{X: -sep / 2, Y: startY}, thetaLeft, tc.leftMass)
+			right := a.newSnake(tc.rightID, "right", 0, false, Vec2{X: sep / 2, Y: startY}, thetaRight, tc.rightMass)
+			for _, s := range []*Snake{left, right} {
+				s.ProtectUntil = 0
+				s.Speed = c.BaseSpeed
+			}
+			a.snakes = map[uint32]*Snake{tc.leftID: left, tc.rightID: right}
+			a.players = map[uint32]*Player{}
+			a.bots = map[uint32]*Bot{}
+			a.botList = nil
+
+			var deathTick uint64
+			var deathDist, deathDX, deathY float64
+			for tick := 1; tick <= 600; tick++ {
+				a.tick++
+				a.rebuildOrder()
+				for _, s := range a.order {
+					a.moveSnake(s, dt)
+				}
+				a.rebuildOrder()
+				a.segGrid.reset()
+				for _, s := range a.order {
+					a.indexSnake(s)
+				}
+				clear(a.deaths)
+				a.detectCollisions()
+				if len(a.deaths) == 0 {
+					continue
+				}
+				if len(a.deaths) != 1 {
+					t.Fatalf("tick %d: %d deaths, want exactly one winner", tick, len(a.deaths))
+				}
+				deathTick = a.tick
+				deathDist = math.Hypot(right.Head.X-left.Head.X, right.Head.Y-left.Head.Y)
+				deathDX = right.Head.X - left.Head.X
+				deathY = left.Head.Y
+				a.applyDeaths()
+				break
+			}
+			if deathTick == 0 {
+				t.Fatal("snakes never collided")
+			}
+			if a.snakes[tc.leftID] == nil || a.snakes[tc.rightID] != nil {
+				t.Fatalf("survivors: leftAlive=%v rightAlive=%v, want left snake to win",
+					a.snakes[tc.leftID] != nil, a.snakes[tc.rightID] != nil)
+			}
+			// The hit is deep: the drawn heads (full radius each) overlap
+			// clearly, and the 120° sectors meet at their corners.
+			visualOverlap := 2*rFull - deathDist
+			if visualOverlap < 0.5*rFull {
+				t.Fatalf("visual overlap = %.3f (center dist %.3f), want visible intersection", visualOverlap, deathDist)
+			}
+			// In this side-by-side meeting the sectors meet at their ±60°
+			// side corners, ~29° off the connecting line, so the first
+			// contact center distance is 2*r*sin(60° + 1°).
+			wantDist := 2 * rCol * math.Sin(headSectorHalfAngle+math.Pi/180)
+			if deathDist > wantDist+1e-6 || deathDist < wantDist-0.35 {
+				t.Fatalf("contact center distance = %.4f, want just below %.4f (rCol=%.4f)", deathDist, wantDist, rCol)
+			}
+			if deathDX <= 0 {
+				t.Fatalf("left snake is not left of right snake at contact: dx=%.3f", deathDX)
+			}
+			if math.Abs(deathY-(-760)) > 60 {
+				t.Fatalf("contact Y = %.1f, want around -760 at ~7.6 s", deathY)
+			}
+		})
+	}
+}

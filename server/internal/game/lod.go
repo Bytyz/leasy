@@ -76,7 +76,10 @@ func (a *Arena) seedOutline(s *Snake, level int, sc *lodScratch) *bodyLOD {
 	if n < 3 {
 		return l
 	}
-	limit := math.Max(s.BodyLen, a.bodyLengthForMass(s.Mass)) + 2*a.spacingForMass(s.Mass) + 60
+	// Cover the same trail window trimTrail keeps: a fast-growing body may
+	// catch up to the seeded trail within a few snapshots, and a shorter seed
+	// would pin the client's tail before the server's and desync the spine.
+	limit := math.Max(s.BodyLen, a.bodyLengthForMass(s.Mass))*1.25 + 100
 	src := append(sc.src[:0], t[n-2])
 	arc := 0.0
 	for i := n - 3; i >= 0; i-- {
