@@ -103,8 +103,9 @@ body {
   position: absolute;
   top: 18px;
   left: 18px;
-  min-width: 150px;
+  width: max-content;
   padding: 12px 16px 11px;
+  white-space: nowrap;
 }
 
 .score-head {
@@ -144,6 +145,7 @@ body {
   font-weight: 800;
   letter-spacing: -0.02em;
   color: #fff;
+  font-variant-numeric: tabular-nums;
   text-shadow: 0 0 22px rgba(255, 209, 102, 0.25);
 }
 
