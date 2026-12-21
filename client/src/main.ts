@@ -411,7 +411,7 @@ async function play(name: string, skin: number): Promise<void> {
   clearDeathUiTimer();
   ui.hideDeath();
   audio.ensure();
-  audio.startMusic(true);
+  audio.startMusic();
   audio.click();
   connecting = true;
   client?.close();
@@ -446,7 +446,7 @@ function respawn(): void {
   enterGameFullscreen();
   clearDeathUiTimer();
   audio.ensure();
-  audio.startMusic(true);
+  audio.startMusic();
   audio.click();
   ui.hideDeath();
   game.markRespawning();

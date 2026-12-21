@@ -95,12 +95,11 @@ export class AudioManager {
 
   /**
    * Picks a random OGG track and loops it softly during gameplay.
-   * restart=true is used at the start of a new round (including respawn) and
-   * forces a fresh random selection, avoiding the same track twice in a row.
+   * An already playing track keeps playing from its current position.
    */
-  startMusic(restart = false): void {
+  startMusic(): void {
     if (MUSIC_TRACKS.length === 0 || this.backgroundPaused) return;
-    if (this.music && !this.music.paused && !restart) return;
+    if (this.music && !this.music.paused) return;
     if (this.musicFadeTimer !== null) {
       window.clearInterval(this.musicFadeTimer);
       this.musicFadeTimer = null;
