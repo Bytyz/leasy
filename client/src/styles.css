@@ -1356,6 +1356,16 @@ h1 span {
   gap: 8px;
 }
 
+a.support-link {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+a.support-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
 .support-link-icon {
   width: 18px;
   height: 18px;
