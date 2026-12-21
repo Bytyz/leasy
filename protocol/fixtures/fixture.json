@@ -1,9 +1,9 @@
 [
   {
     "kind": "welcome",
-    "data": "gQcAAAAAAB4KAAFwAAAAAADA0kAAAAAAAEbUwAAAAAAAAHlAaAAKAADwQQAAoEEAADRDAACgQ7gehUDNzEw9AADgQGZmhj+amRk/zcyMPg4AoAAAAHpEFQ==",
+    "data": "gQcAAAAAAB4KAAFwAAAAAADA0kAAAAAAAEbUwAAAAAAAAHlAaAAKAADwQQAAoEEAADRDAACgQ7gehUDNzEw9AADgQGZmhj+amRk/zcyMPg4AoAAAAHpEFg==",
     "playerId": 7,
-    "protocolVersion": 21,
+    "protocolVersion": 22,
     "arenaRadius": 19200,
     "foodOrigin": -20760,
     "foodCellSize": 400,
@@ -1427,7 +1427,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "giADAAECAszmAAA4AAAWiFcDBQEHAwUDpQcAAAAAAAABAE0Pgbh/AMgl/wAAAA==",
+    "data": "giADAAECAszmAAA4AAAWiFcDBQEHAwUDpQcAAAAAAAABAE0Pgbh/AMgl/1cAAAA=",
     "tick": 15,
     "rank": 2,
     "total": 2,
@@ -1643,7 +1643,8 @@
         "x": 33039,
         "y": 32696,
         "vx": 179.997524,
-        "vy": 240.001857
+        "vy": 240.001857,
+        "armRemaining": 2.9
       }
     ],
     "orbTotal": 1,
@@ -1867,7 +1868,8 @@
         "x": 33059,
         "y": 32696,
         "vx": -90.060064,
-        "vy": 60.033856
+        "vy": 60.033856,
+        "armRemaining": 2.9
       }
     ],
     "orbTotal": 1,

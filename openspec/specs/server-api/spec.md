@@ -22,7 +22,7 @@
 
 ### Requirement: API рекордов и ping
 
-`GET /api/records` MUST возвращать топ-10 дневных рекордов (`name`, `score`, `kills`) и кэшироваться на 10 секунд: `public` без Origin и `private` с Origin. `GET /api/ping` MUST возвращать `{"ok":true,"protocolVersion":21}` с `Cache-Control: no-store`.
+`GET /api/records` MUST возвращать топ-10 дневных рекордов (`name`, `score`, `kills`) и кэшироваться на 10 секунд: `public` без Origin и `private` с Origin. `GET /api/ping` MUST возвращать `{"ok":true,"protocolVersion":22}` с `Cache-Control: no-store`.
 
 #### Scenario: Запрос рекордов
 

@@ -20,7 +20,7 @@ rules:
   proposal:
     - State what is in scope and what is out of scope.
     - Describe each behavior change with From/To/Reason/Impact.
-    - Mention compatibility impact for protocol version 21, clients and the production deploy.
+    - Mention compatibility impact for protocol version 22, clients and the production deploy.
   specs:
     - Every requirement MUST include at least one scenario with WHEN and THEN.
     - Keep requirement names concise and unique within a spec.

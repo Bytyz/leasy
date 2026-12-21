@@ -138,6 +138,55 @@ func TestBombExplosionKillsNeighbourHeadsOnlyAndUsesDeathReason(t *testing.T) {
 	}
 }
 
+func TestBombDoesNotExplodeUntilArmDelayEnds(t *testing.T) {
+	cfg := testConfig()
+	a := NewArena(cfg, nil)
+	joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	s.ProtectUntil = 0
+	s.Segments = []Vec2{s.Head}
+	a.tick = 100
+	a.segGrid.reset()
+	a.indexSnake(s)
+
+	armTicks := uint64(math.Round(orbBombArmSeconds * float64(cfg.TickRate)))
+	a.orbs = []*Orb{{
+		ID: 1, Pos: s.Head, Type: OrbTypeBomb, Alive: true,
+		ArmTick: a.tick + armTicks,
+	}}
+	a.detectOrbHits()
+	if !a.orbs[0].Alive || len(a.deaths) != 0 {
+		t.Fatalf("bomb exploded during arming: alive=%v deaths=%v", a.orbs[0].Alive, a.deaths)
+	}
+	a.tick += armTicks - 1
+	a.detectOrbHits()
+	if !a.orbs[0].Alive || len(a.deaths) != 0 {
+		t.Fatal("bomb exploded one tick before arming ended")
+	}
+	a.tick++
+	a.detectOrbHits()
+	if a.orbs[0].Alive || len(a.deaths) == 0 || !a.bombVictims[1] {
+		t.Fatalf("bomb did not explode after arming: alive=%v deaths=%v victims=%v", a.orbs[0].Alive, a.deaths, a.bombVictims)
+	}
+
+	// Freshly spawned bombs must get the arm delay.
+	b := NewArena(cfg, nil)
+	b.tick = 50
+	for i := 0; i < orbTypeCount; i++ {
+		b.spawnOrb()
+	}
+	for _, o := range b.orbs {
+		if o.Type != OrbTypeBomb {
+			continue
+		}
+		if o.ArmTick != b.tick+armTicks {
+			t.Fatalf("spawned bomb ArmTick = %d, want %d", o.ArmTick, b.tick+armTicks)
+		}
+		return
+	}
+	t.Fatal("no bomb spawned in a balanced orb batch")
+}
+
 func TestOrbCollectsOnHeadTouchOnly(t *testing.T) {
 	// mass 0 keeps the start mass; 20000 would give an uncapped radius of
 	// ~155, which server and client cap at maxBodyRadius.

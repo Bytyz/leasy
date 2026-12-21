@@ -1,7 +1,7 @@
 // Binary wire format. Keep in sync with server/internal/protocol and
 // protocol/PROTOCOL.md.
 //
-// Protocol v21 is stateful: snapshots are deltas against the previous one on
+// Protocol v22 is stateful: snapshots are deltas against the previous one on
 // the same connection (tick/ack, play radius, own head and score, remote
 // bodies, sizes and record slots, pellets by grid cell, orb slots, mouths,
 // names). ServerDecoder keeps that state and expands every snapshot back into
@@ -14,7 +14,7 @@ import { ORB_SPEED_MAX, snakeRadius } from './constants.ts';
 export { ORB_SPEED_MAX };
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 21;
+export const PROTOCOL_VERSION = 22;
 
 // Mouth table flags (protocol.MouthGoneLeftView / MouthEnteredView).
 const MOUTH_GONE_LEFT_VIEW = 1;
@@ -191,6 +191,8 @@ export interface OrbState {
   type: number;
   vx: number;
   vy: number;
+  /** Bomb arming time remaining in seconds when it first appeared (0 = armed). */
+  armRemaining: number;
 }
 
 export interface MouthState {
@@ -617,6 +619,7 @@ interface OrbSlot {
   y: number;
   dir: number;
   speed: number;
+  arm: number;
 }
 
 interface MouthSlot {
@@ -935,6 +938,7 @@ export class ServerDecoder {
         type: o.type,
         vx: Math.cos(dir) * speed,
         vy: Math.sin(dir) * speed,
+        armRemaining: o.arm / this.tickRate,
       });
     }
 
@@ -1047,9 +1051,18 @@ export class ServerDecoder {
     }
     for (let i = 0, n = r.uvarint(); i < n; i++) {
       const si = r.uvarint();
-      while (slots.length <= si) slots.push({ used: false, id: 0, type: 0, x: 0, y: 0, dir: 0, speed: 0 });
+      while (slots.length <= si) slots.push({ used: false, id: 0, type: 0, x: 0, y: 0, dir: 0, speed: 0, arm: 0 });
       if (slots[si].used) throw new ProtocolError(`orb slot ${si} reused while in use`);
-      slots[si] = { used: true, id: r.uvarint(), x: r.u16(), y: r.u16(), type: r.u8(), dir: r.u16(), speed: r.u8() };
+      slots[si] = {
+        used: true,
+        id: r.uvarint(),
+        x: r.u16(),
+        y: r.u16(),
+        type: r.u8(),
+        dir: r.u16(),
+        speed: r.u8(),
+        arm: r.uvarint(),
+      };
     }
   }
 

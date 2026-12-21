@@ -42,6 +42,7 @@ interface FixtureOrb {
   y: number;
   vx: number;
   vy: number;
+  armRemaining?: number;
 }
 
 interface FixtureMouth {
@@ -230,6 +231,7 @@ test('client decoder matches server fixtures', () => {
           const e = orbs[j];
           assert.equal(o.id, e.id, `${at} orb ${j} id`);
           assert.equal(o.type, e.type, `${at} orb ${j} type`);
+          near(o.armRemaining, e.armRemaining ?? 0, `${at} orb ${j} armRemaining`);
           assert.equal(requantize(o.x, radius), e.x, `${at} orb ${j} x`);
           assert.equal(requantize(o.y, radius), e.y, `${at} orb ${j} y`);
           near(o.vx, e.vx, `${at} orb ${j} vx`);

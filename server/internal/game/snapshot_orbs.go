@@ -37,12 +37,17 @@ func (a *Arena) prepareOrbWire() {
 			continue
 		}
 		dir, speed := orbVelocityWire(o)
+		var arm uint32
+		if o.Type == OrbTypeBomb && a.tick < o.ArmTick {
+			arm = uint32(o.ArmTick - a.tick)
+		}
 		w = append(w, orbWire{
 			orb:   o,
 			x:     protocol.Quantize(o.Pos.X, radius),
 			y:     protocol.Quantize(o.Pos.Y, radius),
 			dir:   dir,
 			speed: speed,
+			arm:   arm,
 		})
 	}
 	a.orbWire = w
@@ -240,5 +245,6 @@ func (a *Arena) writeOrbs(w *protocol.Writer, p *Player, enc *snapEncoder) {
 		w.U8(ow.orb.Type)
 		w.U16(ow.dir)
 		w.U8(ow.speed)
+		w.Uvarint(uint64(ow.arm))
 	}
 }

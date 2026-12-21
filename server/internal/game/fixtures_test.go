@@ -40,12 +40,13 @@ type fixtureSnake struct {
 }
 
 type fixtureOrb struct {
-	ID   uint32  `json:"id"`
-	Type uint8   `json:"type"`
-	X    uint16  `json:"x"`
-	Y    uint16  `json:"y"`
-	VX   float64 `json:"vx"`
-	VY   float64 `json:"vy"`
+	ID           uint32  `json:"id"`
+	Type         uint8   `json:"type"`
+	X            uint16  `json:"x"`
+	Y            uint16  `json:"y"`
+	VX           float64 `json:"vx"`
+	VY           float64 `json:"vy"`
+	ArmRemaining float64 `json:"armRemaining,omitempty"`
 }
 
 type fixtureMouth struct {
@@ -192,7 +193,11 @@ func describeFixtures(t *testing.T, cfg Config, msgs [][]byte) []fixtureMsg {
 			fm.Adds = s.adds
 			fm.Removes = slices.Sorted(slices.Values(s.removes))
 			for _, o := range s.orbs {
-				fm.Orbs = append(fm.Orbs, fixtureOrb{ID: o.id, Type: o.typ, X: o.x, Y: o.y, VX: round6(o.vx), VY: round6(o.vy)})
+				fm.Orbs = append(fm.Orbs, fixtureOrb{
+					ID: o.id, Type: o.typ, X: o.x, Y: o.y,
+					VX: round6(o.vx), VY: round6(o.vy),
+					ArmRemaining: round6(float64(o.arm) / d.tickRate),
+				})
 			}
 			for _, m := range s.mouths {
 				fm.Mouths = append(fm.Mouths, fixtureMouth{
@@ -289,7 +294,11 @@ func buildFixtureStream(t *testing.T) (Config, [][]byte) {
 	a.removeFood(f)
 	advance(3)
 	a.sendSnapshot(p) // one remove
-	orb := &Orb{ID: 77, Pos: Vec2{X: self.Head.X + 90, Y: self.Head.Y + 30}, Vel: Vec2{X: 180, Y: 240}, Type: OrbTypeBomb, Alive: true}
+	orb := &Orb{
+		ID: 77, Pos: Vec2{X: self.Head.X + 90, Y: self.Head.Y + 30},
+		Vel: Vec2{X: 180, Y: 240}, Type: OrbTypeBomb, Alive: true,
+		ArmTick: a.tick + uint64(cfg.TickRate*3),
+	}
 	a.orbs = append(a.orbs, orb)
 	advance(3)
 	a.sendSnapshot(p) // one new orb

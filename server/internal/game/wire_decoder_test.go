@@ -44,6 +44,7 @@ type wireOrb struct {
 	x, y  uint16
 	dir   uint16
 	speed uint8
+	arm   uint32
 }
 
 type wireMouth struct {
@@ -116,6 +117,7 @@ type decodedOrb struct {
 	x   uint16
 	y   uint16
 	typ uint8
+	arm uint32
 	vx  float64
 	vy  float64
 }
@@ -406,7 +408,7 @@ func (d *wireDecoder) decode(msg []byte) (out decodedSnapshot, err error) {
 		if d.orbs[si].used {
 			return out, fmt.Errorf("orb slot %d reused while in use", si)
 		}
-		d.orbs[si] = wireOrb{used: true, id: uint32(r.Uvarint()), x: r.U16(), y: r.U16(), typ: r.U8(), dir: r.U16(), speed: r.U8()}
+		d.orbs[si] = wireOrb{used: true, id: uint32(r.Uvarint()), x: r.U16(), y: r.U16(), typ: r.U8(), dir: r.U16(), speed: r.U8(), arm: uint32(r.Uvarint())}
 	}
 	for _, o := range d.orbs {
 		if !o.used {
@@ -415,7 +417,7 @@ func (d *wireDecoder) decode(msg []byte) (out decodedSnapshot, err error) {
 		angle := protocol.DequantizeAngle(o.dir)
 		speed := float64(o.speed) / 255 * orbSpeedMax
 		out.orbs = append(out.orbs, decodedOrb{
-			id: o.id, x: o.x, y: o.y, typ: o.typ,
+			id: o.id, x: o.x, y: o.y, typ: o.typ, arm: o.arm,
 			vx: math.Cos(angle) * speed, vy: math.Sin(angle) * speed,
 		})
 	}

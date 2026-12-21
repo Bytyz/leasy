@@ -143,6 +143,7 @@ type orbWire struct {
 	x, y  uint16
 	dir   uint16
 	speed uint8
+	arm   uint32 // remaining bomb arming ticks, 0 = armed / not a bomb
 }
 
 // mouthWire is a mouth's quantized state, prepared once per snapshot batch.

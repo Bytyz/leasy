@@ -38,6 +38,8 @@ interface OrbVisual {
   offsetX: number;
   offsetY: number;
   phase: number;
+  /** Remaining bomb arming time; bombs blink transparent and are harmless. */
+  armRemainingMs: number;
   /** Snapshot generation that last listed this orb. */
   seenGen: number;
 }
@@ -126,6 +128,7 @@ export class OrbLayer {
           offsetX: -orb.vx * lead,
           offsetY: -orb.vy * lead,
           phase: seed01(orb.id, 31) * Math.PI * 2,
+          armRemainingMs: orb.armRemaining * 1000,
           seenGen: gen,
         };
         this.visuals.set(orb.id, visual);
@@ -133,6 +136,7 @@ export class OrbLayer {
         if (visual.type !== orb.type && texture) {
           visual.type = orb.type;
           visual.sprite.texture = texture;
+          visual.armRemainingMs = orb.type === OrbType.bomb ? orb.armRemaining * 1000 : 0;
           if (orb.type === OrbType.bomb && visual.glow) {
             visual.glow.destroy();
             visual.glow = null;
@@ -187,11 +191,13 @@ export class OrbLayer {
       visual.x = x;
       visual.y = y;
       const isBomb = visual.type === OrbType.bomb;
+      const arming = isBomb && visual.armRemainingMs > 0;
+      if (arming) visual.armRemainingMs = Math.max(0, visual.armRemainingMs - dt * 1000);
       // Bomb: sharp red blink so the emoji itself stands out while flying.
-      const wave = isBomb ? 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.3 + visual.phase) : 0;
+      const wave = isBomb && !arming ? 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.3 + visual.phase) : 0;
       const flash = wave * wave;
       // Every emoji gently pulses and rocks side to side.
-      const pulse = 1 + 0.06 * Math.sin(t * 4.1 + visual.phase) + (isBomb ? 0.12 * flash : 0);
+      const pulse = 1 + 0.06 * Math.sin(t * 4.1 + visual.phase) + (isBomb && !arming ? 0.12 * flash : 0);
       const wobble = Math.sin(t * 3.2 + visual.phase * 1.3) * ORB_WOBBLE_RADIANS;
       const spins = visual.type === OrbType.reverse || visual.type === OrbType.magnet;
       let rotation = wobble;
@@ -203,9 +209,17 @@ export class OrbLayer {
       visual.sprite.scale.set(ORB_SCALE * pulse);
       visual.sprite.rotation = rotation;
       if (isBomb) {
-        const gb = Math.round(255 - 170 * flash);
-        visual.sprite.tint = (255 << 16) | (gb << 8) | gb;
+        if (arming) {
+          const blink = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.8 + visual.phase);
+          visual.sprite.alpha = 0.25 + 0.75 * blink;
+          if (visual.sprite.tint !== 0xffffff) visual.sprite.tint = 0xffffff;
+        } else {
+          visual.sprite.alpha = 1;
+          const gb = Math.round(255 - 170 * flash);
+          visual.sprite.tint = (255 << 16) | (gb << 8) | gb;
+        }
       } else {
+        visual.sprite.alpha = 1;
         if (visual.sprite.tint !== 0xffffff) visual.sprite.tint = 0xffffff;
         if (visual.glow) {
           // Speed/slow: lamp-like brightness flicker on a fixed soft halo,
