@@ -404,22 +404,24 @@ func TestSimplifyBodyPreservesBends(t *testing.T) {
 	}
 }
 
-func TestBoostDrainFlatOnePercentWithAbsoluteCap(t *testing.T) {
+func TestBoostDrainFallsLinearlyFromTwoPercentToOnePercent(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	cases := []struct {
 		mass float64
 		want float64
 	}{
-		{30, 0.01},
-		{99.9, 0.01},
-		{100, 0.01},
-		{199.9, 0.01},
-		{200, 0.01},
-		{300, 0.01},
-		{500, 0.01},
-		{900, 0.01},
-		{1000, 0.01},
-		{1200, 0.01},
+		{20, 0.02},
+		{30, 0.02},
+		{99.9, 0.02},
+		{100, 0.02},
+		{200, 0.019473684210526315},
+		{300, 0.01894736842105263},
+		{500, 0.017894736842105263},
+		{1000, 0.015263157894736842},
+		{1500, 0.012631578947368421},
+		{1900, 0.010526315789473684},
+		{2000, 0.01},
+		{2500, 0.01},
 		{5000, 0.01},
 		{50000, 0.01},
 	}
@@ -436,14 +438,15 @@ func TestBoostDrainFlatOnePercentWithAbsoluteCap(t *testing.T) {
 	small.Boost = true
 	large.Boost = true
 	smallBefore, largeBefore := small.Mass, large.Mass
+	largeRate := a.boostDrainRate(large)
 
 	a.moveSnake(small, dt)
 	a.moveSnake(large, dt)
 
 	smallLoss := smallBefore - small.Mass
 	largeLoss := largeBefore - large.Mass
-	wantSmall := smallBefore * 0.01 * dt
-	wantLarge := largeBefore * 0.01 * dt
+	wantSmall := smallBefore * 0.02 * dt
+	wantLarge := largeBefore * largeRate * dt
 	if math.Abs(smallLoss-wantSmall) > 1e-9 {
 		t.Fatalf("start-mass boost loss = %v, want %v", smallLoss, wantSmall)
 	}
@@ -454,14 +457,14 @@ func TestBoostDrainFlatOnePercentWithAbsoluteCap(t *testing.T) {
 		t.Fatalf("large snake loss %v is not greater than small loss %v", largeLoss, smallLoss)
 	}
 
-	// Absolute cap: 1% is capped at 20 mass/s from mass 2000.
-	justBelow := a.newSnake(102, "below", 0, false, Vec2{}, 0, 1999)
-	if got, want := a.boostDrainPerSecond(justBelow), 1999*0.01; math.Abs(got-want) > 1e-9 {
-		t.Fatalf("mass 1999 drain/sec = %v, want %v", got, want)
+	// Absolute cap: 2% falling to 1% is still capped at 20 mass/s.
+	justBelow := a.newSnake(102, "below", 0, false, Vec2{}, 0, 1800)
+	if got, want := a.boostDrainPerSecond(justBelow), 19.894736842105264; math.Abs(got-want) > 1e-9 {
+		t.Fatalf("mass 1800 drain/sec = %v, want %v", got, want)
 	}
-	atCap := a.newSnake(103, "cap", 0, false, Vec2{}, 0, 2000)
+	atCap := a.newSnake(103, "cap", 0, false, Vec2{}, 0, 1950)
 	if got := a.boostDrainPerSecond(atCap); math.Abs(got-20) > 1e-12 {
-		t.Fatalf("mass 2000 drain/sec = %v, want 20", got)
+		t.Fatalf("mass 1950 drain/sec = %v, want 20", got)
 	}
 	huge := a.newSnake(104, "huge", 0, false, Vec2{}, 0, 5000)
 	huge.Boost = true
@@ -474,13 +477,13 @@ func TestBoostDrainFlatOnePercentWithAbsoluteCap(t *testing.T) {
 		t.Fatalf("huge snake drain/sec = %v, want 20", got)
 	}
 
-	// Default rate is 1% for all sizes.
-	if math.Abs(a.cfg.BoostDrain-0.01) > 1e-12 {
-		t.Fatalf("BoostDrain = %v, want 0.01 (1%%/s for all)", a.cfg.BoostDrain)
+	// Default config starts at 2% up to mass 100.
+	if math.Abs(a.cfg.BoostDrain-0.02) > 1e-12 {
+		t.Fatalf("BoostDrain = %v, want 0.02 (2%% up to mass 100)", a.cfg.BoostDrain)
 	}
 }
 
-func TestLength900GrowsFromOwnBoostCrumbs(t *testing.T) {
+func TestOwnBoostCrumbsNearlyOffsetSmallSnakeDrain(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	a.foods = nil
 	a.foodByID = make(map[uint32]*Food)
@@ -516,8 +519,11 @@ func TestLength900GrowsFromOwnBoostCrumbs(t *testing.T) {
 	if dropped <= 0 || eaten <= dropped*0.5 {
 		t.Fatalf("own boost crumbs collected = %v of %v, want > 50%%", eaten, dropped)
 	}
-	if gain := s.Mass - startMass; gain <= 10 {
-		t.Fatalf("mass gain over 60s = %v, want clear growth from %v", gain, startMass)
+	// At mass 90 the small-snake 2%/s drain is close to the value of the
+	// collected crumbs: it must not collapse toward MinBoostMass, but with
+	// the 2% tier it no longer yields the old 1% net growth either.
+	if gain := s.Mass - startMass; gain <= -10 || gain >= 10 {
+		t.Fatalf("mass change over 60s = %v from %v, want small net change", gain, startMass)
 	}
 }
 
