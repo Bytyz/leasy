@@ -670,6 +670,7 @@ async function boot(): Promise<void> {
       touchBoost = active;
       applyControl();
     },
+    onSlow: () => requestStop(),
     onToggleSfx: () => {
       audio.ensure();
       const enabled = audio.toggleSfx();

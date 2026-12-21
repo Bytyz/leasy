@@ -20,6 +20,7 @@ export interface UIHandlers {
   onRespawn(): void;
   onExitToMenu(): void;
   onBoostChange(active: boolean): void;
+  onSlow(): void;
   onToggleSfx(): void;
   onToggleMusic(): void;
   onSelectServer(serverId: string): void;
@@ -92,7 +93,7 @@ export class UI {
   private toasts = new Toasts(byId<HTMLDivElement>('toasts'));
   private damageEl = byId<HTMLDivElement>('damage');
   private boostButton = byId<HTMLButtonElement>('boost-btn');
-  private stopIndicator = byId<HTMLDivElement>('stop-indicator');
+  private stopIndicator = byId<HTMLButtonElement>('stop-indicator');
   private bonusTimersEl = byId<HTMLDivElement>('bonus-timers');
   private bonusTimerRows = new Map<BonusTimerKind, { row: HTMLElement; value: HTMLElement }>();
   private soundButton = byId<HTMLButtonElement>('sound-btn');
@@ -191,6 +192,7 @@ export class UI {
     this.deathMenuButton.addEventListener('click', () => {
       this.handlers.onExitToMenu();
     });
+    this.stopIndicator.addEventListener('click', () => this.handlers.onSlow());
     this.soundButton.addEventListener('click', () => this.handlers.onToggleSfx());
     this.menuSoundButton.addEventListener('click', () => this.handlers.onToggleSfx());
     this.musicButton.addEventListener('click', () => this.handlers.onToggleMusic());

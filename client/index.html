@@ -238,18 +238,21 @@
           <ol id="leaderboard" class="leaderboard"></ol>
         </div>
 
-        <div id="real-players" class="real-players" aria-label="Real players online">0</div>
-        <div class="hud-bottom-left panel mini-panel">
-          <canvas id="minimap" width="180" height="180" aria-label="Minimap"></canvas>
-        </div>
-
-        <div class="hud-bottom-right">
-          <div id="stop-indicator" class="stop-indicator ready" aria-live="polite">SLOW</div>
+        <div class="hud-bottom-left">
           <div class="hud-audio">
             <button id="sound-btn" class="sound-btn" type="button" aria-label="Toggle sound effects">SFX</button>
             <button id="music-btn" class="sound-btn" type="button" aria-label="Toggle music">MUS</button>
           </div>
-          <div id="ping" class="ping">- ms</div>
+          <div class="panel mini-panel">
+            <canvas id="minimap" width="180" height="180" aria-label="Minimap"></canvas>
+          </div>
+        </div>
+
+        <div id="real-players" class="real-players" aria-label="Real players online">0</div>
+        <div id="ping" class="ping">- ms</div>
+
+        <div class="hud-bottom-right">
+          <button id="stop-indicator" class="stop-indicator ready" type="button" aria-label="Slow ability">SLOW</button>
           <button id="boost-btn" class="boost-btn" type="button">BOOST</button>
         </div>
 
