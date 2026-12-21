@@ -112,6 +112,8 @@ export class PredictedSnake {
   // fixed arc lengths from the head, so without this the whole tail would
   // slide along its path at the moment of correction. Decays like offX/offY.
   private offS = 0;
+  // Render-only heading offset, decaying like offX/offY.
+  private offA = 0;
 
   constructor(cfg: PredictionConfig, x: number, y: number, angle: number, mass: number, skin: number, name: string) {
     this.cfg = cfg;
@@ -130,6 +132,7 @@ export class PredictedSnake {
     this.offX = 0;
     this.offY = 0;
     this.offS = 0;
+    this.offA = 0;
     this.trail = [];
     const spacing = this.spacing();
     const segments = this.targetSegments();
@@ -157,6 +160,11 @@ export class PredictedSnake {
 
   get renderY(): number {
     return this.y + this.offY;
+  }
+
+  /** Heading including the decaying reconciliation offset. */
+  get renderAngle(): number {
+    return this.angle + this.offA;
   }
 
   spacing(): number {
@@ -192,7 +200,24 @@ export class PredictedSnake {
     this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-dt * SPEED_RESPONSE_RATE));
     this.x += Math.cos(this.angle) * this.speed * dt;
     this.y += Math.sin(this.angle) * this.speed * dt;
+    this.advanceTrail(dt, targetLen);
+  }
 
+  /**
+   * Moves the head to a pose computed elsewhere (the tick-exact predictor)
+   * and lets the body follow, as update() does after its own physics.
+   */
+  followHead(x: number, y: number, angle: number, speed: number, dt: number): void {
+    const targetLen = this.targetBodyLength();
+    this.bodyLen = smoothBodyLength(this.bodyLen, targetLen, dt);
+    this.x = x;
+    this.y = y;
+    this.angle = angle;
+    this.speed = speed;
+    this.advanceTrail(dt, targetLen);
+  }
+
+  private advanceTrail(dt: number, targetLen: number): void {
     const last = this.trail[this.trail.length - 1];
     const stepDist = last ? Math.hypot(this.x - last.x, this.y - last.y) : 0;
     if (!last || stepDist >= MIN_TRAIL_STEP) {
@@ -215,15 +240,17 @@ export class PredictedSnake {
       }
     }
 
-    if (this.offX !== 0 || this.offY !== 0 || this.offS !== 0) {
+    if (this.offX !== 0 || this.offY !== 0 || this.offS !== 0 || this.offA !== 0) {
       const decay = Math.exp(-dt * OFFSET_DECAY_RATE);
       this.offX *= decay;
       this.offY *= decay;
       this.offS *= decay;
-      if (Math.abs(this.offX) + Math.abs(this.offY) + Math.abs(this.offS) < 0.01) {
+      this.offA *= decay;
+      if (Math.abs(this.offX) + Math.abs(this.offY) + Math.abs(this.offS) < 0.01 && Math.abs(this.offA) < 1e-4) {
         this.offX = 0;
         this.offY = 0;
         this.offS = 0;
+        this.offA = 0;
       }
     }
   }
@@ -270,6 +297,7 @@ export class PredictedSnake {
     this.offX = 0;
     this.offY = 0;
     this.offS = 0;
+    this.offA = 0;
   }
 
   /** Arc length behind the head over which a correction fades out. */
@@ -328,6 +356,11 @@ export class PredictedSnake {
    * (with ds = the value applyCorrection returned) leaves the drawn snake
    * where it was.
    */
+  /** Render-only heading offset that decays like the positional one. */
+  addAngleOffset(da: number): void {
+    this.offA = Math.max(-1, Math.min(1, this.offA + da));
+  }
+
   addVisualOffset(dx: number, dy: number, ds = 0): void {
     let ox = this.offX + dx;
     let oy = this.offY + dy;

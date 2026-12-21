@@ -122,6 +122,7 @@ const game = new Game(gameRoot, minimap, {
     else if (kind === 'disappear') audio.mouthDisappear();
     else audio.mouthChew(kind, 0);
   },
+  sendInput: (tick, angleQ, boost) => client?.sendInput(tick, angleQ, boost) ?? false,
   onControlInvert() {
     // The server re-anchors its stored input the same way at both ends of
     // the inversion, so the snake keeps its course until the next input.
@@ -140,7 +141,6 @@ function clearDeathUiTimer(): void {
 function applyControl(): void {
   const boost = mouseBoost || spaceBoost || arrowUpBoost || touchBoost;
   const boosting = boost && !!client && ui?.isInGame && !game.isDead;
-  client?.setInput(pointerAngle, boost);
   game.setControl(pointerAngle, boost);
   ui?.setBoostActive(!!boosting);
   audio.setBoosting(!!boosting);

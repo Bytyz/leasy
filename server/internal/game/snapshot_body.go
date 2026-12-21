@@ -62,6 +62,9 @@ func (a *Arena) writeSelf(w *protocol.Writer, p *Player, s *Snake) {
 		w.SignedVarint(int32(hx) - int32(k.hx))
 		w.SignedVarint(int32(hy) - int32(k.hy))
 	}
+	turnQ := math.Round(clamp(s.TurnVel*protocol.SelfTurnVelScale, -32767, 32767))
+	w.U16(uint16(int16(turnQ)))
+	w.U16(uint16(math.Round(clamp(s.Speed*protocol.SelfSpeedScale, 0, 65535))))
 	p.known[s.netID] = knownSnake{ident: s.ident, seen: p.snapCount, mass: massBits, score: score, hx: hx, hy: hy}
 }
 

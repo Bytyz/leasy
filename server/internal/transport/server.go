@@ -564,13 +564,14 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 		switch data[0] {
 		case protocol.MsgInput:
-			// [type][seq u32][angle u16][flags u8]
+			// [type][tick u32][angle u16][flags u8]: tick is the server
+			// tick the client's prediction applied this input at.
 			if len(data) < 8 {
 				continue
 			}
-			seq := binary.LittleEndian.Uint32(data[1:5])
+			tick := binary.LittleEndian.Uint32(data[1:5])
 			angle := binary.LittleEndian.Uint16(data[5:7])
-			session.Input.Store(seq, angle, data[7]&1 != 0)
+			session.Input.Store(tick, angle, data[7]&1 != 0)
 		case protocol.MsgPing:
 			if len(data) < 9 {
 				continue
