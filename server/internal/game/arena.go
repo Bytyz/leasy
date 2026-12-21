@@ -202,6 +202,16 @@ type Arena struct {
 	nextMouthID   uint32
 	mouthWire     []mouthWire
 	mouthWireTick uint64
+	// Mouth spawn scratch: snake groups found once per updateMouths call
+	// (mouthClustersOK) and the bucketed heads they come from.
+	mouthHeads          []mouthHead
+	mouthHeadsSorted    []mouthHead
+	mouthCellStart      []int
+	mouthCellFill       []int
+	mouthClusters       []mouthCluster
+	mouthHeadCount      int
+	mouthClustersOK     bool
+	mouthClustersInTick bool
 	// mouthWireBySlot[slot] is the mouthWire index of the mouth in that
 	// global slot, -1 for a free slot.
 	mouthWireBySlot []int32
