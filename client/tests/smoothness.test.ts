@@ -139,7 +139,7 @@ test('remote interpolation keeps curved motion C1-smooth across snapshots', () =
   assert.ok(diff < 0.08, `velocity direction jumped by ${diff} rad at snapshot boundary`);
 });
 
-test('remote render smoothing eases path and body motion', () => {
+test('remote render smoothing follows steady motion without lag', () => {
   const remote = new RemoteSnake(cfg, snakeAt(0), 1000, 0);
   remote.push(snakeAt(180), 1100, 100);
   remote.push(snakeAt(360), 1200, 200);
@@ -148,12 +148,37 @@ test('remote render smoothing eases path and body motion', () => {
   assert.equal(first.path.length, 128);
   assert.ok(Math.abs(first.head.x - 180) < 1e-6);
 
-  // Raw target at 116.67 ms is 210; the render filter must lag smoothly behind
-  // rather than jumping straight to the raw target.
+  // Constant velocity: the led filter lands exactly on the raw target (210
+  // at 116.67 ms) instead of trailing it by the filter's 55 ms.
   const second = remote.render(100 + 1000 / 60, 1000 / 60);
   assert.ok(second);
-  assert.ok(second.head.x > 180 && second.head.x < 210, `smoothed head = ${second.head.x}`);
+  assert.ok(Math.abs(second.head.x - 210) < 1e-6, `smoothed head = ${second.head.x}`);
   assert.equal(second.path.length, 128);
+});
+
+test('remote render smoothing eases a speed change without reversing', () => {
+  const remote = new RemoteSnake(cfg, snakeAt(0), 1000, 0);
+  remote.push(snakeAt(180), 1100, 100);
+  remote.push(snakeAt(360), 1200, 200);
+  remote.render(100, 1000 / 60);
+  // The snake slows from 1.8 to 0.6 units/ms at 200 ms.
+  let pushed = false;
+  let prev = remote.render(100, 1000 / 60)!.head.x;
+  let maxDiff = 0;
+  for (let t = 100 + 1000 / 60; t <= 290; t += 1000 / 60) {
+    if (!pushed && t >= 190) {
+      remote.push(snakeAt(420), 1300, 300);
+      pushed = true;
+    }
+    const rendered = remote.render(t, 1000 / 60)!.head.x;
+    const raw = remote.sample(t)!.head.x;
+    assert.ok(rendered >= prev - 1e-9, `rendered head reversed at ${t}: ${prev} -> ${rendered}`);
+    maxDiff = Math.max(maxDiff, Math.abs(rendered - raw));
+    prev = rendered;
+  }
+  // The velocity step is smoothed (rendered differs from raw for a moment)
+  // but stays close to it.
+  assert.ok(maxDiff > 0.5 && maxDiff < 20, `max rendered/raw gap ${maxDiff}`);
 });
 
 test('snapshot clock smooths a latency drop without jumping the timeline', () => {

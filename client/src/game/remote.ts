@@ -41,7 +41,11 @@ const CLOCK_SMOOTH_RATE = 2.5;
 const REMOTE_RESAMPLE_COUNT = 128;
 const RESAMPLE_FLOATS = REMOTE_RESAMPLE_COUNT * 2;
 // Exponential low-pass on rendered remote snakes removes residual snapshot-rate
-// pulsing/kinks from both the head path and the bending body.
+// pulsing/kinks from both the head path and the bending body. Its input leads
+// by the snapshot-to-snapshot (chord) velocity, so steady motion is followed
+// without the filter's own lag (55 ms of travel: 10-18 units behind, and
+// bodies cut inward at bends); only the variation within an interval is
+// smoothed. (Leading by the instantaneous velocity would cancel the filter.)
 const RENDER_SMOOTH_MS = 55;
 const RENDER_SNAP_DISTANCE = 160;
 /** How long an absent remote keeps its interpolation buffer before disposal. */
@@ -189,6 +193,15 @@ export class SnapshotClock {
     if (!Number.isFinite(this.offset)) return nowMs;
     return nowMs - this.offset;
   }
+
+  /**
+   * Local time at which a snapshot of `serverMs` arrives without network
+   * jitter (the minimum observed delay); `fallbackMs` before any sample.
+   */
+  localTimeOf(serverMs: number, fallbackMs: number): number {
+    if (!Number.isFinite(this.offset)) return fallbackMs;
+    return serverMs + this.offset;
+  }
 }
 
 export class RemoteSnake {
@@ -201,6 +214,12 @@ export class RemoteSnake {
   private smoothAngle = 0;
   private smoothReady = false;
   private renderOut: RemoteSample;
+  // Chord of the frame pair the last sample() used, for render()'s lead:
+  // per-point velocity = (chordTo - chordFrom) / chordSpan (units per ms).
+  private chordFrom: Float64Array | null = null;
+  private chordTo: Float64Array | null = null;
+  private chordSpan = 0;
+  private chordAngleRate = 0; // radians per ms
   lastSeen = 0;
 
   constructor(cfg: PredictionConfig, snake: SnakeState, now: number, serverMs: number) {
@@ -422,6 +441,19 @@ export class RemoteSnake {
       outAngle = a.angle + h10 * prevDelta * prevRatio + h01 * delta + h11 * delta;
     }
 
+    if (ia !== ib && span > 1e-6) {
+      this.chordFrom = pa;
+      this.chordTo = pb;
+      this.chordSpan = span;
+      let delta = ((b.angle - a.angle + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (delta < -Math.PI) delta += Math.PI * 2;
+      this.chordAngleRate = delta / span;
+    } else {
+      this.chordFrom = this.chordTo = null;
+      this.chordSpan = 0;
+      this.chordAngleRate = 0;
+    }
+
     const latest = frames[count - 1];
     const out = this.out;
     out.head = pts[0];
@@ -439,9 +471,10 @@ export class RemoteSnake {
 
   /**
    * Render-time sample: raw snapshot interpolation followed by a frame-rate
-   * independent exponential low-pass over all path points and the heading.
-   * This removes residual 10 Hz velocity/curvature pulsing on bots that turn
-   * and boost, giving smooth arcs and smoothly bending bodies.
+   * independent exponential low-pass over all path points and the heading,
+   * led by the chord velocity (see RENDER_SMOOTH_MS). This removes residual
+   * 10 Hz velocity/curvature pulsing on bots that turn and boost, giving
+   * smooth arcs and smoothly bending bodies, without trailing steady motion.
    */
   render(serverMs: number, dtMs: number): RemoteSample | null {
     const raw = this.sample(serverMs);
@@ -468,11 +501,24 @@ export class RemoteSnake {
       this.smoothAngle = raw.angle;
       this.smoothReady = true;
     } else if (alpha > 0) {
+      // Lead that makes this discrete filter track a constant velocity with
+      // zero steady-state error: (1 - alpha) / alpha * dt (about tau - dt/2).
+      const leadMs = (dt * (1 - alpha)) / alpha;
+      const from = this.chordFrom;
+      const to = this.chordTo;
+      const k = from && to ? leadMs / this.chordSpan : 0;
       for (let i = 0; i < n; i++) {
-        this.smoothPoints[i].x += (src[i].x - this.smoothPoints[i].x) * alpha;
-        this.smoothPoints[i].y += (src[i].y - this.smoothPoints[i].y) * alpha;
+        let tx = src[i].x;
+        let ty = src[i].y;
+        if (k !== 0) {
+          const ix = i * 2;
+          tx += (to![ix] - from![ix]) * k;
+          ty += (to![ix + 1] - from![ix + 1]) * k;
+        }
+        this.smoothPoints[i].x += (tx - this.smoothPoints[i].x) * alpha;
+        this.smoothPoints[i].y += (ty - this.smoothPoints[i].y) * alpha;
       }
-      this.smoothAngle = lerpAngle(this.smoothAngle, raw.angle, alpha);
+      this.smoothAngle = lerpAngle(this.smoothAngle, raw.angle + this.chordAngleRate * leadMs, alpha);
     }
     const out = this.renderOut;
     out.head = this.smoothPoints[0];

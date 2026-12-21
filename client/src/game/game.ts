@@ -72,6 +72,15 @@ const INTERP_DELAY_MS = 90;
 // displays all advance smoothly.
 const FIXED_STEP = 1 / 240;
 const MAX_FIXED_STEPS = 60;
+// Reconciliation ignores position differences within the u16 coordinate
+// quantization (about 0.6 units at the largest arena), which otherwise nudged
+// the snake on nearly every snapshot. Fraction of one quantization step:
+// the rounding error of a point is at most ~0.71 of a step.
+const RECONCILE_DEADBAND_STEPS = 0.75;
+// Heading corrections: ignore below this (the u16 wire angle is ~1e-4 rad);
+// a larger jump is not prediction drift (reverse, respawn) and is skipped.
+const RECONCILE_ANGLE_DEADBAND = 1e-3;
+const RECONCILE_ANGLE_MAX = 0.8;
 
 /** Point at fractional arc length t (0..1) along a head -> tail polyline. */
 function pointAlongPath(path: Point[], t: number): Point {
@@ -576,7 +585,7 @@ export class Game {
           this.cameraInitialized = true;
         }
         this.ownName.text = selfSnap.name;
-        this.headHistory.reset(now, selfSnap.head.x, selfSnap.head.y);
+        this.headHistory.reset(now, selfSnap.head.x, selfSnap.head.y, selfSnap.angle);
       } else {
         if (selfSnap.mass > previousMass + 0.15) this.callbacks.onEat();
         this.predicted.mass = selfSnap.mass;
@@ -586,13 +595,37 @@ export class Game {
         // While the reverse animation runs the server still holds the old
         // pose; skip positional reconciliation until the flip completes.
         if (!this.reverseAnim) {
-          // Reconcile against the predicted head from one RTT ago: the snapshot
-          // was generated before its network transit, so comparing with the
-          // current (latency-ahead) head shifts the whole body every snapshot.
-          const ref = this.headHistory.sampleAt(now - this.roundTripMs) ?? this.predicted;
+          // Reconcile against the predicted pose from one round trip before
+          // the snapshot: the server state reflects input sent then. The
+          // snapshot's own time comes from its server tick through the
+          // jitter-filtered clock, not from its arrival: arrival jitter used
+          // to turn into corrections even on a straight line (up to ~5 units
+          // per snapshot at 30 ms jitter, ~9 when boosting).
+          const snapLocalMs = this.clock.localTimeOf(serverMs, now);
+          const ref = this.headHistory.sampleAt(snapLocalMs - this.roundTripMs) ?? {
+            x: this.predicted.x,
+            y: this.predicted.y,
+            angle: this.predicted.angle,
+          };
           const dx = selfSnap.head.x - ref.x;
           const dy = selfSnap.head.y - ref.y;
           const err = Math.hypot(dx, dy);
+          const deadband = this.welcome
+            ? ((2 * this.welcome.arenaRadius) / 65535) * RECONCILE_DEADBAND_STEPS
+            : 0.05;
+          if (err <= 400) {
+            // Correct the heading too: position-only corrections let the
+            // predicted path diverge again after every turn, the main cause
+            // of the snake sliding when turning sharply (above all boosting).
+            let da = (selfSnap.angle - ref.angle) % (Math.PI * 2);
+            if (da > Math.PI) da -= Math.PI * 2;
+            else if (da < -Math.PI) da += Math.PI * 2;
+            const absDa = Math.abs(da);
+            if (absDa > RECONCILE_ANGLE_DEADBAND && absDa < RECONCILE_ANGLE_MAX) {
+              this.predicted.angle += da;
+              this.headHistory.rotate(da);
+            }
+          }
           if (err > 400) {
             this.predicted.reset(
               selfSnap.head.x,
@@ -602,12 +635,13 @@ export class Game {
               selfSnap.skin,
               selfSnap.name,
             );
-            this.headHistory.reset(now, selfSnap.head.x, selfSnap.head.y);
-          } else if (err > 0.05) {
+            this.headHistory.reset(now, selfSnap.head.x, selfSnap.head.y, selfSnap.angle);
+          } else if (err > deadband) {
             // Snap the simulation to the authoritative pose, but hide the jump
-            // behind an opposite render offset that decays smoothly each frame.
-            this.predicted.applyCorrection(dx, dy);
-            this.predicted.addVisualOffset(-dx, -dy);
+            // behind an opposite render offset that decays smoothly each frame
+            // (both fade out along the neck: the older body stays put).
+            const ds = this.predicted.applyCorrection(dx, dy);
+            this.predicted.addVisualOffset(-dx, -dy, ds);
             this.headHistory.offset(dx, dy);
           }
         }
@@ -722,7 +756,7 @@ export class Game {
       // Follow the authoritative heading as the steering target; the tiny
       // local/server tangent difference is smoothed by normal prediction.
       this.controlAngle = this.steerForInput(anim.angle);
-      this.headHistory.reset(now, tail.x, tail.y);
+      this.headHistory.reset(now, tail.x, tail.y, tailAngle);
       this.fixedAccumulator = 0;
     }
   }
@@ -905,7 +939,7 @@ export class Game {
 
   private recordHead(now: number): void {
     if (!this.predicted) return;
-    this.headHistory.record(now, this.predicted.x, this.predicted.y);
+    this.headHistory.record(now, this.predicted.x, this.predicted.y, this.predicted.angle);
   }
 
   get isDead(): boolean {

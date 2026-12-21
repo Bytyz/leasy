@@ -50,6 +50,23 @@ function angleDelta(from: number, to: number): number {
 // high tick rate does not multiply trail memory/scan cost.
 const MIN_TRAIL_STEP = 1.2;
 const OFFSET_DECAY_RATE = 14;
+// Reconciliation bends only the newest part of the body: the head takes the
+// full correction and the trail a weight falling smoothly to zero over this
+// arc length behind it (at least, or 6 head radii). The error comes from
+// where the last turns happened (a few hundred ms of path); older body stays
+// where it was laid, as it does on the server. Shifting the whole snake slid
+// the entire body sideways on every correction and let the far body drift
+// away from the server's by the sum of all corrections.
+const CORRECTION_BLEND_MIN = 150;
+const CORRECTION_BLEND_RADII = 6;
+
+/** Weight of a correction at arc length `s` behind the head: 1 -> 0, C1-smooth. */
+export function correctionWeight(s: number, blendLength: number): number {
+  if (s <= 0) return 1;
+  if (s >= blendLength) return 0;
+  const u = s / blendLength;
+  return 1 - u * u * (3 - 2 * u);
+}
 
 function smoothBodyLength(current: number, target: number, dt: number): number {
   if (current <= 0) return target;
@@ -90,6 +107,11 @@ export class PredictedSnake {
   // snake glides to the corrected pose instead of jumping.
   private offX = 0;
   private offY = 0;
+  // Render-only arc-length offset: a correction that bends the neck changes
+  // the path length in front of the older body, and the body is sampled at
+  // fixed arc lengths from the head, so without this the whole tail would
+  // slide along its path at the moment of correction. Decays like offX/offY.
+  private offS = 0;
 
   constructor(cfg: PredictionConfig, x: number, y: number, angle: number, mass: number, skin: number, name: string) {
     this.cfg = cfg;
@@ -107,6 +129,7 @@ export class PredictedSnake {
     this.turnVel = 0;
     this.offX = 0;
     this.offY = 0;
+    this.offS = 0;
     this.trail = [];
     const spacing = this.spacing();
     const segments = this.targetSegments();
@@ -192,13 +215,15 @@ export class PredictedSnake {
       }
     }
 
-    if (this.offX !== 0 || this.offY !== 0) {
+    if (this.offX !== 0 || this.offY !== 0 || this.offS !== 0) {
       const decay = Math.exp(-dt * OFFSET_DECAY_RATE);
       this.offX *= decay;
       this.offY *= decay;
-      if (Math.abs(this.offX) + Math.abs(this.offY) < 0.01) {
+      this.offS *= decay;
+      if (Math.abs(this.offX) + Math.abs(this.offY) + Math.abs(this.offS) < 0.01) {
         this.offX = 0;
         this.offY = 0;
+        this.offS = 0;
       }
     }
   }
@@ -244,20 +269,66 @@ export class PredictedSnake {
     this.turnVel = 0;
     this.offX = 0;
     this.offY = 0;
+    this.offS = 0;
   }
 
-  /** Shifts the whole simulated snake (authoritative reconciliation snap). */
-  applyCorrection(dx: number, dy: number): void {
+  /** Arc length behind the head over which a correction fades out. */
+  correctionBlendLength(): number {
+    return Math.max(CORRECTION_BLEND_MIN, this.radius * CORRECTION_BLEND_RADII);
+  }
+
+  /**
+   * Authoritative reconciliation snap: moves the head by (dx, dy) and bends
+   * the newest part of the trail toward it (see correctionWeight). Returns
+   * how much longer the path from the head through the bent part became;
+   * pass it to addVisualOffset so the older body does not visibly slide.
+   */
+  applyCorrection(dx: number, dy: number): number {
+    const blend = this.correctionBlendLength();
+    // Walk from the head back along the trail using the pre-correction
+    // positions, tracking how the moved segments change the trail length.
+    let prevOldX = this.x;
+    let prevOldY = this.y;
+    let prevNewX = this.x + dx;
+    let prevNewY = this.y + dy;
+    let s = 0;
+    let lenDelta = 0;
+    let arcDelta = 0;
+    for (let i = this.trail.length - 1; i >= 0; i--) {
+      const p = this.trail[i];
+      const oldX = p.x;
+      const oldY = p.y;
+      const seg = Math.hypot(oldX - prevOldX, oldY - prevOldY);
+      s += seg;
+      const w = correctionWeight(s, blend);
+      if (w > 0) {
+        p.x += dx * w;
+        p.y += dy * w;
+      }
+      const segDelta = Math.hypot(p.x - prevNewX, p.y - prevNewY) - seg;
+      arcDelta += segDelta;
+      // The head itself is not part of trailLen: only trail-to-trail
+      // segments (i < length - 1 links p to its newer neighbour) count.
+      if (i < this.trail.length - 1) lenDelta += segDelta;
+      if (w <= 0) break;
+      prevOldX = oldX;
+      prevOldY = oldY;
+      prevNewX = p.x;
+      prevNewY = p.y;
+    }
+    this.trailLen += lenDelta;
     this.x += dx;
     this.y += dy;
-    for (const p of this.trail) {
-      p.x += dx;
-      p.y += dy;
-    }
+    return arcDelta;
   }
 
-  /** Adds render-only correction that glides back to zero over ~0.1-0.2 s. */
-  addVisualOffset(dx: number, dy: number): void {
+  /**
+   * Adds render-only correction that glides back to zero over ~0.1-0.2 s.
+   * It is weighted along the body like applyCorrection, so applying both
+   * (with ds = the value applyCorrection returned) leaves the drawn snake
+   * where it was.
+   */
+  addVisualOffset(dx: number, dy: number, ds = 0): void {
     let ox = this.offX + dx;
     let oy = this.offY + dy;
     const len = Math.hypot(ox, oy);
@@ -268,6 +339,10 @@ export class PredictedSnake {
     }
     this.offX = ox;
     this.offY = oy;
+    // Keep the sampled arc length monotonic along the body: the weight's
+    // slope is at most 1.5 / blend, so |offS| < blend / 1.5 suffices.
+    const maxS = this.correctionBlendLength() * 0.5;
+    this.offS = Math.max(-maxS, Math.min(maxS, this.offS + ds));
   }
 
   /**
@@ -280,6 +355,9 @@ export class PredictedSnake {
     const spacing = this.spacing();
     const ox = this.offX;
     const oy = this.offY;
+    const os = this.offS;
+    const hasOffset = ox !== 0 || oy !== 0 || os !== 0;
+    const blend = this.correctionBlendLength();
     let len = writePoint(out, 0, this.x + ox, this.y + oy);
     if (this.trail.length === 0) {
       out.length = len;
@@ -311,10 +389,12 @@ export class PredictedSnake {
       }
       while (len < count) {
         const idx = len;
-        const target = idx === tailIndex ? this.bodyLen : idx * spacing;
+        const base = idx === tailIndex ? this.bodyLen : idx * spacing;
+        const w = hasOffset ? correctionWeight(base, blend) : 0;
+        const target = hasOffset ? base + os * (1 - w) : base;
         if (travelled + segLen < target) break;
         const t = (target - travelled) / segLen;
-        len = writePoint(out, len, prevX + (p.x - prevX) * t + ox, prevY + (p.y - prevY) * t + oy);
+        len = writePoint(out, len, prevX + (p.x - prevX) * t + ox * w, prevY + (p.y - prevY) * t + oy * w);
       }
       travelled += segLen;
       prevX = p.x;
@@ -322,8 +402,9 @@ export class PredictedSnake {
     }
     if (len < count) {
       const tail = this.trail[0];
-      const tx = tail.x + ox;
-      const ty = tail.y + oy;
+      const w = hasOffset ? correctionWeight(travelled, blend) : 0;
+      const tx = tail.x + ox * w;
+      const ty = tail.y + oy * w;
       const lastOut = out[len - 1];
       if (Math.hypot(tx - lastOut.x, ty - lastOut.y) > 1e-6) {
         len = writePoint(out, len, tx, ty);
