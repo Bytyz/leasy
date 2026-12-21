@@ -5,6 +5,7 @@
 профили, рекорды, звук, мобильное управление, метрики и нагрузочные тесты.
 
 > План и расчёты: [PLAN.md](PLAN.md). Формат сети: [protocol/PROTOCOL.md](protocol/PROTOCOL.md).
+> Требования к поведению (OpenSpec): [openspec/specs](openspec/specs), правила для агентов: [AGENTS.md](AGENTS.md).
 
 ## Что умеет игра
 
@@ -191,7 +192,7 @@
 - Мёртвый игрок без действий 2 минуты отключается (idle kick).
 - Дневной топ (сброс в 00:00 UTC и при рестарте сервера, в нём участвуют и
   боты) и персональный рекорд в меню/экране смерти.
-- 12 скинов, смена скина перед респавном, звук (WebAudio, без файлов):
+- 20 скинов, смена скина перед респавном, звук (WebAudio, без файлов):
   положительные бонусы (ускорение, разворот, невидимость, зум, магнит, торт)
   и отрицательные (замедление, какашка, анти-зум, инверсия управления)
   озвучиваются разными сигналами; у бомбы свой звук взрыва.
@@ -331,6 +332,23 @@ Go-сервер. После изменения протокола или общ�
 cd server && UPDATE_FIXTURES=1 go test ./internal/game -run 'Fixtures|SharedConstants'
 ```
 
+## Спецификации (OpenSpec)
+
+Текущее поведение игры описано по [OpenSpec](https://github.com/Fission-AI/OpenSpec)
+в `openspec/specs/<capability>/spec.md`. Новые изменения поведения оформляются
+через `openspec/changes/<name>/` (proposal, дельта-спецификации, tasks),
+применяются и архивируются; правила работы с ними и конвенции проекта — в
+[AGENTS.md](AGENTS.md). Язык артефактов — русский, структурные заголовки и
+ключевые слова `MUST`/`SHALL`/`WHEN`/`THEN` — английские.
+
+Проверка спецификаций (также выполняется в CI):
+
+```bash
+npx --yes @fission-ai/openspec@2.4.1 validate --all --strict --no-interactive
+```
+
+Workflow-навыки OpenSpec подключены в `.agents/skills/openspec-*`.
+
 ## Железо
 
 Рекомендуется на 1000 CCU:
@@ -379,7 +397,8 @@ systemd + Caddy, origin закрыт за Cloudflare) workflow
 клиента/Linux-бинарника в GitHub Actions (без дублирования отдельным CI на
 `main`) → загрузка релиза по SSH → переключение `/opt/leasy/current` → рестарт
 `leasy-game` → health-check → установка нового `Caddyfile` с валидацией →
-очистка кеша Cloudflare → публичный health-check (с автооткатом при ошибке).
+полная очистка кеша Cloudflare (`purge_everything`) → публичный health-check
+(с автооткатом при ошибке).
 
 - основной домен: `https://leasy.fun` и `https://www.leasy.fun` — NS
   делегированы Cloudflare (`eve` / `maciej.ns.cloudflare.com`), DNS и Universal
@@ -395,6 +414,7 @@ systemd + Caddy, origin закрыт за Cloudflare) workflow
 | Метод | Путь | Назначение |
 |---|---|---|
 | POST | `/api/join` | профиль + короткоживущий токен для WS |
+| POST | `/api/profile` | актуальная статистика профиля по `profileToken` |
 | GET | `/api/records` | топ-10 дневных рекордов (люди и боты) |
 | GET | `/api/health` | состояние арены и статистика |
 | GET | `/api/ping` | лёгкий ответ для замера пинга в меню (`no-store`) |

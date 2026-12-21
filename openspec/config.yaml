@@ -1,0 +1,43 @@
+schema: spec-driven
+
+context: |
+  Language: russian
+  All artifacts must be written in russian.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  Product language:
+  - In-game UI, error texts and protocol string messages stay in English.
+  - Requirements describe observable behavior, player experience and external contracts.
+  - Wire-level byte layouts stay in protocol/PROTOCOL.md; specs reference the protocol version and behavior, not field offsets.
+  - Put internal mechanisms (file structure, functions, libraries) in design.md or tasks.md unless they are part of the external contract.
+
+  Project constraints:
+  - Default arena capacity is 1000 players; the s2 super-bot server also keeps the 1000 limit.
+  - The network protocol version, shared constants and fixtures change together; update PROTOCOL.md and regenerate fixtures when observable wire behavior changes.
+  - Production is deployed by pushing main; do not push or deploy unless explicitly requested.
+
+rules:
+  proposal:
+    - State what is in scope and what is out of scope.
+    - Describe each behavior change with From/To/Reason/Impact.
+    - Mention compatibility impact for protocol version 21, clients and the production deploy.
+  specs:
+    - Every requirement MUST include at least one scenario with WHEN and THEN.
+    - Keep requirement names concise and unique within a spec.
+    - Prefer positive, testable statements; include concrete numbers only when they are part of the player-visible contract.
+    - Reference protocol/PROTOCOL.md instead of copying byte-level encoding details.
+  tasks:
+    - Include server and client tests affected by the change.
+    - Include updating protocol fixtures, README/PROTOCOL and OpenSpec validation when behavior or the protocol changes.
+  design:
+    - Record tick/snapshot timing, performance budget and protocol compatibility tradeoffs.
+    - Keep internal implementation details out of specs and put them here.
+
+operations:
+  apply:
+    guidance:
+      - Implement tasks in order and keep the delta specs in sync with what was built.
+      - Run server tests, client tests/build and `npx --yes @fission-ai/openspec@2.4.1 validate --all --strict --no-interactive`.
+  archive:
+    guidance:
+      - Validate the change and all specs before archiving, then summarize what changed for the player.
