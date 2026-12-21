@@ -5,8 +5,9 @@ import { ServerPopover } from './server-popover';
 import type { GameServer } from './servers';
 import { Toasts, type ToastKind } from './toasts';
 
-// All in-game HUD values refresh together once every second.
-const UI_VALUE_REFRESH_MS = 1000;
+// In-game HUD values are batched at 10 Hz, matching the snapshot rate, so
+// score/length changes appear promptly without extra network traffic.
+const UI_VALUE_REFRESH_MS = 100;
 // The very first values after entering a game can appear promptly.
 const UI_INITIAL_VALUE_WINDOW_MS = 600;
 // Must match the overlay-out/card-out CSS animations.
