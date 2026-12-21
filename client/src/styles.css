@@ -1343,10 +1343,31 @@ h1 span {
 .support-links {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 6px;
   margin-top: 14px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.support-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.support-link-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+.support-link-youtube .support-link-icon {
+  color: #ff4d5e;
+}
+
+.support-link-instagram .support-link-icon {
+  color: #ff6bc1;
 }
 
 .sound-toggle:hover {
