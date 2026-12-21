@@ -237,7 +237,7 @@ body {
   bottom: 18px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
 }
 
@@ -280,6 +280,7 @@ body {
 
 .hud-audio {
   display: flex;
+  flex-direction: column;
   gap: 6px;
 }
 
