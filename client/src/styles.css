@@ -1260,6 +1260,9 @@ h1 span {
 }
 
 .sound-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 7px 12px;
   border-radius: 999px;
   border: 1px solid rgba(134, 165, 215, 0.18);
@@ -1269,7 +1272,18 @@ h1 span {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.12em;
+  text-decoration: none;
   cursor: pointer;
+}
+
+.support-toggle {
+  color: var(--accent-2);
+  border-color: rgba(92, 226, 178, 0.32);
+}
+
+.support-toggle:hover {
+  color: #fff;
+  border-color: rgba(92, 226, 178, 0.55);
 }
 
 .sound-toggle:hover {
