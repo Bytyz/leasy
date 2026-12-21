@@ -110,7 +110,7 @@ body {
 .score-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
 }
 
