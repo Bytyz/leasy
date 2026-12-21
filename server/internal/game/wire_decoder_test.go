@@ -107,7 +107,9 @@ type decodedSnake struct {
 	bodyLen  float64
 	angle    float64
 	head     Vec2
-	pts      []Vec2 // rebuilt spine after the head (remote only)
+	turnVel  float64 // self only (v22)
+	speed    float64 // self only (v22)
+	pts      []Vec2  // rebuilt spine after the head (remote only)
 	points   int
 }
 
@@ -548,6 +550,8 @@ func (d *wireDecoder) decodeSnake(r *protocol.Reader) (decodedSnake, error) {
 		}
 		radius := d.quantRadius()
 		s.head = Vec2{protocol.Dequantize(st.hx, radius), protocol.Dequantize(st.hy, radius)}
+		s.turnVel = float64(int16(r.U16())) / protocol.SelfTurnVelScale
+		s.speed = float64(r.U16()) / protocol.SelfSpeedScale
 		return s, nil
 	}
 	b := &st.body

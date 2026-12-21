@@ -36,6 +36,8 @@ type fixtureSnake struct {
 	Score     uint32         `json:"score,omitempty"`
 	Angle     float64        `json:"angle"`
 	Head      fixturePoint   `json:"head"`
+	TurnVel   float64        `json:"turnVel,omitempty"`
+	Speed     float64        `json:"speed,omitempty"`
 	Points    []fixturePoint `json:"points"`
 }
 
@@ -143,6 +145,8 @@ func fixtureSnakeOf(s decodedSnake) fixtureSnake {
 		Score:     s.score,
 		Angle:     round6(s.angle),
 		Head:      fixturePoint{round6(s.head.X), round6(s.head.Y)},
+		TurnVel:   round6(s.turnVel),
+		Speed:     round6(s.speed),
 		Points:    []fixturePoint{},
 	}
 	if s.hasEmote {

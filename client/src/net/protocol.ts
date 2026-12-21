@@ -14,7 +14,11 @@ import { ORB_SPEED_MAX, snakeRadius } from './constants.ts';
 export { ORB_SPEED_MAX };
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 21;
+export const PROTOCOL_VERSION = 22;
+
+/** Wire scales of the self record's turn velocity and speed (v22). */
+const SELF_TURN_VEL_SCALE = 4096;
+const SELF_SPEED_SCALE = 32;
 
 // Mouth table flags (protocol.MouthGoneLeftView / MouthEnteredView).
 const MOUTH_GONE_LEFT_VIEW = 1;
@@ -168,6 +172,9 @@ export interface SnakeState {
   bodyLen: number;
   head: Point;
   angle: number;
+  /** Self only: turn velocity (rad/s) and speed (units/s) at the tick. */
+  turnVel: number;
+  speed: number;
   name: string;
   /** Active reaction id (0..9 for keys 1..9,0), or null. */
   emote: number | null;
@@ -1101,6 +1108,8 @@ export class ServerDecoder {
     const seed = !self && (flags & FlagSeed) !== 0;
     let head: Point = { x: 0, y: 0 };
     let points: Point[] = [];
+    let turnVel = 0;
+    let speed = 0;
     if (self) {
       if (absolute) {
         st.hx = r.u16();
@@ -1110,6 +1119,9 @@ export class ServerDecoder {
         st.hy = (st.hy + r.svarint()) & 0xffff;
       }
       head = { x: dequantize(st.hx, this.radius), y: dequantize(st.hy, this.radius) };
+      const tv = r.u16();
+      turnVel = (tv >= 0x8000 ? tv - 0x10000 : tv) / SELF_TURN_VEL_SCALE;
+      speed = r.u16() / SELF_SPEED_SCALE;
     } else {
       const b = st.body;
       if (seed) {
@@ -1167,6 +1179,8 @@ export class ServerDecoder {
       bodyLen: st.bodyLen,
       head,
       angle,
+      turnVel,
+      speed,
       name: identity?.name ?? '',
       emote,
       points,
@@ -1201,12 +1215,16 @@ export function quantizeInputAngle(angle: number): number {
   return Math.round((a / twoPi) * 65536) & 0xffff;
 }
 
-export function encodeInput(seq: number, angle: number, boost: boolean): Uint8Array {
+/**
+ * Input for server tick `tick` (protocol v22): the tick at which the client's
+ * prediction applied it. `angleQ` is already quantized (quantizeInputAngle).
+ */
+export function encodeInput(tick: number, angleQ: number, boost: boolean): Uint8Array {
   const buf = new ArrayBuffer(8);
   const view = new DataView(buf);
   view.setUint8(0, Msg.Input);
-  view.setUint32(1, seq >>> 0, true);
-  view.setUint16(5, quantizeInputAngle(angle), true);
+  view.setUint32(1, tick >>> 0, true);
+  view.setUint16(5, angleQ & 0xffff, true);
   view.setUint8(7, boost ? 1 : 0);
   return new Uint8Array(buf);
 }

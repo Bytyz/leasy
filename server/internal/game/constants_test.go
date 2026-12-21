@@ -51,6 +51,74 @@ type sharedConstants struct {
 	OrbDurations map[string]float64 `json:"orbDurations"`
 	OrbTypes     map[string]int     `json:"orbTypes"`
 	DeathCauses  map[string]int     `json:"deathCauses"`
+	// PlayerMotion is a human snake's head driven by the real moveSnake:
+	// the client's tick predictor must reproduce it (protocol v22 replays
+	// unacknowledged ticks with it).
+	PlayerMotion sharedMotion `json:"playerMotion"`
+}
+
+type sharedMotionState struct {
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Angle   float64 `json:"angle"`
+	TurnVel float64 `json:"turnVel"`
+	Speed   float64 `json:"speed"`
+}
+
+type sharedMotionTick struct {
+	Steer       float64           `json:"steer"`
+	Boosting    bool              `json:"boosting,omitempty"`
+	Slowed      bool              `json:"slowed,omitempty"`
+	SpeedFactor float64           `json:"speedFactor"`
+	After       sharedMotionState `json:"after"`
+}
+
+type sharedMotion struct {
+	TickRate   int                `json:"tickRate"`
+	BaseSpeed  float64            `json:"baseSpeed"`
+	BoostSpeed float64            `json:"boostSpeed"`
+	TurnRate   float64            `json:"turnRate"`
+	Start      sharedMotionState  `json:"start"`
+	Ticks      []sharedMotionTick `json:"ticks"`
+}
+
+// buildPlayerMotion steps one human snake through sharp turns, boost, the
+// RMB slow and a speed bonus with the server's own moveSnake.
+func buildPlayerMotion() sharedMotion {
+	cfg := DefaultConfig()
+	a := NewArena(cfg, nil)
+	s := a.newSnake(1, "m", 0, false, Vec2{X: 100, Y: -50}, 0.3, 200)
+	dt := 1.0 / float64(cfg.TickRate)
+	state := func() sharedMotionState {
+		return sharedMotionState{s.Head.X, s.Head.Y, s.Angle, s.TurnVel, s.Speed}
+	}
+	m := sharedMotion{
+		TickRate: cfg.TickRate, BaseSpeed: cfg.BaseSpeed, BoostSpeed: cfg.BoostSpeed, TurnRate: cfg.TurnRate,
+		Start: state(),
+	}
+	a.tick = 1000
+	s.StopUntil = 1075 // slowed through tick 1075
+	s.SpeedBonusUntil, s.SpeedBonusKind = 1100, orbSpeedBonusKindUp
+	for i := 0; i < 120; i++ {
+		a.tick++
+		steer := 0.3
+		switch {
+		case i >= 10 && i < 30:
+			steer = 3.0 // sharp turn
+		case i >= 30 && i < 50:
+			steer = 5.5 // and back across zero
+		case i >= 50:
+			steer = 0.3 + float64(i%17)*0.4
+		}
+		s.TargetAngle = steer
+		s.Boost = i >= 20 && i < 60 || i >= 95
+		a.moveSnake(s, dt)
+		m.Ticks = append(m.Ticks, sharedMotionTick{
+			Steer: steer, Boosting: s.Boosting, Slowed: a.snakeSlowed(s),
+			SpeedFactor: a.snakeSpeedFactor(s), After: state(),
+		})
+	}
+	return m
 }
 
 func buildSharedConstants() sharedConstants {
@@ -94,6 +162,7 @@ func buildSharedConstants() sharedConstants {
 			"mouth":         int(protocol.DeathCauseMouth),
 		},
 	}
+	c.PlayerMotion = buildPlayerMotion()
 	for _, m := range []float64{-5, 0, 10, 30, 250, 1000, 5000, 40000} {
 		c.SnakeRadius = append(c.SnakeRadius, sharedSample{m, round6(radiusForMass(cfg, m))})
 	}

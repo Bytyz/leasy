@@ -39,7 +39,15 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 21
+const ProtocolVersion = 22
+
+// Own-snake motion state in the snapshot's self record (v22): the client
+// replays its unacknowledged ticks from it. Turn velocity is an int16 in
+// rad/s × SelfTurnVelScale, speed a uint16 in units/s × SelfSpeedScale.
+const (
+	SelfTurnVelScale = 4096
+	SelfSpeedScale   = 32
+)
 
 // Mouth table flags (snapshot mouth section).
 const (

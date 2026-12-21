@@ -1,10 +1,18 @@
-// Reconciliation of the locally predicted snake: a correction bends only the
-// newest part of the body, is invisible at the moment it is applied, and the
-// head history keeps the heading for angle corrections.
+// Reconciliation of the locally predicted snake: the tick predictor steps
+// exactly like the server and replays unacknowledged ticks; a correction
+// bends only the newest part of the body and is invisible when applied.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PredictedSnake, correctionWeight, type PredictionConfig } from '../src/game/predicted.ts';
-import { HeadHistory } from '../src/game/head-history.ts';
+import { readFileSync } from 'node:fs';
+import {
+  interpolateTicks,
+  stepTick,
+  TICK_HISTORY,
+  TickPredictor,
+  type TickEnv,
+  type TickState,
+} from '../src/game/tick-predictor.ts';
 
 const cfg: PredictionConfig = {
   baseSpeed: 180,
@@ -85,14 +93,112 @@ test('a correction with its visual offset leaves the drawn snake unchanged', () 
   assert.ok(Math.abs(snake.renderX - before[0].x) < 1e-9 && Math.abs(snake.renderY - before[0].y) < 1e-9);
 });
 
-test('head history interpolates and rotates the heading', () => {
-  const h = new HeadHistory();
-  h.reset(0, 0, 0, 0.2);
-  h.record(100, 10, 0, 0.6);
-  let s = h.sampleAt(50)!;
-  assert.ok(Math.abs(s.x - 5) < 1e-12 && Math.abs(s.angle - 0.4) < 1e-12);
-  h.rotate(0.1);
-  h.offset(1, 2);
-  s = h.sampleAt(100)!;
-  assert.ok(Math.abs(s.angle - 0.7) < 1e-12 && s.x === 11 && s.y === 2);
+interface MotionFixture {
+  tickRate: number;
+  baseSpeed: number;
+  boostSpeed: number;
+  turnRate: number;
+  start: TickState;
+  ticks: { steer: number; boosting?: boolean; slowed?: boolean; speedFactor: number; after: TickState }[];
+}
+
+const motion = (
+  JSON.parse(readFileSync(new URL('../../protocol/fixtures/constants.json', import.meta.url), 'utf8')) as {
+    playerMotion: MotionFixture;
+  }
+).playerMotion;
+const motionCfg = { baseSpeed: motion.baseSpeed, boostSpeed: motion.boostSpeed, turnRate: motion.turnRate };
+const DT = 1 / motion.tickRate;
+
+test('tick step reproduces the server moveSnake exactly', () => {
+  let s: TickState = { ...motion.start };
+  for (const [i, t] of motion.ticks.entries()) {
+    s = stepTick(s, t.steer, !!t.boosting, !!t.slowed, t.speedFactor, motionCfg, DT, { ...s });
+    for (const k of ['x', 'y', 'angle', 'turnVel', 'speed'] as const) {
+      assert.ok(Math.abs(s[k] - t.after[k]) < 1e-9, `tick ${i} ${k}: ${s[k]} vs ${t.after[k]}`);
+    }
+  }
+});
+
+const env: TickEnv = { canBoost: () => true, slowed: () => false, speedFactor: () => 1 };
+const tol = { position: 0.44, angle: 1e-3, turnVel: 0.02, speed: 0.5 };
+
+/** Steers a zigzag with boost bursts: input of tick t. */
+function inputAt(t: number): { steer: number; boost: boolean } {
+  return { steer: Math.floor(t / 7) % 2 === 0 ? 0.4 : 2.6, boost: t % 23 < 9 };
+}
+
+test('replaying from the server state of a tagged-input server matches exactly', () => {
+  const start: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: motion.baseSpeed };
+  const client = new TickPredictor(motionCfg, DT);
+  client.reset(100, start);
+  // The server applies each input on the tick it was tagged with.
+  let server: TickState = { ...start };
+  const serverAt = new Map<number, TickState>();
+  for (let t = 101; t <= 160; t++) {
+    const input = inputAt(t);
+    client.commit(input.steer, input.boost, env);
+    server = stepTick(server, input.steer, input.boost, false, 1, motionCfg, DT, { ...server });
+    serverAt.set(t, server);
+  }
+  // Snapshots of older ticks reconcile without any correction.
+  for (const at of [150, 155, 160]) {
+    assert.equal(client.reconcile(at, serverAt.get(at)!, env, tol), 'ok');
+  }
+  // A server-side push (e.g. a collision) at tick 150 is replayed forward.
+  const pushed = { ...serverAt.get(150)!, x: serverAt.get(150)!.x + 6 };
+  assert.equal(client.reconcile(150, pushed, env, tol), 'corrected');
+  let expect: TickState = { ...pushed };
+  for (let t = 151; t <= 160; t++) {
+    const input = inputAt(t);
+    expect = stepTick(expect, input.steer, input.boost, false, 1, motionCfg, DT, { ...expect });
+  }
+  const own = client.state;
+  assert.ok(Math.hypot(own.x - expect.x, own.y - expect.y) < 1e-9);
+  assert.ok(Math.abs(own.angle - expect.angle) < 1e-12);
+  // The history was rewritten: the same snapshot again needs no correction.
+  assert.equal(client.reconcile(150, pushed, env, tol), 'ok');
+});
+
+test('replay honours ticks with a slow deadline and frozen ticks', () => {
+  const start: TickState = { x: 0, y: 0, angle: 1, turnVel: 0, speed: motion.baseSpeed };
+  const slowEnv: TickEnv = { canBoost: () => true, slowed: (t) => t < 110, speedFactor: () => 1 };
+  const client = new TickPredictor(motionCfg, DT);
+  client.reset(100, start);
+  for (let t = 101; t <= 120; t++) {
+    if (t === 112 || t === 113) client.commitFrozen(1, false);
+    else client.commit(1, false, env); // the slow is not known yet
+  }
+  let server: TickState = { ...start };
+  for (let t = 101; t <= 105; t++) server = stepTick(server, 1, false, true, 1, motionCfg, DT, { ...server });
+  assert.equal(client.reconcile(105, server, slowEnv, tol), 'corrected');
+  let expect = { ...server };
+  for (let t = 106; t <= 120; t++) {
+    if (t === 112 || t === 113) continue;
+    expect = stepTick(expect, 1, false, t < 110, 1, motionCfg, DT, { ...expect });
+  }
+  assert.ok(Math.hypot(client.state.x - expect.x, client.state.y - expect.y) < 1e-9);
+});
+
+test('reconcile asks for a reset outside the tick history', () => {
+  const client = new TickPredictor(motionCfg, DT);
+  const s: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: 180 };
+  assert.equal(client.reconcile(5, s, env, tol), 'reset');
+  client.reset(10, s);
+  for (let t = 0; t < TICK_HISTORY + 5; t++) client.commit(0, false, env);
+  assert.equal(client.reconcile(client.tick + 1, s, env, tol), 'reset');
+  assert.equal(client.reconcile(client.tick - TICK_HISTORY, s, env, tol), 'reset');
+  assert.notEqual(client.reconcile(client.tick - TICK_HISTORY + 1, s, env, tol), 'reset');
+});
+
+test('tick interpolation passes through both tick states', () => {
+  const a: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: 300 };
+  const b = stepTick(a, 2, true, false, 1, motionCfg, DT, { ...a });
+  const out = { x: 0, y: 0, angle: 0 };
+  interpolateTicks(a, b, 0, DT, out);
+  assert.deepEqual([out.x, out.y, out.angle], [a.x, a.y, a.angle]);
+  interpolateTicks(a, b, 1, DT, out);
+  assert.ok(Math.abs(out.x - b.x) < 1e-12 && Math.abs(out.y - b.y) < 1e-12 && Math.abs(out.angle - b.angle) < 1e-12);
+  interpolateTicks(a, b, 0.5, DT, out);
+  assert.ok(out.x > a.x && out.x < b.x);
 });

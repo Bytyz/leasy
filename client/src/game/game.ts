@@ -2,13 +2,12 @@
 // generated sync functions with non-eval equivalents so a strict CSP works).
 import 'pixi.js/unsafe-eval';
 import { Application, Container, Sprite, Text, Texture } from 'pixi.js';
-import type { LeaderboardEntry, OrbReverse, Point, Snapshot, Welcome } from '../net/protocol';
+import { quantizeInputAngle, type LeaderboardEntry, type OrbReverse, type Point, type Snapshot, type SnakeState, type Welcome } from '../net/protocol';
 import { ArenaBackdrop } from './arena-backdrop';
 import { skinAt } from './config';
 import { ControlInversion } from './control-inversion';
 import { FoodLayer } from './food-layer';
 import { FxLayer } from './fx-layer';
-import { HeadHistory } from './head-history';
 import { Minimap } from './minimap';
 import { MouthLayer, type MouthSoundKind } from './mouth-layer';
 import { OrbLayer } from './orb-layer';
@@ -18,6 +17,7 @@ import { PredictedSnake, predictionConfig, type PredictionConfig } from './predi
 import { isRemoteListed, RemoteSnake, shouldForgetRemote, SnapshotClock } from './remote';
 import { createEyeTexture, SnakeRibbon } from './ribbon';
 import { steerTargetForInput } from './steering';
+import { interpolateTicks, TickPredictor, type TickEnv, type TickState } from './tick-predictor';
 import { loadEmoteTextures, ORB_TEXTURE_SIZE } from './textures';
 import type { ViewRect } from './util';
 
@@ -39,6 +39,12 @@ export interface GameCallbacks {
    * the same way so the snake keeps its course.
    */
   onControlInvert(active: boolean): void;
+  /**
+   * Sends the steering input the prediction applied at server tick `tick`
+   * (angleQ quantized, see quantizeInputAngle); false when the socket is
+   * not open.
+   */
+  sendInput(tick: number, angleQ: number, boost: boolean): boolean;
 }
 
 interface EmoteView {
@@ -67,20 +73,38 @@ interface RemoteEntry {
 // path is extrapolated forward by up to 20 ms, which cuts the visible lag at
 // the remote's head without visible stepping.
 const INTERP_DELAY_MS = 90;
-// Local prediction runs on a fixed 240 Hz step accumulated from real frame
-// time, so slow frames do not slow the snake down and 60/120/144/240 Hz
-// displays all advance smoothly.
-const FIXED_STEP = 1 / 240;
-const MAX_FIXED_STEPS = 60;
-// Reconciliation ignores position differences within the u16 coordinate
-// quantization (about 0.6 units at the largest arena), which otherwise nudged
-// the snake on nearly every snapshot. Fraction of one quantization step:
-// the rounding error of a point is at most ~0.71 of a step.
-const RECONCILE_DEADBAND_STEPS = 0.75;
-// Heading corrections: ignore below this (the u16 wire angle is ~1e-4 rad);
-// a larger jump is not prediction drift (reverse, respawn) and is skipped.
+// Own snake prediction (protocol v22, see tick-predictor.ts): the snake is
+// stepped once per server tick with the server's own integrator, ahead of
+// the server by one round trip plus this margin, so that the input tagged
+// with a tick reaches the server before it simulates that tick. The margin
+// covers the server's tick processing, jitter and one render frame.
+const INPUT_LEAD_MARGIN_MS = 30;
+// Round trip assumed until the first pong: the first snapshot usually comes
+// before it, and too short a lead makes the first inputs late. Too long a
+// lead only queues them a little longer on the server.
+const INITIAL_RTT_GUESS_MS = 100;
+// The predicted tick clock follows its target by running slightly faster or
+// slower (at most this fraction), and jumps only when far behind.
+const SIM_WARP_GAIN = 0.15;
+const SIM_WARP_MAX = 0.1;
+const SIM_RESYNC_TICKS = 10;
+const SIM_MAX_COMMITS = 64;
+// Input is sent when the quantized angle moves at least this much (1/65536
+// turns, ~0.13°) or boost changes, and repeated at least this often.
+const INPUT_ANGLE_EPSILON = 24;
+const INPUT_HEARTBEAT_MS = 1000;
+// Reconciliation ignores differences within the wire precision of the
+// snapshot state: position within the u16 coordinate quantization (one step
+// is about 0.6 units at the largest arena; a rounded point is off by up to
+// ~0.71 of a step, and after a correction the predicted head carries one
+// such rounding too, so two of them: ~1.42 steps), the u16 heading and the
+// self record's turn velocity and speed units.
+const RECONCILE_DEADBAND_STEPS = 1.5;
 const RECONCILE_ANGLE_DEADBAND = 1e-3;
-const RECONCILE_ANGLE_MAX = 0.8;
+const RECONCILE_TURN_DEADBAND = 0.02;
+const RECONCILE_SPEED_DEADBAND = 0.5;
+// A correction larger than this is not drift: start the snake over.
+const RECONCILE_RESET_DISTANCE = 400;
 
 /** Point at fractional arc length t (0..1) along a head -> tail polyline. */
 function pointAlongPath(path: Point[], t: number): Point {
@@ -196,7 +220,6 @@ export class Game {
   private stopGateUntil = 0;
   /** Last reported stop state: 0 ready, +n stopped, -n cooldown (n = tenths + 1). */
   private lastStopState = NaN;
-  private speedBonusFactor = 1;
   private bonusKind: 'speed' | 'slow' | null = null;
   private bonusUntil = 0;
   // Last reported value of each bonus timer in tenths of a second (what the
@@ -219,10 +242,27 @@ export class Game {
   private ownInvertIcon!: Sprite;
   private emoteTextures: Texture[] = [];
   private eyeTexture: Texture | null = null;
-  private fixedAccumulator = 0;
   private tickMs = 1000 / 30;
   private readonly clock = new SnapshotClock();
-  private readonly headHistory = new HeadHistory();
+  private sim: TickPredictor | null = null;
+  /** Fractional predicted server tick; sim.tick is its integer part. */
+  private simTickF = 0;
+  // Last input sent (angleQ -1: none since the snake spawned).
+  private sentAngleQ = -1;
+  private sentBoost = false;
+  private sentAtMs = 0;
+  // Server tick deadlines (exclusive) of the RMB slow and the speed bonus,
+  // from the latest snapshot's timers: the replay applies them per tick.
+  private slowUntilTick = 0;
+  private bonusUntilTick = 0;
+  private bonusFactor = 1;
+  private readonly simEnv: TickEnv = {
+    canBoost: () => !!this.predicted && !!this.cfg && this.predicted.mass > this.cfg.minBoostMass,
+    slowed: (tick) => tick < this.slowUntilTick,
+    speedFactor: (tick) => (tick < this.bonusUntilTick ? this.bonusFactor : 1),
+  };
+  private readonly previewState: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: 0 };
+  private readonly simPoseOut = { x: 0, y: 0, angle: 0 };
   // Scratch buffer for the own body path, rewritten every frame.
   private readonly ownBody: Point[] = [];
   private roundTripMs = 0;
@@ -410,6 +450,7 @@ export class Game {
   reset(welcome: Welcome): void {
     this.welcome = welcome;
     this.cfg = predictionConfig(welcome);
+    this.sim = new TickPredictor(this.cfg, 1 / Math.max(1, welcome.tickRate));
     this.playerId = welcome.playerId;
     this.playRadius = welcome.playRadius;
     this.playRadiusTarget = welcome.playRadius;
@@ -422,7 +463,9 @@ export class Game {
     this.stopSnapshotAt = performance.now();
     this.stopGateUntil = 0;
     this.lastStopState = NaN;
-    this.speedBonusFactor = 1;
+    this.slowUntilTick = 0;
+    this.bonusUntilTick = 0;
+    this.bonusFactor = 1;
     this.bonusKind = null;
     this.bonusUntil = 0;
     this.lastBonusTenths.fill(-1);
@@ -438,8 +481,6 @@ export class Game {
     this.ownName.alpha = 1;
     this.clearBonusTimers();
     this.predicted = null;
-    this.fixedAccumulator = 0;
-    this.headHistory.clear();
     this.tickMs = 1000 / Math.max(1, welcome.tickRate);
     this.clock.reset();
     this.cameraInitialized = false;
@@ -554,7 +595,12 @@ export class Game {
       this.inversion.syncFromSnapshot(now, snapshot.invertRemaining, this.roundTripMs);
       this.magnetUntil =
         snapshot.magnetRemaining > 0 ? now + snapshot.magnetRemaining * 1000 : 0;
-      this.speedBonusFactor = selfSnap.speedUp ? 1.2 : selfSnap.speedDown ? 0.8 : 1;
+      // Tick deadlines for the replay: the timers count ticks left from the
+      // snapshot's tick, and each effect lasts while tick < its deadline.
+      const ticksLeft = (seconds: number): number => Math.round((Math.max(0, seconds) * 1000) / this.tickMs);
+      this.slowUntilTick = snapshot.tick + ticksLeft(snapshot.stopRemaining);
+      this.bonusFactor = selfSnap.speedUp ? 1.2 : selfSnap.speedDown ? 0.8 : 1;
+      this.bonusUntilTick = this.bonusFactor !== 1 ? snapshot.tick + ticksLeft(snapshot.bonusRemaining) : 0;
       const bonusKind: 'speed' | 'slow' | null = selfSnap.speedUp ? 'speed' : selfSnap.speedDown ? 'slow' : null;
       if (bonusKind !== this.bonusKind) {
         this.bonusKind = bonusKind;
@@ -585,7 +631,7 @@ export class Game {
           this.cameraInitialized = true;
         }
         this.ownName.text = selfSnap.name;
-        this.headHistory.reset(now, selfSnap.head.x, selfSnap.head.y, selfSnap.angle);
+        this.startPrediction(snapshot.tick, selfSnap, now);
       } else {
         if (selfSnap.mass > previousMass + 0.15) this.callbacks.onEat();
         this.predicted.mass = selfSnap.mass;
@@ -594,57 +640,7 @@ export class Game {
         if (this.ownName.text !== selfSnap.name) this.ownName.text = selfSnap.name;
         // While the reverse animation runs the server still holds the old
         // pose; skip positional reconciliation until the flip completes.
-        if (!this.reverseAnim) {
-          // Reconcile against the predicted pose from one round trip before
-          // the snapshot: the server state reflects input sent then. The
-          // snapshot's own time comes from its server tick through the
-          // jitter-filtered clock, not from its arrival: arrival jitter used
-          // to turn into corrections even on a straight line (up to ~5 units
-          // per snapshot at 30 ms jitter, ~9 when boosting).
-          const snapLocalMs = this.clock.localTimeOf(serverMs, now);
-          const ref = this.headHistory.sampleAt(snapLocalMs - this.roundTripMs) ?? {
-            x: this.predicted.x,
-            y: this.predicted.y,
-            angle: this.predicted.angle,
-          };
-          const dx = selfSnap.head.x - ref.x;
-          const dy = selfSnap.head.y - ref.y;
-          const err = Math.hypot(dx, dy);
-          const deadband = this.welcome
-            ? ((2 * this.welcome.arenaRadius) / 65535) * RECONCILE_DEADBAND_STEPS
-            : 0.05;
-          if (err <= 400) {
-            // Correct the heading too: position-only corrections let the
-            // predicted path diverge again after every turn, the main cause
-            // of the snake sliding when turning sharply (above all boosting).
-            let da = (selfSnap.angle - ref.angle) % (Math.PI * 2);
-            if (da > Math.PI) da -= Math.PI * 2;
-            else if (da < -Math.PI) da += Math.PI * 2;
-            const absDa = Math.abs(da);
-            if (absDa > RECONCILE_ANGLE_DEADBAND && absDa < RECONCILE_ANGLE_MAX) {
-              this.predicted.angle += da;
-              this.headHistory.rotate(da);
-            }
-          }
-          if (err > 400) {
-            this.predicted.reset(
-              selfSnap.head.x,
-              selfSnap.head.y,
-              selfSnap.angle,
-              selfSnap.mass,
-              selfSnap.skin,
-              selfSnap.name,
-            );
-            this.headHistory.reset(now, selfSnap.head.x, selfSnap.head.y, selfSnap.angle);
-          } else if (err > deadband) {
-            // Snap the simulation to the authoritative pose, but hide the jump
-            // behind an opposite render offset that decays smoothly each frame
-            // (both fade out along the neck: the older body stays put).
-            const ds = this.predicted.applyCorrection(dx, dy);
-            this.predicted.addVisualOffset(-dx, -dy, ds);
-            this.headHistory.offset(dx, dy);
-          }
-        }
+        if (!this.reverseAnim) this.reconcileOwn(snapshot.tick, selfSnap, now);
       }
       if (this.lastScore !== score) {
         this.lastScore = score;
@@ -677,7 +673,6 @@ export class Game {
           angle: reverse.angle,
         };
         this.controlAngle = this.steerForInput(reverse.angle);
-        this.fixedAccumulator = 0;
         this.reverseStopUntil = now + durationMs;
       }
       return;
@@ -732,7 +727,7 @@ export class Game {
     }
   }
 
-  private finishSelfReverse(now: number): void {
+  private finishSelfReverse(): void {
     const anim = this.reverseAnim;
     if (!anim) return;
     this.reverseAnim = null;
@@ -756,8 +751,12 @@ export class Game {
       // Follow the authoritative heading as the steering target; the tiny
       // local/server tangent difference is smoothed by normal prediction.
       this.controlAngle = this.steerForInput(anim.angle);
-      this.headHistory.reset(now, tail.x, tail.y, tailAngle);
-      this.fixedAccumulator = 0;
+      // The server restarts from the reversed pose at base speed with no
+      // turn velocity; restart the tick history the same way.
+      if (this.sim?.ready) {
+        this.sim.reset(this.sim.tick, { x: tail.x, y: tail.y, angle: tailAngle, turnVel: 0, speed: 0 });
+        this.simTickF = Math.min(this.simTickF, this.sim.tick + 0.999);
+      }
     }
   }
 
@@ -769,7 +768,7 @@ export class Game {
   markDead(): void {
     this.dead = true;
     this.predicted = null;
-    this.headHistory.clear();
+    this.sim?.clear();
     this.bonusKind = null;
     this.bonusUntil = 0;
     this.reverseStopUntil = 0;
@@ -786,7 +785,6 @@ export class Game {
       this.clearBonusTimers();
     }
     this.food.cancelEatRequests();
-    this.fixedAccumulator = 0;
     this.hideEmote(this.ownEmote);
     if (this.ownInvertIcon) this.ownInvertIcon.visible = false;
     this.ownView.hide();
@@ -798,7 +796,7 @@ export class Game {
     this.lastRank = -1;
     this.lastTotal = -1;
     this.predicted = null;
-    this.headHistory.clear();
+    this.sim?.clear();
     this.cameraInitialized = false;
     // A fresh snake has its slow ability ready.
     this.stopRemaining = 0;
@@ -808,7 +806,9 @@ export class Game {
     this.stopSnapshotAt = performance.now();
     this.stopGateUntil = 0;
     this.lastStopState = NaN;
-    this.speedBonusFactor = 1;
+    this.slowUntilTick = 0;
+    this.bonusUntilTick = 0;
+    this.bonusFactor = 1;
     this.bonusKind = null;
     this.bonusUntil = 0;
     this.reverseStopUntil = 0;
@@ -823,7 +823,6 @@ export class Game {
     this.ownName.alpha = 1;
     this.clearBonusTimers();
     this.fx.clear();
-    this.fixedAccumulator = 0;
     this.zoom = this.targetZoomForMass(this.welcome?.startMass ?? 30);
     this.hideEmote(this.ownEmote);
     if (this.ownInvertIcon) this.ownInvertIcon.visible = false;
@@ -937,10 +936,152 @@ export class Game {
     this.roundTripMs = this.roundTripMs <= 0 ? clamped : this.roundTripMs + (clamped - this.roundTripMs) * 0.25;
   }
 
-  private recordHead(now: number): void {
-    if (!this.predicted) return;
-    this.headHistory.record(now, this.predicted.x, this.predicted.y, this.predicted.angle);
+  /** Predicted tick the snake should be at now (see INPUT_LEAD_MARGIN_MS). */
+  private simTargetTick(now: number): number {
+    const rtt = this.roundTripMs > 0 ? this.roundTripMs : INITIAL_RTT_GUESS_MS;
+    return (this.clock.serverTimeAt(now) + rtt + INPUT_LEAD_MARGIN_MS) / this.tickMs;
   }
+
+  /**
+   * The input applied at the next tick: the last one sent unless the control
+   * moved enough to be sent again. With send, the input is sent (tagged with
+   * tick) when it changed or the heartbeat is due.
+   */
+  private tickInput(tick: number, send: boolean): { angle: number; boost: boolean } {
+    const q = quantizeInputAngle(this.controlAngle);
+    let diff = Math.abs(q - this.sentAngleQ);
+    diff = Math.min(diff, 65536 - diff);
+    const changed = this.sentAngleQ < 0 || diff >= INPUT_ANGLE_EPSILON || this.controlBoost !== this.sentBoost;
+    let angleQ = changed ? q : this.sentAngleQ;
+    let boost = changed ? this.controlBoost : this.sentBoost;
+    if (send) {
+      const now = performance.now();
+      if (changed || now - this.sentAtMs >= INPUT_HEARTBEAT_MS) {
+        if (this.callbacks.sendInput(tick, angleQ, boost)) {
+          this.sentAngleQ = angleQ;
+          this.sentBoost = boost;
+          this.sentAtMs = now;
+        } else if (this.sentAngleQ >= 0) {
+          // Not sent: the server keeps applying the previous input.
+          angleQ = this.sentAngleQ;
+          boost = this.sentBoost;
+        }
+      }
+    }
+    return { angle: (angleQ / 65536) * Math.PI * 2, boost };
+  }
+
+  private commitTick(frozen: boolean): void {
+    const sim = this.sim;
+    if (!sim) return;
+    const input = this.tickInput(sim.tick + 1, true);
+    const steer = this.steerForInput(input.angle);
+    if (frozen) sim.commitFrozen(steer, input.boost);
+    else sim.commit(steer, input.boost, this.simEnv);
+  }
+
+  /** Head pose at the current fractional tick, between two tick states. */
+  private simPose(): { x: number; y: number; angle: number } {
+    const sim = this.sim!;
+    const input = this.tickInput(sim.tick + 1, false);
+    sim.preview(this.steerForInput(input.angle), input.boost, this.simEnv, this.previewState);
+    const f = Math.min(1, Math.max(0, this.simTickF - sim.tick));
+    interpolateTicks(sim.state, this.previewState, f, this.tickMs / 1000, this.simPoseOut);
+    return this.simPoseOut;
+  }
+
+  /** Commits ticks up to the predicted tick clock (frozen: hold the pose). */
+  private advanceSim(now: number, dt: number, frozen: boolean): void {
+    const sim = this.sim;
+    if (!sim || !sim.ready) return;
+    const target = this.simTargetTick(now);
+    const behind = target - this.simTickF;
+    if (behind > SIM_RESYNC_TICKS) {
+      this.simTickF = target;
+    } else {
+      const rate = 1 + Math.max(-SIM_WARP_MAX, Math.min(SIM_WARP_MAX, behind * SIM_WARP_GAIN));
+      this.simTickF += ((dt * 1000) / this.tickMs) * rate;
+    }
+    let commits = 0;
+    while (Math.floor(this.simTickF) > sim.tick && commits < SIM_MAX_COMMITS) {
+      this.commitTick(frozen);
+      commits++;
+    }
+    if (Math.floor(this.simTickF) > sim.tick) this.simTickF = sim.tick + 0.999;
+  }
+
+  /** Starts predicting from the server's state of a (re)spawned snake. */
+  private startPrediction(tick: number, self: SnakeState, now: number): void {
+    const sim = this.sim;
+    if (!sim || !this.predicted) return;
+    this.resetSim(tick, self, now, true);
+    const pose = this.simPose();
+    this.predicted.reset(pose.x, pose.y, pose.angle, self.mass, self.skin, self.name);
+  }
+
+  /**
+   * Restarts the tick history at the server state and catches up to now.
+   * Input sent now reaches the server only for the target tick, so the
+   * ticks before it are stepped with the input the server already has: for
+   * a new snake its spawn heading without boost (handleJoin/handleRespawn),
+   * otherwise the last input sent.
+   */
+  private resetSim(tick: number, self: SnakeState, now: number, spawn: boolean): void {
+    const sim = this.sim!;
+    sim.reset(tick, { x: self.head.x, y: self.head.y, angle: self.angle, turnVel: self.turnVel, speed: self.speed });
+    if (spawn) this.sentAngleQ = -1;
+    const heldSteer = spawn || this.sentAngleQ < 0 ? self.angle : this.steerForInput((this.sentAngleQ / 65536) * Math.PI * 2);
+    const heldBoost = !spawn && this.sentAngleQ >= 0 && this.sentBoost;
+    this.simTickF = Math.max(tick, this.simTargetTick(now));
+    const last = Math.floor(this.simTickF);
+    let commits = 0;
+    while (last > sim.tick && commits < SIM_MAX_COMMITS) {
+      if (sim.tick + 1 < last) sim.commit(heldSteer, heldBoost, this.simEnv);
+      else this.commitTick(false);
+      commits++;
+    }
+    this.simTickF = Math.min(this.simTickF, sim.tick + 0.999);
+  }
+
+  /**
+   * Replays the ticks after the snapshot from the server's state. When the
+   * result differs from the prediction the snake moves to it, behind a
+   * decaying render offset (bent along the neck only, see applyCorrection).
+   */
+  private reconcileOwn(tick: number, self: SnakeState, now: number): void {
+    const sim = this.sim;
+    const predicted = this.predicted;
+    if (!sim || !predicted || !this.welcome) return;
+    const before = { x: predicted.x, y: predicted.y, angle: predicted.angle };
+    const result = sim.reconcile(
+      tick,
+      { x: self.head.x, y: self.head.y, angle: self.angle, turnVel: self.turnVel, speed: self.speed },
+      this.simEnv,
+      {
+        position: ((2 * this.welcome.arenaRadius) / 65535) * RECONCILE_DEADBAND_STEPS,
+        angle: RECONCILE_ANGLE_DEADBAND,
+        turnVel: RECONCILE_TURN_DEADBAND,
+        speed: RECONCILE_SPEED_DEADBAND,
+      },
+    );
+    if (result === 'ok' || result === 'stale') return;
+    if (result === 'reset') this.resetSim(tick, self, now, false);
+    const after = this.simPose();
+    const dx = after.x - before.x;
+    const dy = after.y - before.y;
+    if (Math.hypot(dx, dy) > RECONCILE_RESET_DISTANCE) {
+      predicted.reset(after.x, after.y, after.angle, self.mass, self.skin, self.name);
+      return;
+    }
+    const ds = predicted.applyCorrection(dx, dy);
+    predicted.addVisualOffset(-dx, -dy, ds);
+    let da = (after.angle - before.angle) % (Math.PI * 2);
+    if (da > Math.PI) da -= Math.PI * 2;
+    else if (da < -Math.PI) da += Math.PI * 2;
+    predicted.angle = before.angle + da;
+    predicted.addAngleOffset(-da);
+  }
+
 
   get isDead(): boolean {
     return this.dead;
@@ -995,7 +1136,7 @@ export class Game {
         this.world.alpha = u * u * (3 - 2 * u);
       }
     }
-    if (this.reverseAnim && now >= this.reverseAnim.endMs) this.finishSelfReverse(now);
+    if (this.reverseAnim && now >= this.reverseAnim.endMs) this.finishSelfReverse();
     this.backdrop.updateSweep(now);
     this.updatePlayRadius(dt, now);
     this.clock.advance(dt * 1000);
@@ -1004,26 +1145,15 @@ export class Game {
     this.stopCooldownRemaining = Math.max(0, this.stopSnapshotCooldown - stopElapsed);
     this.emitStopState();
     this.reportBonusTimers(now);
-    const slowed = this.stopRemaining > 0;
     const reverseFrozen = now < this.reverseStopUntil;
     this.updateControlInversion(now);
-    if (this.predicted && !this.dead) {
+    if (this.predicted && !this.dead && this.sim?.ready) {
+      this.advanceSim(now, dt, reverseFrozen);
       if (!reverseFrozen) {
-        this.fixedAccumulator += dt;
-        let steps = 0;
-        while (this.fixedAccumulator >= FIXED_STEP && steps < MAX_FIXED_STEPS) {
-          this.predicted.update(FIXED_STEP, this.steerForInput(this.controlAngle), this.controlBoost, slowed, this.speedBonusFactor);
-          this.fixedAccumulator -= FIXED_STEP;
-          steps++;
-        }
-        if (steps >= MAX_FIXED_STEPS) this.fixedAccumulator = 0;
-      } else {
-        this.fixedAccumulator = 0;
+        const pose = this.simPose();
+        this.predicted.followHead(pose.x, pose.y, pose.angle, this.sim.state.speed, dt);
       }
-      this.recordHead(now);
       this.food.scan(now, this.predicted, now < this.magnetUntil);
-    } else {
-      this.fixedAccumulator = 0;
     }
 
     // Own snake body/head. During the reverse animation the head (eyes) slides
@@ -1034,7 +1164,7 @@ export class Game {
     if (this.predicted && !this.dead) {
       ownBody = this.predicted.sampleBody(this.ownBody);
       ownEye = ownBody[0];
-      ownEyeAngle = this.predicted.angle;
+      ownEyeAngle = this.predicted.renderAngle;
       if (this.reverseAnim) {
         const anim = this.reverseAnim;
         const span = Math.max(1, anim.endMs - anim.startMs);

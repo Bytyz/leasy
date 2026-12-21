@@ -182,17 +182,18 @@ func (a *Arena) indexSnake(s *Snake) {
 	s.bbMin, s.bbMax = lo, hi
 }
 
-// applyInputs copies each connected player's latest steering into the player.
+// applyInputs applies each player's newest input that is due this tick (see
+// InputSlot). Inputs that come due while the player is dead are discarded.
 func (a *Arena) applyInputs() {
 	for _, p := range a.players {
-		if p.Input == nil || !p.Alive || p.Conn == nil {
+		if p.Input == nil {
 			continue
 		}
-		seq, angle, boost := p.Input.Load()
-		if seq == 0 || seq <= p.LastSeq {
+		tag, angle, boost, ok := p.Input.Take(a.tick)
+		if !ok || !p.Alive || p.Conn == nil {
 			continue
 		}
-		p.LastSeq = seq
+		p.LastSeq = tag
 		p.InputAngle = angle
 		p.InputBoost = boost
 	}

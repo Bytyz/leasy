@@ -8,7 +8,6 @@ import {
   encodePing,
   encodeRespawn,
   encodeStop,
-  quantizeInputAngle,
   type Death,
   type Leaderboard,
   type OrbBoom,
@@ -59,21 +58,10 @@ export const OUTDATED_MESSAGE = 'Game updated, please reload the page';
 /** WebSocket close codes after which reconnecting cannot help. */
 const FATAL_CLOSE_CODES = new Set([1008 /* policy */, 1003 /* unsupported */]);
 
-// Input is sent when it changes, and at least this often as a heartbeat.
-const INPUT_CHECK_MS = 33;
-const INPUT_HEARTBEAT_MS = 1000;
-const ANGLE_EPSILON = 24; // in 1/65536 turns (~0.13°)
 
 export class GameClient {
   private ws: WebSocket | null = null;
   private callbacks: NetCallbacks;
-  private seq = 0;
-  private angle = 0;
-  private boost = false;
-  private sentAngleQ = -1;
-  private sentBoost = false;
-  private sentAt = 0;
-  private inputTimer: number | null = null;
   private pingTimer: number | null = null;
   private manualClose = false;
   private fatalMessage = '';
@@ -155,15 +143,17 @@ export class GameClient {
     });
   }
 
-  setInput(angle: number, boost: boolean): void {
-    this.angle = angle;
-    this.boost = boost;
+  /**
+   * Sends steering for server tick `tick` (the game's tick prediction
+   * decides when, see Game.tickInput); false when the socket is not open.
+   */
+  sendInput(tick: number, angleQ: number, boost: boolean): boolean {
+    return this.send(encodeInput(tick, angleQ, boost));
   }
 
   respawn(skin: number): void {
-    // The new snake must get the current steering right away, not at the
-    // next heartbeat: force the next input check to send.
-    this.sentAngleQ = -1;
+    // The game sends the current steering with its first predicted tick of
+    // the new snake.
     this.send(encodeRespawn(skin));
   }
 
@@ -241,37 +231,15 @@ export class GameClient {
     return message.type;
   }
 
-  /** Sends steering only when it changed, plus a slow heartbeat. */
-  private flushInput(): void {
-    const now = performance.now();
-    const q = quantizeInputAngle(this.angle);
-    let diff = Math.abs(q - this.sentAngleQ);
-    diff = Math.min(diff, 65536 - diff);
-    const changed = this.sentAngleQ < 0 || diff >= ANGLE_EPSILON || this.boost !== this.sentBoost;
-    if (!changed && now - this.sentAt < INPUT_HEARTBEAT_MS) return;
-    this.seq = (this.seq + 1) >>> 0;
-    if (this.send(encodeInput(this.seq, this.angle, this.boost))) {
-      this.sentAngleQ = q;
-      this.sentBoost = this.boost;
-      this.sentAt = now;
-    }
-  }
-
   private startTimers(): void {
     this.stopTimers();
-    this.sentAngleQ = -1;
     this.send(encodePing(performance.now()));
-    this.inputTimer = window.setInterval(() => this.flushInput(), INPUT_CHECK_MS);
     this.pingTimer = window.setInterval(() => {
       this.send(encodePing(performance.now()));
     }, 1000);
   }
 
   private stopTimers(): void {
-    if (this.inputTimer !== null) {
-      window.clearInterval(this.inputTimer);
-      this.inputTimer = null;
-    }
     if (this.pingTimer !== null) {
       window.clearInterval(this.pingTimer);
       this.pingTimer = null;

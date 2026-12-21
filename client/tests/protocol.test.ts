@@ -32,6 +32,8 @@ interface FixtureSnake {
   score?: number;
   angle: number;
   head: FixturePoint;
+  turnVel?: number;
+  speed?: number;
   points: FixturePoint[];
 }
 
@@ -189,6 +191,8 @@ test('client decoder matches server fixtures', () => {
           near(s.angle, e.angle, `${sat} angle`);
           near(s.head.x, e.head[0], `${sat} head.x`);
           near(s.head.y, e.head[1], `${sat} head.y`);
+          near(s.turnVel, e.turnVel ?? 0, `${sat} turnVel`);
+          near(s.speed, e.speed ?? 0, `${sat} speed`);
           assert.equal(s.points.length, e.points.length, `${sat} point count`);
           for (const [k, p] of s.points.entries()) {
             near(p.x, e.points[k][0], `${sat} point ${k}.x`);
@@ -360,7 +364,7 @@ test('a record on a slot that was never bound is a protocol error', () => {
 });
 
 test('input and hello frames have the server layout', () => {
-  const input = encodeInput(7, Math.PI, true);
+  const input = encodeInput(7, quantizeInputAngle(Math.PI), true);
   assert.equal(input.length, 8);
   const view = new DataView(input.buffer);
   assert.equal(view.getUint8(0), 0x01);

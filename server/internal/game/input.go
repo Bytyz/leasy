@@ -2,28 +2,88 @@ package game
 
 import (
 	"math"
-	"sync/atomic"
+	"sync"
 )
 
-// InputSlot holds the latest steering input of one connection. The transport
-// goroutine overwrites it on every input message and the arena reads it once
-// per tick. Steering therefore never queues behind other events and can never
-// be dropped because an event queue is full: only the newest value matters.
-type InputSlot struct{ v atomic.Uint64 }
+// Input scheduling (protocol v22). Each input message carries the server
+// tick it is meant for: the client predicts its own snake ahead of the
+// server and tags every input with the tick at which its prediction applied
+// it. The transport goroutine queues inputs here and the arena takes, once
+// per tick, the newest input that is due, so server and client step the
+// snake with the same input on the same tick and the client's replay of its
+// unacknowledged ticks lands exactly on the server's state.
+const (
+	inputQueueSize = 32
+	// maxInputLead bounds how far ahead of the current tick an input may be
+	// scheduled: one tagged further ahead is applied at once. A client can
+	// therefore only delay its own steering a little, never hold it back.
+	maxInputLead = 45 // 1.5 s at 30 Hz
+)
 
-// Store records input seq with a quantized angle (0..65535 = 0..2π).
-func (s *InputSlot) Store(seq uint32, angleQ uint16, boost bool) {
-	b := uint64(0)
-	if boost {
-		b = 1
-	}
-	s.v.Store(uint64(seq)<<32 | uint64(angleQ)<<16 | b)
+type inputEntry struct {
+	tag    uint32
+	angleQ uint16
+	boost  bool
 }
 
-// Load returns the latest input. seq 0 means nothing was received yet.
-func (s *InputSlot) Load() (seq uint32, angle float64, boost bool) {
-	v := s.v.Load()
-	return uint32(v >> 32), float64(uint16(v>>16)) / 65536 * 2 * math.Pi, v&1 != 0
+// InputSlot is one connection's queue of scheduled steering inputs. Tags
+// only grow: a reordered or stale input is dropped, and an input with the
+// newest tag replaces the queued one (a heartbeat repeats the last input).
+// An input tagged at or before the current tick (late, or from a client that
+// does not know the tick yet) is applied on the next tick.
+type InputSlot struct {
+	mu   sync.Mutex
+	q    [inputQueueSize]inputEntry
+	head int
+	n    int
+	last uint32
+}
+
+// Store queues an input for tick tag with a quantized angle (0..65535 =
+// 0..2π). Tag 0 is ignored. When the queue is full the oldest input is
+// dropped: a newer one supersedes it anyway.
+func (s *InputSlot) Store(tag uint32, angleQ uint16, boost bool) {
+	if tag == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if tag < s.last {
+		return
+	}
+	e := inputEntry{tag: tag, angleQ: angleQ, boost: boost}
+	if s.n > 0 && tag == s.last {
+		s.q[(s.head+s.n-1)%inputQueueSize] = e
+		return
+	}
+	if s.n == inputQueueSize {
+		s.head = (s.head + 1) % inputQueueSize
+		s.n--
+	}
+	s.q[(s.head+s.n)%inputQueueSize] = e
+	s.n++
+	s.last = tag
+}
+
+// Take removes every input due at tick and returns the newest of them; ok is
+// false when none is due.
+func (s *InputSlot) Take(tick uint64) (tag uint32, angle float64, boost bool, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var e inputEntry
+	for s.n > 0 {
+		next := s.q[s.head]
+		if t := uint64(next.tag); t > tick && t <= tick+maxInputLead {
+			break
+		}
+		e, ok = next, true
+		s.head = (s.head + 1) % inputQueueSize
+		s.n--
+	}
+	if !ok {
+		return 0, 0, false, false
+	}
+	return e.tag, float64(e.angleQ) / 65536 * 2 * math.Pi, e.boost, true
 }
 
 // QuantizeInputAngle maps radians to the input wire format.

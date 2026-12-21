@@ -366,6 +366,7 @@ func TestCloseFromArenaNeverBlocks(t *testing.T) {
 func TestInputSlotAppliesLatestOnly(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	p := joinPlayer(a, 1, 0, &fakeConn{})
+	a.tick = 10
 	p.Input.Store(5, QuantizeInputAngle(1.0), true)
 	a.applyInputs()
 	if math.Abs(p.InputAngle-1.0) > 1e-3 || !p.InputBoost || p.LastSeq != 5 {
@@ -375,6 +376,44 @@ func TestInputSlotAppliesLatestOnly(t *testing.T) {
 	a.applyInputs()
 	if math.Abs(p.InputAngle-1.0) > 1e-3 {
 		t.Fatal("stale input applied")
+	}
+}
+
+// Inputs are applied on the tick they are tagged with: the client's
+// prediction stepped them on exactly that tick.
+func TestInputSlotAppliesOnTaggedTick(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	p := joinPlayer(a, 1, 0, &fakeConn{})
+	a.tick = 100
+	p.Input.Store(101, QuantizeInputAngle(1.0), false)
+	p.Input.Store(103, QuantizeInputAngle(2.0), true)
+	p.Input.Store(103, QuantizeInputAngle(2.5), true)  // same tick: replaces
+	p.Input.Store(102, QuantizeInputAngle(3.0), false) // reordered: dropped
+	want := []struct {
+		tick  uint64
+		angle float64
+		seq   uint32
+	}{{100, 0, 0}, {101, 1.0, 101}, {102, 1.0, 101}, {103, 2.5, 103}}
+	p.InputAngle = 0
+	for _, w := range want {
+		a.tick = w.tick
+		a.applyInputs()
+		if math.Abs(p.InputAngle-w.angle) > 1e-3 || p.LastSeq != w.seq {
+			t.Fatalf("tick %d: angle %.3f seq %d, want %.3f %d", w.tick, p.InputAngle, p.LastSeq, w.angle, w.seq)
+		}
+	}
+	// Late input applies at once; one scheduled beyond the lead limit too.
+	p.Input.Store(104, QuantizeInputAngle(0.5), false)
+	a.tick = 110
+	a.applyInputs()
+	if math.Abs(p.InputAngle-0.5) > 1e-3 {
+		t.Fatal("late input not applied")
+	}
+	p.Input.Store(uint32(a.tick+maxInputLead+2), QuantizeInputAngle(0.7), false)
+	a.tick++
+	a.applyInputs()
+	if math.Abs(p.InputAngle-0.7) > 1e-3 {
+		t.Fatal("input scheduled beyond the lead limit was held back")
 	}
 }
 
@@ -731,5 +770,28 @@ func TestDeathMessageGivesUpAfterTimeout(t *testing.T) {
 	}
 	if !conn.closed {
 		t.Fatal("stuck connection not closed after the retry window")
+	}
+}
+
+// Through the full tick pipeline, a client that schedules its inputs a few
+// ticks ahead gets every input applied on exactly its tagged tick, so the
+// snake's steering target follows the client's schedule tick by tick.
+func TestScheduledInputsDriveTheirTicks(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	p := joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	const lead = 4
+	inputAt := func(tick uint64) float64 { return float64(tick%13) * 0.45 }
+	for k := uint64(1); k <= lead; k++ {
+		p.Input.Store(uint32(a.tick+k), QuantizeInputAngle(inputAt(a.tick+k)), false)
+	}
+	for i := 0; i < 60 && a.snakes[1] == s; i++ {
+		// Like the client: one new input per tick, for the tick lead ahead.
+		p.Input.Store(uint32(a.tick+1+lead), QuantizeInputAngle(inputAt(a.tick+1+lead)), false)
+		a.step()
+		want := float64(QuantizeInputAngle(inputAt(a.tick))) / 65536 * 2 * math.Pi
+		if math.Abs(angleDelta(s.TargetAngle, want)) > 1e-9 || p.LastSeq != uint32(a.tick) {
+			t.Fatalf("tick %d: target %.4f want %.4f (ack %d)", a.tick, s.TargetAngle, want, p.LastSeq)
+		}
 	}
 }
