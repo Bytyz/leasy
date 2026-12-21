@@ -51,7 +51,7 @@ const (
 	orbCakeMaxGainLength  = 1000.0 // HUD length (mass * 10)
 	orbPoopMaxLossLength  = 1000.0 // HUD length (mass * 10)
 	orbPoopMinMass        = 20.0
-	orbBombArmSeconds     = 3.0
+	orbSpawnArmSeconds    = 5.0
 	orbSpeedBonusKindUp   = 1
 	orbSpeedBonusKindDown = 2
 	bombDeathReason       = "Boom-shakalaka!"
@@ -63,7 +63,7 @@ type Orb struct {
 	Vel   Vec2
 	Type  uint8
 	Alive bool
-	// ArmTick is when a bomb starts exploding on contact; 0 means armed.
+	// ArmTick is when the orb becomes active (collectible or explosive); 0 means armed.
 	ArmTick uint64
 
 	Speed       float64
@@ -74,7 +74,7 @@ type Orb struct {
 }
 
 func (o *Orb) armedAt(tick uint64) bool {
-	return o.Type != OrbTypeBomb || tick >= o.ArmTick
+	return tick >= o.ArmTick
 }
 
 // orbRadiusForType is the pickup radius of an orb; all types share one size.
@@ -152,10 +152,7 @@ func (a *Arena) spawnOrb() {
 	ang := a.rng.Float64() * 2 * math.Pi
 	speed := orbSpeedMin + a.rng.Float64()*(orbSpeedMax-orbSpeedMin)
 	typ := a.nextOrbType()
-	var armTick uint64
-	if typ == OrbTypeBomb {
-		armTick = a.tick + uint64(math.Round(orbBombArmSeconds*float64(a.cfg.TickRate)))
-	}
+	armTick := a.tick + uint64(math.Round(orbSpawnArmSeconds*float64(a.cfg.TickRate)))
 	o := &Orb{
 		ID:      a.nextOrbID,
 		Pos:     pos,

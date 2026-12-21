@@ -136,7 +136,7 @@ export class OrbLayer {
         if (visual.type !== orb.type && texture) {
           visual.type = orb.type;
           visual.sprite.texture = texture;
-          visual.armRemainingMs = orb.type === OrbType.bomb ? orb.armRemaining * 1000 : 0;
+          visual.armRemainingMs = orb.armRemaining * 1000;
           if (orb.type === OrbType.bomb && visual.glow) {
             visual.glow.destroy();
             visual.glow = null;
@@ -191,7 +191,7 @@ export class OrbLayer {
       visual.x = x;
       visual.y = y;
       const isBomb = visual.type === OrbType.bomb;
-      const arming = isBomb && visual.armRemainingMs > 0;
+      const arming = visual.armRemainingMs > 0;
       if (arming) visual.armRemainingMs = Math.max(0, visual.armRemainingMs - dt * 1000);
       // Bomb: sharp red blink so the emoji itself stands out while flying.
       const wave = isBomb && !arming ? 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.3 + visual.phase) : 0;
@@ -219,16 +219,18 @@ export class OrbLayer {
           visual.sprite.tint = (255 << 16) | (gb << 8) | gb;
         }
       } else {
-        visual.sprite.alpha = 1;
         if (visual.sprite.tint !== 0xffffff) visual.sprite.tint = 0xffffff;
+        const blink = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.8 + visual.phase);
+        visual.sprite.alpha = arming ? 0.25 + 0.75 * blink : 1;
         if (visual.glow) {
           // Speed/slow: lamp-like brightness flicker on a fixed soft halo,
-          // without changing its size or showing an emoji silhouette.
+          // without changing its size or showing an emoji silhouette. During
+          // arming the halo fades with the transparent blink too.
           const gw = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.4 + visual.phase);
           const gp = Math.pow(gw, 1.6);
           visual.glow.position.set(x, y);
           visual.glow.scale.set(ORB_SCALE);
-          visual.glow.alpha = 0.16 + 0.84 * gp;
+          visual.glow.alpha = (0.16 + 0.84 * gp) * (arming ? blink : 1);
         }
       }
     }

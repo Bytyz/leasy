@@ -149,7 +149,7 @@ func TestBombDoesNotExplodeUntilArmDelayEnds(t *testing.T) {
 	a.segGrid.reset()
 	a.indexSnake(s)
 
-	armTicks := uint64(math.Round(orbBombArmSeconds * float64(cfg.TickRate)))
+	armTicks := uint64(math.Round(orbSpawnArmSeconds * float64(cfg.TickRate)))
 	a.orbs = []*Orb{{
 		ID: 1, Pos: s.Head, Type: OrbTypeBomb, Alive: true,
 		ArmTick: a.tick + armTicks,
@@ -169,22 +169,53 @@ func TestBombDoesNotExplodeUntilArmDelayEnds(t *testing.T) {
 		t.Fatalf("bomb did not explode after arming: alive=%v deaths=%v victims=%v", a.orbs[0].Alive, a.deaths, a.bombVictims)
 	}
 
-	// Freshly spawned bombs must get the arm delay.
+	// Every freshly spawned orb type gets the same 5-second arm delay.
 	b := NewArena(cfg, nil)
 	b.tick = 50
 	for i := 0; i < orbTypeCount; i++ {
 		b.spawnOrb()
 	}
-	for _, o := range b.orbs {
-		if o.Type != OrbTypeBomb {
-			continue
-		}
-		if o.ArmTick != b.tick+armTicks {
-			t.Fatalf("spawned bomb ArmTick = %d, want %d", o.ArmTick, b.tick+armTicks)
-		}
-		return
+	if len(b.orbs) != orbTypeCount {
+		t.Fatalf("spawned orbs = %d, want %d", len(b.orbs), orbTypeCount)
 	}
-	t.Fatal("no bomb spawned in a balanced orb batch")
+	for _, o := range b.orbs {
+		if o.ArmTick != b.tick+armTicks {
+			t.Fatalf("spawned orb type %d ArmTick = %d, want %d", o.Type, o.ArmTick, b.tick+armTicks)
+		}
+	}
+}
+
+func TestBonusOrbIsNotCollectibleDuringArmDelay(t *testing.T) {
+	cfg := testConfig()
+	a := NewArena(cfg, nil)
+	joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	s.ProtectUntil = 0
+	s.Segments = []Vec2{s.Head}
+	a.tick = 100
+	armTicks := uint64(math.Round(orbSpawnArmSeconds * float64(cfg.TickRate)))
+	a.orbs = []*Orb{{
+		ID: 10, Pos: s.Head, Type: OrbTypeSpeed, Alive: true,
+		ArmTick: a.tick + armTicks,
+	}}
+	a.segGrid.reset()
+	a.rebuildOrder()
+	a.indexSnake(s)
+	clear(a.deaths)
+	a.detectOrbHits()
+	if !a.orbs[0].Alive || s.SpeedBonusKind != 0 {
+		t.Fatal("speed orb was collected during arm delay")
+	}
+	a.tick += armTicks - 1
+	a.detectOrbHits()
+	if !a.orbs[0].Alive || s.SpeedBonusKind != 0 {
+		t.Fatal("speed orb was collected one tick before arming ended")
+	}
+	a.tick++
+	a.detectOrbHits()
+	if a.orbs[0].Alive || s.SpeedBonusKind != orbSpeedBonusKindUp {
+		t.Fatal("speed orb was not collected after arm delay")
+	}
 }
 
 func TestOrbCollectsOnHeadTouchOnly(t *testing.T) {

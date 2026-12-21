@@ -1427,7 +1427,7 @@
   },
   {
     "kind": "snapshot",
-    "data": "giADAAECAszmAAA4AAAWiFcDBQEHAwUDpQcAAAAAAAABAE0Pgbh/AMgl/1cAAAA=",
+    "data": "giADAAECAszmAAA4AAAWiFcDBQEHAwUDpQcAAAAAAAABAE0Pgbh/AMgl/5MBAAAA",
     "tick": 15,
     "rank": 2,
     "total": 2,
@@ -1644,7 +1644,7 @@
         "y": 32696,
         "vx": 179.997524,
         "vy": 240.001857,
-        "armRemaining": 2.9
+        "armRemaining": 4.9
       }
     ],
     "orbTotal": 1,
@@ -1869,7 +1869,7 @@
         "y": 32696,
         "vx": -90.060064,
         "vy": 60.033856,
-        "armRemaining": 2.9
+        "armRemaining": 4.9
       }
     ],
     "orbTotal": 1,

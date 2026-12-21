@@ -297,7 +297,7 @@ func buildFixtureStream(t *testing.T) (Config, [][]byte) {
 	orb := &Orb{
 		ID: 77, Pos: Vec2{X: self.Head.X + 90, Y: self.Head.Y + 30},
 		Vel: Vec2{X: 180, Y: 240}, Type: OrbTypeBomb, Alive: true,
-		ArmTick: a.tick + uint64(cfg.TickRate*3),
+		ArmTick: a.tick + uint64(cfg.TickRate*5),
 	}
 	a.orbs = append(a.orbs, orb)
 	advance(3)

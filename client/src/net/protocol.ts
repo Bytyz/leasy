@@ -191,7 +191,7 @@ export interface OrbState {
   type: number;
   vx: number;
   vy: number;
-  /** Bomb arming time remaining in seconds when it first appeared (0 = armed). */
+  /** Arming time remaining in seconds when it first appeared (0 = armed). */
   armRemaining: number;
 }
 

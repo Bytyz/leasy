@@ -38,7 +38,7 @@ func (a *Arena) prepareOrbWire() {
 		}
 		dir, speed := orbVelocityWire(o)
 		var arm uint32
-		if o.Type == OrbTypeBomb && a.tick < o.ArmTick {
+		if a.tick < o.ArmTick {
 			arm = uint32(o.ArmTick - a.tick)
 		}
 		w = append(w, orbWire{
