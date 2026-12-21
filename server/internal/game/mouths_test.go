@@ -9,20 +9,29 @@ import (
 
 func TestMouthCountScalesWithLiveSnakes(t *testing.T) {
 	a := &Arena{}
-	names := []struct {
-		n    int
-		want int
+	cases := []struct {
+		n     int
+		total int
+		real  int
+		fake  int
 	}{
-		{0, 0}, {1, 1}, {10, 1}, {11, 2}, {20, 2}, {21, 3},
-		{99, 10}, {100, 10}, {101, 11}, {150, 15}, {1000, 100},
+		{0, 0, 0, 0}, {1, 1, 1, 0}, {10, 1, 1, 0}, {11, 2, 1, 1},
+		{20, 2, 1, 1}, {21, 3, 2, 1}, {99, 10, 5, 5}, {100, 10, 5, 5},
+		{101, 11, 6, 5}, {150, 15, 8, 7}, {1000, 100, 50, 50},
 	}
-	for _, tc := range names {
+	for _, tc := range cases {
 		a.snakes = make(map[uint32]*Snake, tc.n)
 		for i := 0; i < tc.n; i++ {
 			a.snakes[uint32(i+1)] = &Snake{ID: uint32(i + 1)}
 		}
-		if got := a.targetMouthCount(); got != tc.want {
-			t.Fatalf("targetMouthCount(%d snakes) = %d, want %d", tc.n, got, tc.want)
+		if got := a.targetTotalMouthCount(); got != tc.total {
+			t.Fatalf("targetTotalMouthCount(%d) = %d, want %d", tc.n, got, tc.total)
+		}
+		if got := a.targetMouthCount(); got != tc.real {
+			t.Fatalf("targetMouthCount(%d) = %d, want %d", tc.n, got, tc.real)
+		}
+		if got := a.targetFakeMouthCount(); got != tc.fake {
+			t.Fatalf("targetFakeMouthCount(%d) = %d, want %d", tc.n, got, tc.fake)
 		}
 	}
 
@@ -33,13 +42,22 @@ func TestMouthCountScalesWithLiveSnakes(t *testing.T) {
 	if len(arena.mouths) != 15 {
 		t.Fatalf("initial mouths = %d, want 15", len(arena.mouths))
 	}
+	realCount, fakeCount := 0, 0
 	for _, m := range arena.mouths {
+		if m.Fake {
+			fakeCount++
+		} else {
+			realCount++
+		}
 		if m.State != mouthStateWarning {
 			t.Fatalf("new mouth state = %d, want warning", m.State)
 		}
 		if dist := math.Hypot(m.Pos.X, m.Pos.Y); dist > arena.arenaRadius-arena.mouthRadius()+1e-6 {
 			t.Fatalf("mouth spawned outside playable circle: dist=%v radius=%v mouthR=%v", dist, arena.arenaRadius, arena.mouthRadius())
 		}
+	}
+	if realCount != 8 || fakeCount != 7 {
+		t.Fatalf("initial mouths = %d real / %d fake, want 8 / 7", realCount, fakeCount)
 	}
 	minDist := math.MaxFloat64
 	for i := range arena.mouths {
@@ -53,7 +71,7 @@ func TestMouthCountScalesWithLiveSnakes(t *testing.T) {
 		t.Fatalf("mouths spawned too close together: min distance = %v", minDist)
 	}
 
-	// Drop 10 snakes: the regular roster shrinks by one mouth.
+	// Drop 10 snakes: the regular roster shrinks by one mouth (7 real / 7 fake).
 	removed := 0
 	for id := range arena.snakes {
 		arena.removeSnake(id)
@@ -65,6 +83,54 @@ func TestMouthCountScalesWithLiveSnakes(t *testing.T) {
 	arena.updateMouths()
 	if len(arena.mouths) != 14 {
 		t.Fatalf("mouths after removing 10 snakes = %d, want 14", len(arena.mouths))
+	}
+}
+
+func TestFakeMouthsWarnThenVanishWithoutActivating(t *testing.T) {
+	cfg := testConfig()
+	cfg.Bots = 20 // total appearances 2: 1 real + 1 fake
+	cfg.TickRate = 30
+	cfg.Seed = 42
+	a := NewArena(cfg, nil)
+	a.tick = 100
+	a.updateMouths()
+
+	var fake *Mouth
+	for _, m := range a.mouths {
+		if m.Fake {
+			fake = m
+		}
+	}
+	if fake == nil {
+		t.Fatal("no fake mouth spawned")
+	}
+	if fake.State != mouthStateWarning {
+		t.Fatalf("fake mouth state = %d, want warning", fake.State)
+	}
+	if fake.Until != a.tick+uint64(cfg.TickRate*mouthWarningSeconds) {
+		t.Fatalf("fake mouth warning until = %d, want %d", fake.Until, a.tick+uint64(cfg.TickRate*mouthWarningSeconds))
+	}
+	oldID := fake.ID
+	a.tick = fake.Until
+	a.updateMouths()
+	fakes := 0
+	for _, m := range a.mouths {
+		if !m.Fake {
+			continue
+		}
+		fakes++
+		if m.ID == oldID {
+			t.Fatal("fake mouth stayed in place instead of vanishing")
+		}
+		if m.State != mouthStateWarning {
+			t.Fatalf("replacement fake mouth state = %d, want warning", m.State)
+		}
+		if m.Until != a.tick+uint64(cfg.TickRate*mouthWarningSeconds) {
+			t.Fatalf("new fake warning until = %d, want %d", m.Until, a.tick+uint64(cfg.TickRate*mouthWarningSeconds))
+		}
+	}
+	if fakes != 1 {
+		t.Fatalf("fake mouths after cycle = %d, want 1", fakes)
 	}
 }
 
@@ -317,19 +383,30 @@ func TestMouthDoesNotKillUntilAppearAnimationEnds(t *testing.T) {
 // above the target are dropped at once.
 func TestActiveMouthFinishesLifeWhenCountDrops(t *testing.T) {
 	cfg := testConfig()
-	cfg.Bots = 20 // two mouths
+	cfg.Bots = 30 // total 3: 2 real + 1 fake
 	a := NewArena(cfg, nil)
 	a.tick = 100
 	a.updateMouths()
-	if len(a.mouths) != 2 {
-		t.Fatalf("mouths = %d, want 2", len(a.mouths))
+	realMouths := func() []*Mouth {
+		var out []*Mouth
+		for _, m := range a.mouths {
+			if !m.Fake {
+				out = append(out, m)
+			}
+		}
+		return out
 	}
-	a.tick = a.mouths[0].Until
+	reals := realMouths()
+	if len(reals) != 2 {
+		t.Fatalf("real mouths = %d, want 2", len(reals))
+	}
+	a.tick = reals[0].Until
 	a.updateMouths()
-	first, second := a.mouths[0], a.mouths[1]
-	if first.State != mouthStateActive || second.State != mouthStateActive {
-		t.Fatal("mouths did not activate")
+	reals = realMouths()
+	if len(reals) != 2 || reals[0].State != mouthStateActive || reals[1].State != mouthStateActive {
+		t.Fatal("real mouths did not activate")
 	}
+	first, second := reals[0], reals[1]
 	first.Until, second.Until = a.tick+100, a.tick+200
 
 	removed := 0
@@ -340,25 +417,28 @@ func TestActiveMouthFinishesLifeWhenCountDrops(t *testing.T) {
 		}
 	}
 	a.updateMouths()
-	if len(a.mouths) != 2 || a.mouths[0] != first || a.mouths[1] != second {
+	reals = realMouths()
+	if len(reals) != 2 || reals[0] != first || reals[1] != second {
 		t.Fatal("an active mouth was removed mid-life when the target dropped")
 	}
 	a.tick = first.Until
 	a.updateMouths()
-	if len(a.mouths) != 1 || a.mouths[0] != second {
-		t.Fatalf("expired excess mouth was not retired without replacement: %d mouths", len(a.mouths))
+	reals = realMouths()
+	if len(reals) != 1 || reals[0] != second {
+		t.Fatalf("expired excess mouth was not retired without replacement: %d real mouths", len(reals))
 	}
 	a.tick = second.Until
 	a.updateMouths()
-	if len(a.mouths) != 1 || a.mouths[0].ID == second.ID || a.mouths[0].State != mouthStateWarning {
-		t.Fatal("the last mouth was not relocated as a warning at the end of its life")
+	reals = realMouths()
+	if len(reals) != 1 || reals[0].ID == second.ID || reals[0].State != mouthStateWarning {
+		t.Fatal("the last real mouth was not relocated as a warning at the end of its life")
 	}
 
-	// A pending warning above the target goes at once.
+	// A pending real warning above the target goes at once.
 	a.mouths = append(a.mouths, a.newMouthWarning())
 	a.updateMouths()
-	if len(a.mouths) != 1 {
-		t.Fatalf("excess warning kept: %d mouths", len(a.mouths))
+	if got := len(realMouths()); got != 1 {
+		t.Fatalf("excess real warning kept: %d real mouths", got)
 	}
 }
 

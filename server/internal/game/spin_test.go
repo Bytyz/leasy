@@ -120,6 +120,34 @@ func TestSpinnerMouthRelocatesToSpinnerAfterFiveSeconds(t *testing.T) {
 	}
 }
 
+func TestSpinnerMouthSkipsFakeMouths(t *testing.T) {
+	cfg := testConfig()
+	cfg.TickRate = 30
+	cfg.Bots = 0
+	cfg.ArenaRadius = 16000
+	a := NewArena(cfg, nil)
+	a.arenaRadius = cfg.ArenaRadius
+	joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	s.ProtectUntil = 0
+	s.Head = Vec2{}
+	a.rebuildOrder()
+	a.tick = 150
+	s.spinActive = true
+	s.spinSince = 0
+	fakePos := Vec2{X: 100, Y: 0}
+	fake := &Mouth{ID: 1, Pos: fakePos, State: mouthStateWarning, Until: a.tick + 150, Fake: true}
+	real := &Mouth{ID: 2, Pos: Vec2{X: 5000, Y: 0}, State: mouthStateActive, Until: 100000}
+	a.mouths = []*Mouth{fake, real}
+	a.ensureSpinnerMouths()
+	if a.mouths[0].ID != 1 || a.mouths[0].Pos != fakePos || a.mouths[0].State != mouthStateWarning {
+		t.Fatalf("fake mouth changed: %+v", a.mouths[0])
+	}
+	if a.mouths[1].ID == 2 || a.mouths[1].Pos != s.Head || a.mouths[1].State != mouthStateWarning {
+		t.Fatalf("real mouth was not relocated to spinner: %+v", a.mouths[1])
+	}
+}
+
 func TestSpinnerMouthNotRelocatedWhenMouthNearby(t *testing.T) {
 	cfg := testConfig()
 	cfg.TickRate = 30

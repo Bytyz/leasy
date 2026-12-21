@@ -27,6 +27,9 @@ type Mouth struct {
 	// spinMoved marks a mouth relocated for a spinning snake: it keeps its
 	// normal warning + active lifecycle and is not retargeted until retired.
 	spinMoved bool
+	// Fake mouths only show the 5-second warning circles and then vanish:
+	// they never become active and never kill.
+	Fake bool
 
 	// Wire slot, assigned by prepareMouthWire.
 	slot   int
@@ -34,7 +37,7 @@ type Mouth struct {
 }
 
 // Ground mouths are stationary enemies. Each one marks its future spot with
-// expanding red warning ripples for 5 seconds, stays active for 10..20
+// expanding red warning ripples for 5 seconds, stays active for 15..30
 // seconds (killing any unprotected snake that touches it), then relocates.
 const (
 	mouthCountDivisor   = 10
@@ -84,12 +87,27 @@ func (a *Arena) mouthRadius() float64 {
 	return radiusForMass(a.cfg, maxSnakeMass) * mouthRadiusScale
 }
 
-func (a *Arena) targetMouthCount() int {
+func (a *Arena) targetTotalMouthCount() int {
 	n := len(a.snakes)
 	if n <= 0 {
 		return 0
 	}
 	return (n + mouthCountDivisor - 1) / mouthCountDivisor
+}
+
+// targetMouthCount is the number of real (dangerous) mouths: half of the
+// old total, rounded up so even a lone snake always has a real mouth.
+func (a *Arena) targetMouthCount() int {
+	total := a.targetTotalMouthCount()
+	if total <= 0 {
+		return 0
+	}
+	return (total + 1) / 2
+}
+
+// targetFakeMouthCount fills the other half with harmless warning-only scares.
+func (a *Arena) targetFakeMouthCount() int {
+	return a.targetTotalMouthCount() - a.targetMouthCount()
 }
 
 type mouthClusterCandidate struct {
@@ -361,6 +379,8 @@ func (a *Arena) resetMouthWarning(m *Mouth, pos Vec2) {
 	m.PhaseTick = a.tick
 	m.DangerTick = 0
 	m.ChewSeq = 0
+	m.Fake = false
+	m.spinMoved = false
 }
 
 func (a *Arena) newMouthWarningAt(pos Vec2) *Mouth {
@@ -371,6 +391,12 @@ func (a *Arena) newMouthWarningAt(pos Vec2) *Mouth {
 
 func (a *Arena) newMouthWarning() *Mouth {
 	return a.newMouthWarningAt(a.pickMouthSpawnPos())
+}
+
+func (a *Arena) newFakeMouthWarning() *Mouth {
+	m := a.newMouthWarningAt(a.pickMouthSpawnPos())
+	m.Fake = true
+	return m
 }
 
 // ensureSpinnerMouths moves the nearest mouth to a snake that has been
@@ -396,7 +422,7 @@ func (a *Arena) ensureSpinnerMouths() {
 		best := math.MaxFloat64
 		near := false
 		for i, m := range a.mouths {
-			if m == nil {
+			if m == nil || m.Fake {
 				continue
 			}
 			d2 := dist2(m.Pos, s.Head)
@@ -423,29 +449,22 @@ func (a *Arena) ensureSpinnerMouths() {
 			pos.Y *= maxR / d
 		}
 		if nearest < 0 {
-			if len(a.mouths) > 0 {
-				continue
-			}
-			m := a.newMouthWarningAt(pos)
-			m.spinMoved = true
-			a.mouths = append(a.mouths, m)
-		} else {
-			a.resetMouthWarning(a.mouths[nearest], pos)
-			a.mouths[nearest].spinMoved = true
+			continue
 		}
+		a.resetMouthWarning(a.mouths[nearest], pos)
+		a.mouths[nearest].spinMoved = true
 		s.spinMouthAt = a.tick + cooldown
 	}
 }
 
-// updateMouths keeps the mouth count at ceil(live snakes / 10), advances
-// warning ripples to active mouths, retires expired mouths at a new spot,
-// and relocates any mouth that falls outside a shrinking arena.
+// updateMouths keeps the total mouth appearances at ceil(live snakes / 10):
+// half (rounded up) are real mouths with the warning -> active lifecycle and
+// half (rounded down) are fake warnings that vanish after 5 seconds. It also
+// relocates mouths that fall outside a shrinking arena.
 //
 // When there are more mouths than the target, pending warnings (not yet
-// dangerous) are dropped at once, newest first; an active mouth is never cut
-// off mid-life: it finishes its life and is then retired without a
-// replacement. (Truncating the slice used to delete whichever mouth was
-// last, active or not.)
+// dangerous) are dropped at once; an active real mouth is never cut off
+// mid-life: it finishes its life and is then retired without a replacement.
 func (a *Arena) updateMouths() {
 	// Snake groups are computed at most once for all spawns of this call.
 	a.mouthClustersInTick = true
@@ -454,20 +473,65 @@ func (a *Arena) updateMouths() {
 		a.mouthClustersInTick = false
 		a.mouthClustersOK = false
 	}()
-	target := a.targetMouthCount()
+	realTarget := a.targetMouthCount()
+	fakeTarget := a.targetFakeMouthCount()
 	limit := a.arenaRadius - a.mouthRadius()
 	limit2 := limit * limit
-	for i := len(a.mouths) - 1; i >= 0 && len(a.mouths) > target; i-- {
-		if a.mouths[i].State == mouthStateWarning {
-			a.mouths = slices.Delete(a.mouths, i, i+1)
+
+	realCount, fakeCount := 0, 0
+	for _, m := range a.mouths {
+		if m == nil {
+			continue
+		}
+		if m.Fake {
+			fakeCount++
+		} else {
+			realCount++
 		}
 	}
+	for i := len(a.mouths) - 1; i >= 0; i-- {
+		m := a.mouths[i]
+		if m == nil {
+			a.mouths = slices.Delete(a.mouths, i, i+1)
+			continue
+		}
+		if m.State != mouthStateWarning {
+			continue
+		}
+		if m.Fake {
+			if fakeCount > fakeTarget {
+				a.mouths = slices.Delete(a.mouths, i, i+1)
+				fakeCount--
+			}
+		} else if realCount > realTarget {
+			a.mouths = slices.Delete(a.mouths, i, i+1)
+			realCount--
+		}
+	}
+
 	for i := 0; i < len(a.mouths); {
 		m := a.mouths[i]
+		if m == nil {
+			a.mouths = slices.Delete(a.mouths, i, i+1)
+			continue
+		}
 		outside := limit < 0 || m.Pos.X*m.Pos.X+m.Pos.Y*m.Pos.Y > limit2
+		if m.Fake {
+			if outside || a.tick >= m.Until {
+				if fakeCount > fakeTarget {
+					a.mouths = slices.Delete(a.mouths, i, i+1)
+					fakeCount--
+					continue
+				}
+				a.mouths[i] = a.newFakeMouthWarning()
+			}
+			i++
+			continue
+		}
 		if outside || (m.State == mouthStateActive && a.tick >= m.Until) {
-			if len(a.mouths) > target {
+			if realCount > realTarget {
 				a.mouths = slices.Delete(a.mouths, i, i+1)
+				realCount--
 				continue
 			}
 			a.mouths[i] = a.newMouthWarning()
@@ -480,8 +544,13 @@ func (a *Arena) updateMouths() {
 		}
 		i++
 	}
-	for len(a.mouths) < target {
+	for realCount < realTarget {
 		a.mouths = append(a.mouths, a.newMouthWarning())
+		realCount++
+	}
+	for fakeCount < fakeTarget {
+		a.mouths = append(a.mouths, a.newFakeMouthWarning())
+		fakeCount++
 	}
 	a.ensureSpinnerMouths()
 }
@@ -496,7 +565,7 @@ func (a *Arena) detectMouthHits() {
 	a.refreshSlotRadii()
 	mouthR := a.mouthRadius()
 	for _, m := range a.mouths {
-		if m == nil || m.State != mouthStateActive || a.tick < m.DangerTick {
+		if m == nil || m.Fake || m.State != mouthStateActive || a.tick < m.DangerTick {
 			continue
 		}
 		queryR := mouthR + maxBodyRadius + 4
