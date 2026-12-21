@@ -1286,6 +1286,69 @@ h1 span {
   border-color: rgba(92, 226, 178, 0.55);
 }
 
+.support-popover {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 30;
+  width: min(360px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 18px 20px;
+  border-radius: 18px;
+  border: 1px solid rgba(92, 226, 178, 0.32);
+  background: linear-gradient(160deg, rgba(17, 28, 50, 0.97), rgba(8, 13, 25, 0.98));
+  box-shadow:
+    0 22px 60px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--text);
+  text-align: center;
+}
+
+.support-close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.support-close:hover {
+  color: #fff;
+}
+
+.support-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.support-text a {
+  color: var(--accent-2);
+  text-decoration: none;
+}
+
+.support-text a:hover {
+  text-decoration: underline;
+}
+
+.support-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .sound-toggle:hover {
   color: var(--text);
   border-color: rgba(134, 165, 215, 0.35);

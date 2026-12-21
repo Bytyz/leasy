@@ -100,6 +100,9 @@ export class UI {
   private musicButton = byId<HTMLButtonElement>('music-btn');
   private menuSoundButton = byId<HTMLButtonElement>('menu-sound');
   private menuMusicButton = byId<HTMLButtonElement>('menu-music');
+  private menuSupportButton = byId<HTMLButtonElement>('menu-support');
+  private supportPopover = byId<HTMLDivElement>('support-popover');
+  private supportCloseButton = byId<HTMLButtonElement>('support-close');
   private bestScoreEl = byId<HTMLElement>('best-score');
   private gamesEl = byId<HTMLElement>('games-count');
   private killsEl = byId<HTMLElement>('kills-count');
@@ -126,7 +129,10 @@ export class UI {
     this.handlers = handlers;
     this.serverPopover = new ServerPopover({
       onSelect: (serverId) => handlers.onSelectServer(serverId),
-      onOpen: () => handlers.onOpenServers(),
+      onOpen: () => {
+        this.setSupportOpen(false);
+        handlers.onOpenServers();
+      },
     });
     const storedName = storageGet('leasy.name');
     // Old auto-filled defaults are not user input: fall back to the new
@@ -197,6 +203,22 @@ export class UI {
     this.menuSoundButton.addEventListener('click', () => this.handlers.onToggleSfx());
     this.musicButton.addEventListener('click', () => this.handlers.onToggleMusic());
     this.menuMusicButton.addEventListener('click', () => this.handlers.onToggleMusic());
+    this.menuSupportButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.setSupportOpen(this.supportPopover.classList.contains('hidden'));
+    });
+    this.supportCloseButton.addEventListener('click', () => this.setSupportOpen(false));
+    this.supportPopover.addEventListener('pointerdown', (event) => event.stopPropagation());
+    document.addEventListener('pointerdown', (event) => {
+      if (this.supportPopover.classList.contains('hidden')) return;
+      const target = event.target;
+      if (target instanceof Node && (this.supportPopover.contains(target) || this.menuSupportButton.contains(target))) return;
+      this.setSupportOpen(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || this.supportPopover.classList.contains('hidden')) return;
+      this.setSupportOpen(false);
+    });
     this.boostButton.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       this.handlers.onBoostChange(true);
@@ -392,6 +414,7 @@ export class UI {
   showMenu(message = '', isError = false): void {
     this.inGame = false;
     this.serverPopover.close();
+    this.setSupportOpen(false);
     this.resetRankMilestones();
     this.stopValueUpdates();
     this.cancelMenuFade();
@@ -410,6 +433,7 @@ export class UI {
   hideMenu(): void {
     this.inGame = true;
     this.serverPopover.close();
+    this.setSupportOpen(false);
     this.resetRankMilestones();
     // Starting the game with Enter leaves focus in the (still fading) name
     // input; blur it so arrow/boost/emote keys work immediately.
@@ -527,6 +551,16 @@ export class UI {
 
   setServerPing(serverId: string, ms: number | null): void {
     this.serverPopover.setPing(serverId, ms);
+  }
+
+  private setSupportOpen(open: boolean): void {
+    this.supportPopover.classList.toggle('hidden', !open);
+    this.menuSupportButton.setAttribute('aria-expanded', String(open));
+    if (open) {
+      this.supportCloseButton.focus();
+    } else if (this.supportPopover.contains(document.activeElement)) {
+      this.menuSupportButton.focus();
+    }
   }
 
   /** The server selector is open: its pings are polled faster. */
@@ -705,6 +739,7 @@ export class UI {
 
   hideDeath(): void {
     this.serverPopover.close();
+    this.setSupportOpen(false);
     this.cancelDeathFade();
     this.resetRankMilestones();
     if (this.death.classList.contains('hidden')) return;

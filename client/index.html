@@ -355,13 +355,14 @@
           <div class="sound-toggles">
             <button id="menu-sound" class="sound-toggle" type="button">SFX: ON</button>
             <button id="menu-music" class="sound-toggle" type="button">MUSIC: ON</button>
-            <a
+            <button
               id="menu-support"
               class="sound-toggle support-toggle"
-              href="mailto:info@leasy.fun?subject=LEasy%20Snake%20Support"
-              title="For any questions and suggestions"
-              aria-label="Support — for any questions and suggestions"
-            >SUPPORT</a>
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              aria-controls="support-popover"
+            >SUPPORT</button>
           </div>
 
           <details class="records">
@@ -452,6 +453,19 @@
       <div id="server-popover" class="server-popover hidden" role="dialog" aria-label="Choose server">
         <div class="server-popover-title">SERVERS</div>
         <div id="server-list" class="server-list" role="radiogroup" aria-label="Game servers"></div>
+      </div>
+
+      <div id="support-popover" class="support-popover hidden" role="dialog" aria-modal="true" aria-labelledby="support-title">
+        <button id="support-close" class="support-close" type="button" aria-label="Close support">×</button>
+        <div id="support-title" class="server-popover-title">SUPPORT</div>
+        <p class="support-text">
+          For any questions and suggestions contact:
+          <a href="mailto:info@leasy.fun">info@leasy.fun</a>
+        </p>
+        <div class="support-links">
+          <span>YouTube: link_soon</span>
+          <span>Instagram: link_soon</span>
+        </div>
       </div>
 
       <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
