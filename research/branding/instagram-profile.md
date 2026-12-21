@@ -12,7 +12,7 @@
 ## Bio
 
 ```text
-Free multiplayer .io snake game 🐍
+Free multiplayer snake game 🐍
 Up to 1,000 players • no download
 Play free at leasy.fun 👇
 ```
@@ -43,6 +43,6 @@ Play free at leasy.fun 👇
 ## Первые публикации
 
 1. Баннер-анонс с текстом `Leasy.fun Snake` и ссылкой в шапке профиля.
-2. Пост с описанием игры: бесплатная браузерная .io-змейка, до 1000 игроков,
+2. Пост с описанием игры: бесплатная браузерная змейка, до 1000 игроков,
    без скачивания и регистрации.
 3. Короткое видео (Reels) с геймплеем.
