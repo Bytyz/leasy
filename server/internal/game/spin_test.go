@@ -7,22 +7,37 @@ import (
 
 func TestSpinMetricsRecognizeTightLoop(t *testing.T) {
 	const (
-		loopRadius = 45.0
-		omega      = 4.0
-		dt         = 1.0 / spinSampleHz
-		count      = 45
+		omega = 4.0
+		dt    = 1.0 / spinSampleHz
+		count = int(spinWindowSeconds * spinSampleHz)
 	)
-	circle := make([]spinSample, count)
-	for i := 0; i < count; i++ {
-		angle := omega * float64(i) * dt
-		circle[i] = spinSample{
-			pos:   Vec2{X: loopRadius * math.Cos(angle), Y: loopRadius * math.Sin(angle)},
+	for _, loopRadius := range []float64{45, 90, 150} {
+		circle := make([]spinSample, count)
+		for i := 0; i < count; i++ {
+			angle := omega * float64(i) * dt
+			circle[i] = spinSample{
+				pos:   Vec2{X: loopRadius * math.Cos(angle), Y: loopRadius * math.Sin(angle)},
+				angle: normalizeAngle(angle),
+			}
+		}
+		metrics := spinMetricsFor(circle, radiusForMass(testConfig(), testConfig().StartMass))
+		if !metrics.spinning() {
+			t.Fatalf("circle r=%.0f not detected as spinning: %+v", loopRadius, metrics)
+		}
+	}
+
+	// A wide slow circle (like a boosted snake) still counts as spinning.
+	wide := make([]spinSample, count)
+	const wideOmega = 2.0
+	for i := range wide {
+		angle := wideOmega * float64(i) * dt
+		wide[i] = spinSample{
+			pos:   Vec2{X: 160 * math.Cos(angle), Y: 160 * math.Sin(angle)},
 			angle: normalizeAngle(angle),
 		}
 	}
-	metrics := spinMetricsFor(circle, radiusForMass(testConfig(), testConfig().StartMass))
-	if !metrics.spinning() {
-		t.Fatalf("tight loop not detected as spinning: %+v", metrics)
+	if got := spinMetricsFor(wide, 13); !got.spinning() {
+		t.Fatalf("wide circle not detected as spinning: %+v", got)
 	}
 
 	straight := make([]spinSample, count)

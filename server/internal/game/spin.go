@@ -6,13 +6,14 @@ import "math"
 // A snake that keeps looping in one direction for more than 5 seconds gets a
 // mouth relocated to its position (see ensureSpinnerMouths).
 const (
-	spinWindowSeconds  = 3.0
+	spinWindowSeconds  = 4.0
 	spinSampleHz       = 15
 	spinTriggerSeconds = 5.0
-	spinMinTurns       = 1.0
+	// Scale-independent loop gates: reuse depends on where the grid cell
+	// boundaries fall, so wide circles can show reuse ~1 despite looping.
+	spinMinTurns       = 0.75
 	spinMinConsistency = 0.8
-	spinMinReuse       = 1.5
-	spinMaxDrift       = 0.3
+	spinMaxDrift       = 0.4
 	spinMaxSamples     = 80
 )
 
@@ -128,7 +129,6 @@ func spinMetricsFor(samples []spinSample, radius float64) spinMetrics {
 func (m spinMetrics) spinning() bool {
 	return m.turns >= spinMinTurns &&
 		m.consistency >= spinMinConsistency &&
-		m.reuse >= spinMinReuse &&
 		m.drift <= spinMaxDrift
 }
 
