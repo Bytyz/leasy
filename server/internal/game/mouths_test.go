@@ -111,7 +111,35 @@ func TestFakeMouthsWarnThenVanishWithoutActivating(t *testing.T) {
 		t.Fatalf("fake mouth warning until = %d, want %d", fake.Until, a.tick+uint64(cfg.TickRate*mouthWarningSeconds))
 	}
 	oldID := fake.ID
-	a.tick = fake.Until
+	expiredAt := fake.Until
+	a.tick = expiredAt
+	a.updateMouths()
+	visibleFakes := 0
+	for _, m := range a.mouths {
+		if m.Fake {
+			visibleFakes++
+		}
+	}
+	if visibleFakes != 0 {
+		t.Fatalf("fake mouths visible right after vanishing = %d, want 0", visibleFakes)
+	}
+	if len(a.fakeMouthRespawns) != 1 {
+		t.Fatalf("pending fake respawns = %d, want 1", len(a.fakeMouthRespawns))
+	}
+	deadline := a.fakeMouthRespawns[0]
+	minDelay := uint64(cfg.TickRate * mouthFakeRespawnMinSeconds)
+	maxDelay := uint64(cfg.TickRate * mouthFakeRespawnMaxSeconds)
+	if delay := deadline - expiredAt; delay < minDelay || delay > maxDelay {
+		t.Fatalf("fake respawn delay = %d ticks, want %d..%d", delay, minDelay, maxDelay)
+	}
+	a.tick = deadline - 1
+	a.updateMouths()
+	for _, m := range a.mouths {
+		if m.Fake {
+			t.Fatal("fake mouth reappeared before its 5..15 second pause ended")
+		}
+	}
+	a.tick = deadline
 	a.updateMouths()
 	fakes := 0
 	for _, m := range a.mouths {
@@ -120,17 +148,20 @@ func TestFakeMouthsWarnThenVanishWithoutActivating(t *testing.T) {
 		}
 		fakes++
 		if m.ID == oldID {
-			t.Fatal("fake mouth stayed in place instead of vanishing")
+			t.Fatal("fake mouth kept its old ID after respawn")
 		}
 		if m.State != mouthStateWarning {
-			t.Fatalf("replacement fake mouth state = %d, want warning", m.State)
+			t.Fatalf("respawned fake mouth state = %d, want warning", m.State)
 		}
 		if m.Until != a.tick+uint64(cfg.TickRate*mouthWarningSeconds) {
 			t.Fatalf("new fake warning until = %d, want %d", m.Until, a.tick+uint64(cfg.TickRate*mouthWarningSeconds))
 		}
 	}
 	if fakes != 1 {
-		t.Fatalf("fake mouths after cycle = %d, want 1", fakes)
+		t.Fatalf("fake mouths after respawn = %d, want 1", fakes)
+	}
+	if len(a.fakeMouthRespawns) != 0 {
+		t.Fatalf("pending fake respawns after respawn = %d, want 0", len(a.fakeMouthRespawns))
 	}
 }
 

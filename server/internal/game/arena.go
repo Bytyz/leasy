@@ -191,17 +191,19 @@ type Arena struct {
 	foodPosBits      uint8   // low coordinate bits of grouped food adds
 	dueScratch       []*Player
 
-	foods         []*Food
-	foodByID      map[uint32]*Food
-	foodGrid      *foodGrid
-	segGrid       *segGrid
-	orbs          []*Orb
-	mouths        []*Mouth
-	deathCauses   map[uint32]uint8
-	nextOrbID     uint32
-	nextMouthID   uint32
-	mouthWire     []mouthWire
-	mouthWireTick uint64
+	foods    []*Food
+	foodByID map[uint32]*Food
+	foodGrid *foodGrid
+	segGrid  *segGrid
+	orbs     []*Orb
+	mouths   []*Mouth
+	// Ticks when hidden fake-mouth slots become visible again (5..15s pause).
+	fakeMouthRespawns []uint64
+	deathCauses       map[uint32]uint8
+	nextOrbID         uint32
+	nextMouthID       uint32
+	mouthWire         []mouthWire
+	mouthWireTick     uint64
 	// Mouth spawn scratch: snake groups found once per updateMouths call
 	// (mouthClustersOK) and the bucketed heads they come from.
 	mouthHeads          []mouthHead

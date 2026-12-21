@@ -46,6 +46,11 @@ const (
 	mouthLifeMaxSeconds = 30
 	mouthStateWarning   = uint8(0)
 	mouthStateActive    = uint8(1)
+	// A fake warning vanishes after 5 seconds and its slot waits 5..15
+	// seconds before another fake warning appears elsewhere. Real mouths do
+	// not use this delay.
+	mouthFakeRespawnMinSeconds = 5
+	mouthFakeRespawnMaxSeconds = 15
 	// Spinner punishment: when a snake keeps spinning for >5s without a
 	// mouth nearby, relocate the nearest mouth to touch the spinner.
 	mouthSpinNearRadius   = 1000.0
@@ -394,6 +399,12 @@ func (a *Arena) newFakeMouthWarning() *Mouth {
 	return m
 }
 
+func (a *Arena) scheduleFakeMouthRespawn() {
+	span := mouthFakeRespawnMaxSeconds - mouthFakeRespawnMinSeconds
+	delay := mouthFakeRespawnMinSeconds + a.rng.Intn(span+1)
+	a.fakeMouthRespawns = append(a.fakeMouthRespawns, a.tick+uint64(a.cfg.TickRate*delay))
+}
+
 // ensureSpinnerMouths moves the nearest mouth to a snake that has been
 // continuously spinning for more than 5 seconds when no mouth is within
 // mouthSpinNearRadius of its head. The relocated mouth starts a fresh warning
@@ -454,8 +465,10 @@ func (a *Arena) ensureSpinnerMouths() {
 
 // updateMouths keeps the real mouths at ceil(live snakes / 10) and adds half
 // as many (rounded down) fake warning-only mouths on top. Real mouths follow
-// the warning -> active lifecycle; fake warnings vanish after 5 seconds. It
-// also relocates mouths that fall outside a shrinking arena.
+// the warning -> active lifecycle and relocate immediately; fake warnings
+// vanish after 5 seconds and their slot waits a random 5..15 seconds before
+// another fake warning appears. It also relocates mouths that fall outside a
+// shrinking arena.
 //
 // When there are more mouths than the target, pending warnings (not yet
 // dangerous) are dropped at once; an active real mouth is never cut off
@@ -474,8 +487,10 @@ func (a *Arena) updateMouths() {
 	limit2 := limit * limit
 
 	realCount, fakeCount := 0, 0
-	for _, m := range a.mouths {
+	for i := 0; i < len(a.mouths); {
+		m := a.mouths[i]
 		if m == nil {
+			a.mouths = slices.Delete(a.mouths, i, i+1)
 			continue
 		}
 		if m.Fake {
@@ -483,22 +498,28 @@ func (a *Arena) updateMouths() {
 		} else {
 			realCount++
 		}
+		i++
 	}
-	for i := len(a.mouths) - 1; i >= 0; i-- {
+
+	// Drop excess fake slots: visible warnings first, then pending respawns.
+	for i := len(a.mouths) - 1; i >= 0 && fakeCount+len(a.fakeMouthRespawns) > fakeTarget; i-- {
 		m := a.mouths[i]
-		if m == nil {
+		if m != nil && m.Fake {
 			a.mouths = slices.Delete(a.mouths, i, i+1)
-			continue
+			fakeCount--
 		}
-		if m.State != mouthStateWarning {
-			continue
+	}
+	if excess := fakeCount + len(a.fakeMouthRespawns) - fakeTarget; excess > 0 {
+		if excess >= len(a.fakeMouthRespawns) {
+			a.fakeMouthRespawns = a.fakeMouthRespawns[:0]
+		} else {
+			a.fakeMouthRespawns = a.fakeMouthRespawns[:len(a.fakeMouthRespawns)-excess]
 		}
-		if m.Fake {
-			if fakeCount > fakeTarget {
-				a.mouths = slices.Delete(a.mouths, i, i+1)
-				fakeCount--
-			}
-		} else if realCount > realTarget {
+	}
+
+	for i := len(a.mouths) - 1; i >= 0 && realCount > realTarget; i-- {
+		m := a.mouths[i]
+		if m != nil && !m.Fake && m.State == mouthStateWarning {
 			a.mouths = slices.Delete(a.mouths, i, i+1)
 			realCount--
 		}
@@ -513,12 +534,12 @@ func (a *Arena) updateMouths() {
 		outside := limit < 0 || m.Pos.X*m.Pos.X+m.Pos.Y*m.Pos.Y > limit2
 		if m.Fake {
 			if outside || a.tick >= m.Until {
-				if fakeCount > fakeTarget {
-					a.mouths = slices.Delete(a.mouths, i, i+1)
-					fakeCount--
-					continue
+				a.mouths = slices.Delete(a.mouths, i, i+1)
+				fakeCount--
+				if fakeCount+len(a.fakeMouthRespawns) < fakeTarget {
+					a.scheduleFakeMouthRespawn()
 				}
-				a.mouths[i] = a.newFakeMouthWarning()
+				continue
 			}
 			i++
 			continue
@@ -539,11 +560,29 @@ func (a *Arena) updateMouths() {
 		}
 		i++
 	}
+
+	if len(a.fakeMouthRespawns) > 0 {
+		remaining := a.fakeMouthRespawns[:0]
+		for _, at := range a.fakeMouthRespawns {
+			if at <= a.tick {
+				if fakeCount < fakeTarget {
+					a.mouths = append(a.mouths, a.newFakeMouthWarning())
+					fakeCount++
+				}
+				continue
+			}
+			remaining = append(remaining, at)
+		}
+		a.fakeMouthRespawns = remaining
+	}
+
 	for realCount < realTarget {
 		a.mouths = append(a.mouths, a.newMouthWarning())
 		realCount++
 	}
-	for fakeCount < fakeTarget {
+	// New fake slots (target grew) appear at once; hidden slots wait for
+	// their 5..15 second respawn timer.
+	for fakeCount+len(a.fakeMouthRespawns) < fakeTarget {
 		a.mouths = append(a.mouths, a.newFakeMouthWarning())
 		fakeCount++
 	}
