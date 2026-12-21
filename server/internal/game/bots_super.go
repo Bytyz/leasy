@@ -407,8 +407,8 @@ func (a *Arena) thinkSuper(b *Bot, s *Snake) {
 			ix := prey.Head.X + velX*lead*0.85
 			iy := prey.Head.Y + velY*lead*0.85
 			desired := normalizeAngle(math.Atan2(iy-s.Head.Y, ix-s.Head.X))
-			// With boost drain scaling up with size, super bots spend boost
-			// only while the percentage cost is still low and save mass when big.
+			// Super bots save mass once they are big instead of boosting
+			// through the whole hunt.
 			wantBoost := a.superBoostAllowed(s) && d > orbitR*1.65 && d < 1650
 			a.superSteer(b, s, desired, wantBoost)
 			if math.Abs(angleDelta(s.Angle, b.WantAngle)) > 0.65 && d < 760 {

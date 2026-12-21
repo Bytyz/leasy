@@ -68,7 +68,7 @@ func TestScoreBankingSurvivesMassLossAndDoesNotChangeBoostDrain(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	s := a.newSnake(1, "capped", 0, false, Vec2{}, 0, maxSnakeMass)
 	baseRate := a.boostDrainRate(s)
-	// Banking must not inflate the length-based boost drain tier.
+	// Banking must not change the flat boost drain rate.
 	s.bankedMass = 100000
 	if got := a.boostDrainRate(s); got != baseRate {
 		t.Fatalf("boost drain rate with banked score = %v, want %v", got, baseRate)

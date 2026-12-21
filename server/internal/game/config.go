@@ -24,7 +24,7 @@ type Config struct {
 	BaseSpeed       float64
 	BoostSpeed      float64
 	TurnRate        float64
-	BoostDrain      float64 // maximum (cap) fraction of mass drained per second while boosting; grows with length to this cap
+	BoostDrain      float64 // fraction of current mass drained per second while boosting (1% for all sizes)
 	RadiusBase      float64
 	RadiusScale     float64
 	SpacingFactor   float64
@@ -75,7 +75,7 @@ func DefaultConfig() Config {
 		BaseSpeed:       180,
 		BoostSpeed:      320,
 		TurnRate:        4.16, // 6.5 * 0.8 * 0.8: two 20% reductions
-		BoostDrain:      0.05,
+		BoostDrain:      0.01,
 		RadiusBase:      7,
 		RadiusScale:     1.05,
 		SpacingFactor:   0.6,
