@@ -40,6 +40,11 @@ const (
 	mouthLifeMaxSeconds = 30
 	mouthStateWarning   = uint8(0)
 	mouthStateActive    = uint8(1)
+	// Spinner punishment: when a snake keeps spinning for >5s without a
+	// mouth nearby, relocate the nearest mouth to touch the spinner.
+	mouthSpinNearRadius   = 1000.0
+	mouthSpinNearRadius2  = mouthSpinNearRadius * mouthSpinNearRadius
+	mouthSpinCooldownSecs = 10
 	// Mouths are sent only to viewers within their view radius plus the
 	// mouth radius; a known mouth is kept until it is this much farther, so
 	// one sitting on the edge does not flicker in and out of the table.
@@ -340,18 +345,81 @@ func (a *Arena) pickMouthSpawnSpread(maxR float64) Vec2 {
 	return best
 }
 
-func (a *Arena) newMouthWarning() *Mouth {
+func (a *Arena) resetMouthWarning(m *Mouth, pos Vec2) {
 	id := a.nextMouthID
 	a.nextMouthID++
 	if a.nextMouthID == 0 {
 		a.nextMouthID = 1
 	}
-	return &Mouth{
-		ID:        id,
-		Pos:       a.pickMouthSpawnPos(),
-		State:     mouthStateWarning,
-		Until:     a.tick + uint64(a.cfg.TickRate*mouthWarningSeconds),
-		PhaseTick: a.tick,
+	m.ID = id
+	m.Pos = pos
+	m.State = mouthStateWarning
+	m.Until = a.tick + uint64(a.cfg.TickRate*mouthWarningSeconds)
+	m.PhaseTick = a.tick
+	m.DangerTick = 0
+	m.ChewSeq = 0
+}
+
+func (a *Arena) newMouthWarningAt(pos Vec2) *Mouth {
+	m := &Mouth{}
+	a.resetMouthWarning(m, pos)
+	return m
+}
+
+func (a *Arena) newMouthWarning() *Mouth {
+	return a.newMouthWarningAt(a.pickMouthSpawnPos())
+}
+
+// ensureSpinnerMouths moves the nearest mouth to a snake that has been
+// continuously spinning for more than 5 seconds when no mouth is within
+// mouthSpinNearRadius of its head. The relocated mouth starts a fresh warning
+// directly at the spinner, so it touches the snake and can catch it if the
+// spinning continues.
+func (a *Arena) ensureSpinnerMouths() {
+	triggerTicks := a.spinTriggerTicks()
+	cooldown := uint64(a.cfg.TickRate * mouthSpinCooldownSecs)
+	maxR := a.arenaRadius - a.mouthRadius()
+	if maxR <= 0 {
+		return
+	}
+	for _, s := range a.order {
+		if s == nil || s.removed || a.snakes[s.ID] != s {
+			continue
+		}
+		if !s.spinActive || a.tick < s.spinSince+triggerTicks || a.tick < s.spinMouthAt {
+			continue
+		}
+		nearest := -1
+		best := math.MaxFloat64
+		near := false
+		for i, m := range a.mouths {
+			if m == nil {
+				continue
+			}
+			d2 := dist2(m.Pos, s.Head)
+			if d2 <= mouthSpinNearRadius2 {
+				near = true
+				break
+			}
+			if d2 < best {
+				best = d2
+				nearest = i
+			}
+		}
+		if near {
+			continue
+		}
+		pos := s.Head
+		if d := math.Hypot(pos.X, pos.Y); d > maxR {
+			pos.X *= maxR / d
+			pos.Y *= maxR / d
+		}
+		if nearest < 0 {
+			a.mouths = append(a.mouths, a.newMouthWarningAt(pos))
+		} else {
+			a.resetMouthWarning(a.mouths[nearest], pos)
+		}
+		s.spinMouthAt = a.tick + cooldown
 	}
 }
 
@@ -401,6 +469,7 @@ func (a *Arena) updateMouths() {
 	for len(a.mouths) < target {
 		a.mouths = append(a.mouths, a.newMouthWarning())
 	}
+	a.ensureSpinnerMouths()
 }
 
 // detectMouthHits kills any unprotected snake whose head or body touches an

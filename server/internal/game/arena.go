@@ -763,6 +763,7 @@ func (a *Arena) step() {
 	}
 	a.foodTarget = a.foodTargetForRadius(a.arenaRadius, a.aliveHumans)
 	a.maxFood = a.foodAmbientCap()
+	a.updateSpinTracking()
 	a.updateMouths()
 
 	a.rebuildOrder()

@@ -1,0 +1,119 @@
+package game
+
+import (
+	"math"
+	"testing"
+)
+
+func TestSpinMetricsRecognizeTightLoop(t *testing.T) {
+	const (
+		loopRadius = 45.0
+		omega      = 4.0
+		dt         = 1.0 / spinSampleHz
+		count      = 45
+	)
+	circle := make([]spinSample, count)
+	for i := 0; i < count; i++ {
+		angle := omega * float64(i) * dt
+		circle[i] = spinSample{
+			pos:   Vec2{X: loopRadius * math.Cos(angle), Y: loopRadius * math.Sin(angle)},
+			angle: normalizeAngle(angle),
+		}
+	}
+	metrics := spinMetricsFor(circle, radiusForMass(testConfig(), testConfig().StartMass))
+	if !metrics.spinning() {
+		t.Fatalf("tight loop not detected as spinning: %+v", metrics)
+	}
+
+	straight := make([]spinSample, count)
+	for i := range straight {
+		x := 180 * float64(i) * dt
+		straight[i] = spinSample{pos: Vec2{X: x, Y: 0}, angle: 0}
+	}
+	if got := spinMetricsFor(straight, 13); got.spinning() {
+		t.Fatalf("straight movement detected as spinning: %+v", got)
+	}
+
+	zigzag := make([]spinSample, count)
+	for i := range zigzag {
+		angle := math.Sin(float64(i)*0.9) * 1.2
+		x := 180 * float64(i) * dt
+		zigzag[i] = spinSample{
+			pos:   Vec2{X: x, Y: 80 * math.Sin(float64(i)*0.9)},
+			angle: normalizeAngle(angle),
+		}
+	}
+	if got := spinMetricsFor(zigzag, 13); got.spinning() {
+		t.Fatalf("zigzag detected as spinning: %+v", got)
+	}
+}
+
+func TestSpinnerMouthRelocatesToSpinnerAfterFiveSeconds(t *testing.T) {
+	cfg := testConfig()
+	cfg.TickRate = 30
+	cfg.Bots = 0
+	cfg.ArenaRadius = 16000
+	cfg.Seed = 42
+	a := NewArena(cfg, nil)
+	a.arenaRadius = cfg.ArenaRadius
+	joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	s.ProtectUntil = 0
+	a.rebuildOrder()
+	a.mouths = []*Mouth{{
+		ID: 1, Pos: Vec2{X: 5000, Y: 0},
+		State: mouthStateActive, Until: 100000,
+	}}
+
+	advance := func(until int) {
+		t.Helper()
+		for i := int(a.tick) + 1; i <= until; i++ {
+			a.tick = uint64(i)
+			angle := 4.0 * float64(i) / float64(cfg.TickRate)
+			s.Angle = normalizeAngle(angle)
+			s.Head = Vec2{X: 45 * math.Cos(angle), Y: 45 * math.Sin(angle)}
+			a.updateSpinTracking()
+			a.updateMouths()
+		}
+	}
+	advance(cfg.TickRate * 4)
+	if a.mouths[0].Pos != (Vec2{X: 5000, Y: 0}) || a.mouths[0].State != mouthStateActive {
+		t.Fatalf("mouth moved before 5s of spinning: %+v", a.mouths[0])
+	}
+	advance(cfg.TickRate * 6)
+	m := a.mouths[0]
+	if m.State != mouthStateWarning {
+		t.Fatalf("spinner mouth state = %d, want warning", m.State)
+	}
+	if dist := math.Hypot(m.Pos.X, m.Pos.Y); math.Abs(dist-45) > 1 {
+		t.Fatalf("spinner mouth at distance %.1f from loop center, want on the loop (~45)", dist)
+	}
+}
+
+func TestSpinnerMouthNotRelocatedWhenMouthNearby(t *testing.T) {
+	cfg := testConfig()
+	cfg.TickRate = 30
+	cfg.Bots = 0
+	a := NewArena(cfg, nil)
+	a.arenaRadius = cfg.ArenaRadius
+	joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	s.ProtectUntil = 0
+	a.rebuildOrder()
+	nearPos := Vec2{X: 300, Y: 0}
+	a.mouths = []*Mouth{{
+		ID: 1, Pos: nearPos,
+		State: mouthStateActive, Until: 100000,
+	}}
+	for i := 1; i <= cfg.TickRate*6; i++ {
+		a.tick = uint64(i)
+		angle := 4.0 * float64(i) / float64(cfg.TickRate)
+		s.Angle = normalizeAngle(angle)
+		s.Head = Vec2{X: 45 * math.Cos(angle), Y: 45 * math.Sin(angle)}
+		a.updateSpinTracking()
+		a.updateMouths()
+	}
+	if a.mouths[0].Pos != nearPos || a.mouths[0].State != mouthStateActive {
+		t.Fatalf("nearby mouth was relocated for spinner: %+v", a.mouths[0])
+	}
+}

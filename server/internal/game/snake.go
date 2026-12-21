@@ -88,6 +88,14 @@ type Snake struct {
 	StopUntil   uint64
 	StopReadyAt uint64
 
+	// Anti-spin detector state (see spin.go).
+	spinSamples []spinSample
+	spinHead    int
+	spinLen     int
+	spinActive  bool
+	spinSince   uint64
+	spinMouthAt uint64
+
 	// Temporary emote shown above the head while EmoteUntil > arena.tick.
 	Emote      uint8
 	EmoteUntil uint64
