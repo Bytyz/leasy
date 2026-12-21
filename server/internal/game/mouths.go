@@ -16,6 +16,10 @@ type Mouth struct {
 	State   uint8
 	Until   uint64
 	ChewSeq uint8
+	// DangerTick is the tick when an active mouth starts killing snakes:
+	// during the warning phase there is no collision, and after activation
+	// the mouth is harmless until its client appear animation finishes.
+	DangerTick uint64
 	// PhaseTick is the tick the current phase (warning or active) began. A
 	// viewer whose previous snapshot predates it sees the mouth appear or
 	// activate in place; otherwise a newly sent mouth merely entered its view.
@@ -43,6 +47,8 @@ const (
 	// Mouths are rendered and collide at half the head radius of a maximum
 	// mass snake.
 	mouthRadiusScale = 0.5
+	// Match MOUTH_APPEAR_MS in client/src/game/mouth-animation.ts.
+	mouthAppearMs = 450
 	// A mouth should appear in the middle of a nearby group of snakes: live
 	// snake heads within this radius vote for a spawn center.
 	mouthClusterRadius    = 1000.0
@@ -54,6 +60,18 @@ const (
 )
 
 // mouthRadius is half the head radius of a maximum-mass (5000) snake.
+// mouthArmDelayTicks covers the client's appear animation plus one snapshot
+// interval, so a mouth that just finished its red-line warning cannot kill
+// before players can actually see the mouth on screen.
+func (a *Arena) mouthArmDelayTicks() uint64 {
+	ms := mouthAppearMs + 1000/a.cfg.SnapshotRate
+	ticks := (a.cfg.TickRate*ms + 999) / 1000
+	if ticks < 1 {
+		ticks = 1
+	}
+	return uint64(ticks)
+}
+
 func (a *Arena) mouthRadius() float64 {
 	return radiusForMass(a.cfg, maxSnakeMass) * mouthRadiusScale
 }
@@ -374,6 +392,7 @@ func (a *Arena) updateMouths() {
 		} else if m.State == mouthStateWarning && a.tick >= m.Until {
 			m.State = mouthStateActive
 			m.PhaseTick = a.tick
+			m.DangerTick = a.tick + a.mouthArmDelayTicks()
 			life := mouthLifeMinSeconds + a.rng.Intn(mouthLifeMaxSeconds-mouthLifeMinSeconds+1)
 			m.Until = a.tick + uint64(a.cfg.TickRate*life)
 		}
@@ -394,7 +413,7 @@ func (a *Arena) detectMouthHits() {
 	a.refreshSlotRadii()
 	mouthR := a.mouthRadius()
 	for _, m := range a.mouths {
-		if m == nil || m.State != mouthStateActive {
+		if m == nil || m.State != mouthStateActive || a.tick < m.DangerTick {
 			continue
 		}
 		queryR := mouthR + maxBodyRadius + 4

@@ -266,6 +266,52 @@ func TestMouthsOnlyKillDuringActivePhase(t *testing.T) {
 	}
 }
 
+func TestMouthDoesNotKillUntilAppearAnimationEnds(t *testing.T) {
+	cfg := testConfig()
+	cfg.Bots = 0
+	a := NewArena(cfg, nil)
+	p := joinPlayer(a, 1, 0, &fakeConn{})
+	s := a.snakes[1]
+	s.ProtectUntil = 0
+	s.Head = Vec2{}
+	s.Segments = []Vec2{{}}
+	a.tick = 100
+	m := &Mouth{ID: 1, Pos: Vec2{}, State: mouthStateWarning, Until: a.tick, PhaseTick: a.tick}
+	a.mouths = []*Mouth{m}
+	a.updateMouths()
+	if m.State != mouthStateActive {
+		t.Fatalf("state = %d, want active", m.State)
+	}
+	if m.DangerTick <= a.tick {
+		t.Fatalf("DangerTick = %d, want > activation tick %d", m.DangerTick, a.tick)
+	}
+	retry := func() {
+		t.Helper()
+		a.segGrid.reset()
+		a.rebuildOrder()
+		a.indexSnake(s)
+		clear(a.deaths)
+		a.detectMouthHits()
+	}
+	// Activation tick: active mouth is appearing, no collision yet.
+	retry()
+	if _, dead := a.deaths[p.ID]; dead {
+		t.Fatal("active mouth killed during its appear animation")
+	}
+	// One tick before DangerTick: still harmless.
+	a.tick = m.DangerTick - 1
+	retry()
+	if _, dead := a.deaths[p.ID]; dead {
+		t.Fatal("mouth killed before its appear animation finished")
+	}
+	// From DangerTick onward the active mouth kills a touching snake.
+	a.tick = m.DangerTick
+	retry()
+	if _, dead := a.deaths[p.ID]; !dead {
+		t.Fatal("mouth did not kill after its appear animation finished")
+	}
+}
+
 // An active mouth is never cut off mid-life when the snake count drops: it
 // finishes its life and is retired without a replacement. Pending warnings
 // above the target are dropped at once.
