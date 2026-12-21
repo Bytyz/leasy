@@ -87,7 +87,7 @@ func (a *Arena) mouthRadius() float64 {
 	return radiusForMass(a.cfg, maxSnakeMass) * mouthRadiusScale
 }
 
-func (a *Arena) targetTotalMouthCount() int {
+func (a *Arena) targetMouthCount() int {
 	n := len(a.snakes)
 	if n <= 0 {
 		return 0
@@ -95,19 +95,14 @@ func (a *Arena) targetTotalMouthCount() int {
 	return (n + mouthCountDivisor - 1) / mouthCountDivisor
 }
 
-// targetMouthCount is the number of real (dangerous) mouths: half of the
-// old total, rounded up so even a lone snake always has a real mouth.
-func (a *Arena) targetMouthCount() int {
-	total := a.targetTotalMouthCount()
-	if total <= 0 {
-		return 0
-	}
-	return (total + 1) / 2
+// targetFakeMouthCount adds harmless warning-only scares on top of the real
+// mouths: half of the real count, rounded down.
+func (a *Arena) targetFakeMouthCount() int {
+	return a.targetMouthCount() / 2
 }
 
-// targetFakeMouthCount fills the other half with harmless warning-only scares.
-func (a *Arena) targetFakeMouthCount() int {
-	return a.targetTotalMouthCount() - a.targetMouthCount()
+func (a *Arena) targetTotalMouthCount() int {
+	return a.targetMouthCount() + a.targetFakeMouthCount()
 }
 
 type mouthClusterCandidate struct {
@@ -457,10 +452,10 @@ func (a *Arena) ensureSpinnerMouths() {
 	}
 }
 
-// updateMouths keeps the total mouth appearances at ceil(live snakes / 10):
-// half (rounded up) are real mouths with the warning -> active lifecycle and
-// half (rounded down) are fake warnings that vanish after 5 seconds. It also
-// relocates mouths that fall outside a shrinking arena.
+// updateMouths keeps the real mouths at ceil(live snakes / 10) and adds half
+// as many (rounded down) fake warning-only mouths on top. Real mouths follow
+// the warning -> active lifecycle; fake warnings vanish after 5 seconds. It
+// also relocates mouths that fall outside a shrinking arena.
 //
 // When there are more mouths than the target, pending warnings (not yet
 // dangerous) are dropped at once; an active real mouth is never cut off
