@@ -81,9 +81,7 @@ export class UI {
   private menuLogo = byId<HTMLHeadingElement>('menu-logo');
   private scoreEl = byId<HTMLDivElement>('score');
   private rankEl = byId<HTMLDivElement>('rank');
-  private orbCountEl = byId<HTMLDivElement>('orb-count');
   private realPlayersEl = byId<HTMLDivElement>('real-players');
-  private massEl = byId<HTMLDivElement>('mass');
   private leaderboardEl = byId<HTMLOListElement>('leaderboard');
   private pingEl = byId<HTMLDivElement>('ping');
   private deathScore = byId<HTMLSpanElement>('death-score');
@@ -106,9 +104,8 @@ export class UI {
   private killsEl = byId<HTMLElement>('kills-count');
   private recordsEl = byId<HTMLOListElement>('records');
 
-  private pendingScore: { score: number; mass: number } | null = null;
+  private pendingScore: number | null = null;
   private pendingRank: { rank: number; total: number } | null = null;
-  private pendingOrbCount: number | null = null;
   private pendingRealPlayers: number | null = null;
   private pendingLeaderboard: { entries: LeaderboardEntry[]; selfId: number } | null = null;
   private pendingPing: number | null = null;
@@ -436,8 +433,8 @@ export class UI {
     }, OVERLAY_FADE_OUT_MS);
   }
 
-  setScore(score: number, mass: number): void {
-    this.pendingScore = { score, mass };
+  setScore(score: number): void {
+    this.pendingScore = score;
     this.queueValueUpdate();
   }
 
@@ -457,11 +454,6 @@ export class UI {
     }
   }
 
-  setOrbCount(count: number): void {
-    this.pendingOrbCount = Math.max(0, Math.floor(count));
-    this.queueValueUpdate();
-  }
-
   setRealPlayers(count: number): void {
     this.pendingRealPlayers = Math.max(0, Math.floor(count));
     this.queueValueUpdate();
@@ -474,20 +466,14 @@ export class UI {
   }
 
   private flushValueUpdates(): void {
-    if (this.pendingScore) {
-      const { score, mass } = this.pendingScore;
+    if (this.pendingScore !== null) {
+      this.scoreEl.textContent = this.pendingScore.toLocaleString('en-US');
       this.pendingScore = null;
-      this.scoreEl.textContent = score.toLocaleString('en-US');
-      this.massEl.textContent = `mass ${Math.round(mass)}`;
     }
     if (this.pendingRank) {
       const { rank, total } = this.pendingRank;
       this.pendingRank = null;
       this.rankEl.textContent = rank >= 1 && total >= 1 ? `#${rank} / ${total}` : '#- / -';
-    }
-    if (this.pendingOrbCount !== null) {
-      this.orbCountEl.textContent = `BONUSES ${this.pendingOrbCount}`;
-      this.pendingOrbCount = null;
     }
     if (this.pendingRealPlayers !== null) {
       this.realPlayersEl.textContent = String(this.pendingRealPlayers);
@@ -513,7 +499,6 @@ export class UI {
     }
     this.pendingScore = null;
     this.pendingRank = null;
-    this.pendingOrbCount = null;
     this.pendingRealPlayers = null;
     this.pendingLeaderboard = null;
     this.pendingPing = null;
@@ -522,7 +507,6 @@ export class UI {
 
   setFinalScore(score: number): void {
     this.scoreEl.textContent = score.toLocaleString('en-US');
-    this.massEl.textContent = 'final score';
   }
 
   setProfileStats(stats: ProfileStats): void {

@@ -25,7 +25,7 @@ export type BonusTimerKind = 'speed' | 'slow' | 'invis' | 'zoom' | 'antizoom' | 
 const BONUS_TIMER_KINDS: readonly BonusTimerKind[] = ['speed', 'slow', 'invis', 'zoom', 'antizoom', 'invert', 'magnet'];
 
 export interface GameCallbacks {
-  onScore(score: number, mass: number): void;
+  onScore(score: number): void;
   onRank(rank: number, total: number): void;
   onEat(): void;
   onEatRequest(foodId: number): void;
@@ -648,7 +648,7 @@ export class Game {
       }
       if (this.lastScore !== score) {
         this.lastScore = score;
-        this.callbacks.onScore(score, selfSnap.mass);
+        this.callbacks.onScore(score);
       }
       if (this.lastRank !== snapshot.rank || this.lastTotal !== snapshot.total) {
         this.lastRank = snapshot.rank;

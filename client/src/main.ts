@@ -111,7 +111,7 @@ function refreshProfile(serverId?: string): void {
 
 const audio = new AudioManager();
 const game = new Game(gameRoot, minimap, {
-  onScore: (score, mass) => ui?.setScore(score, mass),
+  onScore: (score) => ui?.setScore(score),
   onRank: (rank, total) => ui?.setRank(rank, total),
   onEat: () => audio.eat(),
   onEatRequest: (foodId) => client?.eat(foodId),
@@ -257,7 +257,6 @@ function makeClient(): GameClient {
       applyControl();
     },
     onSnapshot(snapshot) {
-      ui?.setOrbCount(snapshot.orbTotal);
       ui?.setRealPlayers(snapshot.realPlayers);
       game.applySnapshot(snapshot);
     },
