@@ -117,12 +117,13 @@ func (a *Arena) snakeSlowed(s *Snake) bool {
 	return s != nil && s.StopUntil > 0 && a.tick <= s.StopUntil
 }
 
-// Boost drain is 2% of current mass per second up to mass 100, then falls
-// linearly to 1% at mass 2000 and stays there. The absolute loss is capped
-// at 20 mass per second.
+// Boost drain starts at 5% of current mass per second at mass 20, falls
+// linearly to 2% at mass 100, then falls linearly to 1% at mass 2000 and
+// stays there. The absolute loss is capped at 20 mass per second.
 const (
-	boostDrainLowMass       = 100.0
+	boostDrainMidMass       = 100.0
 	boostDrainHighMass      = 2000.0
+	boostDrainMidRate       = 0.02
 	boostDrainMinRate       = 0.01
 	boostDrainMaxMassPerSec = 20.0
 )
@@ -131,15 +132,23 @@ func (a *Arena) boostDrainRate(s *Snake) float64 {
 	if s == nil || a.cfg.BoostDrain <= 0 {
 		return 0
 	}
-	startRate := a.cfg.BoostDrain
-	if s.Mass <= boostDrainLowMass {
-		return startRate
+	maxRate := a.cfg.BoostDrain
+	if s.Mass <= a.cfg.MinBoostMass {
+		return maxRate
+	}
+	if s.Mass <= boostDrainMidMass {
+		span := boostDrainMidMass - a.cfg.MinBoostMass
+		if span <= 0 {
+			return boostDrainMidRate
+		}
+		t := (s.Mass - a.cfg.MinBoostMass) / span
+		return maxRate + (boostDrainMidRate-maxRate)*t
 	}
 	if s.Mass >= boostDrainHighMass {
 		return boostDrainMinRate
 	}
-	t := (s.Mass - boostDrainLowMass) / (boostDrainHighMass - boostDrainLowMass)
-	return startRate + (boostDrainMinRate-startRate)*t
+	t := (s.Mass - boostDrainMidMass) / (boostDrainHighMass - boostDrainMidMass)
+	return boostDrainMidRate + (boostDrainMinRate-boostDrainMidRate)*t
 }
 
 func (a *Arena) boostDrainPerSecond(s *Snake) float64 {
@@ -191,8 +200,9 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	targetSpeed := a.cfg.BaseSpeed
 	if s.Boosting {
 		targetSpeed = a.cfg.BoostSpeed
-		// Boost drains 2% of current mass per second up to mass 100, falls
-		// linearly to 1% at mass 2000, and is capped at 20 mass per second.
+		// Boost drains 5% of current mass per second at mass 20, falls
+		// linearly to 2% at mass 100, then linearly to 1% at mass 2000,
+		// and is capped at 20 mass per second.
 		drain := a.boostDrainPerSecond(s) * dt
 		if s.Mass-drain < a.cfg.MinBoostMass {
 			drain = s.Mass - a.cfg.MinBoostMass

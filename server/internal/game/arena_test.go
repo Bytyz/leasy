@@ -404,15 +404,20 @@ func TestSimplifyBodyPreservesBends(t *testing.T) {
 	}
 }
 
-func TestBoostDrainFallsLinearlyFromTwoPercentToOnePercent(t *testing.T) {
+func TestBoostDrainFallsFromFiveToTwoPercentThenOnePercent(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	cases := []struct {
 		mass float64
 		want float64
 	}{
-		{20, 0.02},
-		{30, 0.02},
-		{99.9, 0.02},
+		{20, 0.05},
+		{30, 0.04625},
+		{40, 0.0425},
+		{50, 0.03875},
+		{60, 0.035},
+		{70, 0.03125},
+		{80, 0.0275},
+		{90, 0.02375},
 		{100, 0.02},
 		{200, 0.019473684210526315},
 		{300, 0.01894736842105263},
@@ -427,6 +432,7 @@ func TestBoostDrainFallsLinearlyFromTwoPercentToOnePercent(t *testing.T) {
 	}
 	for i, tc := range cases {
 		s := a.newSnake(uint32(i+1), "snake", 0, false, Vec2{}, 0, tc.mass)
+		s.Mass = tc.mass // newSnake clamps up to StartMass; test the rate at exact mass
 		if got := a.boostDrainRate(s); math.Abs(got-tc.want) > 1e-12 {
 			t.Fatalf("mass %v: drain rate = %v, want %v", tc.mass, got, tc.want)
 		}
@@ -438,6 +444,7 @@ func TestBoostDrainFallsLinearlyFromTwoPercentToOnePercent(t *testing.T) {
 	small.Boost = true
 	large.Boost = true
 	smallBefore, largeBefore := small.Mass, large.Mass
+	smallRate := a.boostDrainRate(small)
 	largeRate := a.boostDrainRate(large)
 
 	a.moveSnake(small, dt)
@@ -445,7 +452,7 @@ func TestBoostDrainFallsLinearlyFromTwoPercentToOnePercent(t *testing.T) {
 
 	smallLoss := smallBefore - small.Mass
 	largeLoss := largeBefore - large.Mass
-	wantSmall := smallBefore * 0.02 * dt
+	wantSmall := smallBefore * smallRate * dt
 	wantLarge := largeBefore * largeRate * dt
 	if math.Abs(smallLoss-wantSmall) > 1e-9 {
 		t.Fatalf("start-mass boost loss = %v, want %v", smallLoss, wantSmall)
@@ -457,7 +464,7 @@ func TestBoostDrainFallsLinearlyFromTwoPercentToOnePercent(t *testing.T) {
 		t.Fatalf("large snake loss %v is not greater than small loss %v", largeLoss, smallLoss)
 	}
 
-	// Absolute cap: 2% falling to 1% is still capped at 20 mass/s.
+	// Absolute cap: the progressive percentage is still capped at 20 mass/s.
 	justBelow := a.newSnake(102, "below", 0, false, Vec2{}, 0, 1800)
 	if got, want := a.boostDrainPerSecond(justBelow), 19.894736842105264; math.Abs(got-want) > 1e-9 {
 		t.Fatalf("mass 1800 drain/sec = %v, want %v", got, want)
@@ -477,13 +484,13 @@ func TestBoostDrainFallsLinearlyFromTwoPercentToOnePercent(t *testing.T) {
 		t.Fatalf("huge snake drain/sec = %v, want 20", got)
 	}
 
-	// Default config starts at 2% up to mass 100.
-	if math.Abs(a.cfg.BoostDrain-0.02) > 1e-12 {
-		t.Fatalf("BoostDrain = %v, want 0.02 (2%% up to mass 100)", a.cfg.BoostDrain)
+	// Default config starts at 5% at the minimum boost mass.
+	if math.Abs(a.cfg.BoostDrain-0.05) > 1e-12 {
+		t.Fatalf("BoostDrain = %v, want 0.05 (5%% at mass 20)", a.cfg.BoostDrain)
 	}
 }
 
-func TestOwnBoostCrumbsNearlyOffsetSmallSnakeDrain(t *testing.T) {
+func TestOwnBoostCrumbsPartiallyOffsetSmallSnakeDrain(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	a.foods = nil
 	a.foodByID = make(map[uint32]*Food)
@@ -519,11 +526,11 @@ func TestOwnBoostCrumbsNearlyOffsetSmallSnakeDrain(t *testing.T) {
 	if dropped <= 0 || eaten <= dropped*0.5 {
 		t.Fatalf("own boost crumbs collected = %v of %v, want > 50%%", eaten, dropped)
 	}
-	// At mass 90 the small-snake 2%/s drain is close to the value of the
-	// collected crumbs: it must not collapse toward MinBoostMass, but with
-	// the 2% tier it no longer yields the old 1% net growth either.
-	if gain := s.Mass - startMass; gain <= -10 || gain >= 10 {
-		t.Fatalf("mass change over 60s = %v from %v, want small net change", gain, startMass)
+	// At mass 90 the 2.375%/s drain is larger than the collected crumbs, so
+	// boosting no longer grows the snake; crumbs still offset a large part of
+	// the loss and the snake must not collapse toward MinBoostMass quickly.
+	if gain := s.Mass - startMass; gain >= 0 || gain <= -40 {
+		t.Fatalf("mass change over 60s = %v from %v, want moderate net loss", gain, startMass)
 	}
 }
 
@@ -1135,6 +1142,7 @@ func TestSlowAbility(t *testing.T) {
 	prev := s.Head
 	massBefore = s.Mass
 	speedBefore = s.Speed
+	boostRate := a.boostDrainRate(s)
 	a.moveSnake(s, 1.0/30.0)
 	wantBoost := a.cfg.BoostSpeed * 0.5
 	if !(s.Speed < speedBefore && s.Speed > wantBoost) {
@@ -1146,7 +1154,7 @@ func TestSlowAbility(t *testing.T) {
 	if !s.Boosting {
 		t.Fatal("boost should stay active while slowed")
 	}
-	if want := massBefore - massBefore*a.boostDrainRate(s)/30.0; math.Abs(s.Mass-want) > 1e-6 {
+	if want := massBefore - massBefore*boostRate/30.0; math.Abs(s.Mass-want) > 1e-6 {
 		t.Fatalf("mass after slowed boost = %v, want %v", s.Mass, want)
 	}
 

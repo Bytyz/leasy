@@ -144,7 +144,7 @@ f32 minBoostMass
 f32 baseSpeed
 f32 boostSpeed
 f32 turnRate
-f32 boostDrain          // доля массы в секунду при ускорении: 2% при массе 20–100, линейно до 1% при 2000, далее 1%; не более 20 массы/с
+f32 boostDrain          // доля массы в секунду при ускорении: 5% при массе 20, линейно до 2% при 100, затем до 1% при 2000, далее 1%; не более 20 массы/с
 f32 radiusBase
 f32 radiusScale
 f32 spacingFactor
