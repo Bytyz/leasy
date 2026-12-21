@@ -43,6 +43,14 @@ const (
 	// Mouths are rendered and collide at half the head radius of a maximum
 	// mass snake.
 	mouthRadiusScale = 0.5
+	// A mouth should appear in the middle of a nearby group of snakes: live
+	// snake heads within this radius vote for a spawn center.
+	mouthClusterRadius    = 1000.0
+	mouthClusterRadius2   = mouthClusterRadius * mouthClusterRadius
+	mouthClusterMinSnakes = 3
+	// Keep a new cluster spawn away from existing mouths, as before.
+	mouthClusterMinGap  = 1000.0
+	mouthClusterMinGap2 = mouthClusterMinGap * mouthClusterMinGap
 )
 
 // mouthRadius is half the head radius of a maximum-mass (5000) snake.
@@ -58,12 +66,181 @@ func (a *Arena) targetMouthCount() int {
 	return (n + mouthCountDivisor - 1) / mouthCountDivisor
 }
 
+type mouthClusterCandidate struct {
+	pos       Vec2
+	count     int
+	gap2      float64 // squared distance to the nearest existing mouth
+	tightness float64 // mean squared distance from the center
+}
+
+type mouthHeadBucket struct {
+	x, y int
+	pts  []Vec2
+}
+
+// pickMouthSpawnPos places a mouth in the center of the local snake group
+// with the most live heads nearby (at least 3, typically 3-4). If no such
+// group exists (or every group is next to an existing mouth), fall back to
+// the old spread-out random placement.
 func (a *Arena) pickMouthSpawnPos() Vec2 {
 	radius := a.mouthRadius()
 	maxR := a.arenaRadius - radius
 	if maxR <= 0 {
 		return Vec2{}
 	}
+	maxR2 := maxR * maxR
+
+	heads := make([]Vec2, 0, len(a.order))
+	for _, s := range a.order {
+		if s == nil || s.removed || a.snakes[s.ID] != s {
+			continue
+		}
+		heads = append(heads, s.Head)
+	}
+	if len(heads) < mouthClusterMinSnakes {
+		return a.pickMouthSpawnSpread(maxR)
+	}
+
+	// Bucket heads in cells as wide as the cluster radius. A head within
+	// mouthClusterRadius of a cell seed can only be in the 3x3 neighbor cells.
+	bucketIndex := make(map[[2]int]int, len(heads))
+	buckets := make([]mouthHeadBucket, 0, len(heads))
+	for _, h := range heads {
+		key := [2]int{
+			int(math.Floor(h.X / mouthClusterRadius)),
+			int(math.Floor(h.Y / mouthClusterRadius)),
+		}
+		idx, ok := bucketIndex[key]
+		if !ok {
+			idx = len(buckets)
+			bucketIndex[key] = idx
+			buckets = append(buckets, mouthHeadBucket{x: key[0], y: key[1]})
+		}
+		buckets[idx].pts = append(buckets[idx].pts, h)
+	}
+
+	type clusterSummary struct {
+		pos       Vec2
+		count     int
+		tightness float64
+	}
+	collect := func(seed Vec2) clusterSummary {
+		cx := int(math.Floor(seed.X / mouthClusterRadius))
+		cy := int(math.Floor(seed.Y / mouthClusterRadius))
+		var sx, sy, sxx, syy float64
+		count := 0
+		for dx := -1; dx <= 1; dx++ {
+			for dy := -1; dy <= 1; dy++ {
+				idx, ok := bucketIndex[[2]int{cx + dx, cy + dy}]
+				if !ok {
+					continue
+				}
+				for _, p := range buckets[idx].pts {
+					px, py := p.X-seed.X, p.Y-seed.Y
+					if px*px+py*py > mouthClusterRadius2 {
+						continue
+					}
+					sx += p.X
+					sy += p.Y
+					sxx += p.X * p.X
+					syy += p.Y * p.Y
+					count++
+				}
+			}
+		}
+		if count == 0 {
+			return clusterSummary{}
+		}
+		fn := float64(count)
+		center := Vec2{X: sx / fn, Y: sy / fn}
+		variance := (sxx - sx*sx/fn + syy - sy*sy/fn) / fn
+		if variance < 0 {
+			variance = 0
+		}
+		return clusterSummary{pos: center, count: count, tightness: variance}
+	}
+
+	var bestFar, bestNear mouthClusterCandidate
+	bestFarOK, bestNearOK := false, false
+	consider := func(best *mouthClusterCandidate, bestOK *bool, candidate mouthClusterCandidate) {
+		if !*bestOK {
+			*best, *bestOK = candidate, true
+			return
+		}
+		better := candidate.count > best.count
+		if candidate.count == best.count {
+			switch {
+			case candidate.gap2 != best.gap2:
+				better = candidate.gap2 > best.gap2
+			case candidate.tightness != best.tightness:
+				better = candidate.tightness < best.tightness
+			case candidate.pos.X != best.pos.X:
+				better = candidate.pos.X < best.pos.X
+			case candidate.pos.Y != best.pos.Y:
+				better = candidate.pos.Y < best.pos.Y
+			}
+		}
+		if better {
+			*best = candidate
+		}
+	}
+	for _, b := range buckets {
+		var sx, sy float64
+		for _, p := range b.pts {
+			sx += p.X
+			sy += p.Y
+		}
+		seed := Vec2{X: sx / float64(len(b.pts)), Y: sy / float64(len(b.pts))}
+		cluster := collect(seed)
+		if cluster.count < mouthClusterMinSnakes {
+			continue
+		}
+		// Recenter once on the centroid so the mouth lands in the middle of
+		// the whole group, not on the seed snake's side of it.
+		cluster = collect(cluster.pos)
+		if cluster.count < mouthClusterMinSnakes {
+			continue
+		}
+		center := cluster.pos
+		if center.X*center.X+center.Y*center.Y > maxR2 {
+			continue
+		}
+		gap2 := math.MaxFloat64
+		for _, m := range a.mouths {
+			if m == nil {
+				continue
+			}
+			if d2 := dist2(center, m.Pos); d2 < gap2 {
+				gap2 = d2
+			}
+		}
+		candidate := mouthClusterCandidate{
+			pos:       center,
+			count:     cluster.count,
+			gap2:      gap2,
+			tightness: cluster.tightness,
+		}
+		if gap2 >= mouthClusterMinGap2 {
+			consider(&bestFar, &bestFarOK, candidate)
+		}
+		minOverlap := 2*radius + 40
+		if gap2 >= minOverlap*minOverlap {
+			consider(&bestNear, &bestNearOK, candidate)
+		}
+	}
+	if bestFarOK {
+		return bestFar.pos
+	}
+	if bestNearOK {
+		return bestNear.pos
+	}
+	return a.pickMouthSpawnSpread(maxR)
+}
+
+// pickMouthSpawnSpread is the fallback when no cluster is available: sample
+// several candidates and keep the one farthest from existing mouths.
+func (a *Arena) pickMouthSpawnSpread(maxR float64) Vec2 {
+	radius := a.mouthRadius()
 	// Prefer spots away from existing mouths: sample several candidates and
 	// keep the roomiest one. The target separation shrinks as the map fills
 	// with mouths, so dense arenas still find valid positions.
