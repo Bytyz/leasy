@@ -1370,6 +1370,28 @@ h1 span {
   color: #ff6bc1;
 }
 
+.menu-legal {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.menu-legal a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.menu-legal a:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
 .sound-toggle:hover {
   color: var(--text);
   border-color: rgba(134, 165, 215, 0.35);

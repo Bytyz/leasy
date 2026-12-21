@@ -30,7 +30,7 @@
 	header @static Cache-Control "public, max-age=31536000, immutable"
 	# Unhashed files from client/public keep their names across releases:
 	# cache them for a day (the deploy purges them from the Cloudflare cache).
-	@public path /emotes/* /mouths/* /favicon.svg /icon-192.png /icon-512.png /apple-touch-icon.png /og-image.png /robots.txt /sitemap.xml /site.webmanifest /.well-known/*
+	@public path /emotes/* /mouths/* /favicon.svg /icon-192.png /icon-512.png /apple-touch-icon.png /og-image.png /robots.txt /sitemap.xml /site.webmanifest /privacy.html /terms.html /.well-known/*
 	header @public Cache-Control "public, max-age=86400"
 	# The server directory changes rarely and is purged on deploy (N12).
 	@directory path /servers.json
