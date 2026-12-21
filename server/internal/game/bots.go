@@ -604,8 +604,7 @@ const (
 	superBoostMinClear   = 65.0
 	superBoostMinWall    = 130.0
 	// Super bots boost throughout the early/mid game, but stop once mass
-	// exceeds 500 (length 5000, where the percentage drain reaches 3%/s and
-	// keeps growing) to preserve their total mass.
+	// exceeds 500 to preserve their total mass.
 	superBoostMaxMass = 500.0
 	// Pro-level pickup precision for super bots: lets their cautious safe
 	// routes still graze food slightly off the exact head contour.

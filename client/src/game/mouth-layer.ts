@@ -17,7 +17,7 @@ import { seed01, type ViewRect } from './util';
 const MOUTH_MASS = 5000;
 // Must match mouthRadiusScale in server/internal/game/mouths.go.
 const MOUTH_SIZE_SCALE = 0.5;
-const MOUTH_CHEW_MS = 900;
+const MOUTH_CHEW_MS = 1350;
 const MOUTH_WARNING_SECONDS = 5;
 // The mouth artwork's outer lip is a ~84px radius circle inside the 192px
 // frame; scaling by mouthRadius/84 makes the visual match the server hitbox.
@@ -118,6 +118,11 @@ export class MouthLayer {
   constructor(onSound?: MouthSoundListener) {
     this.onSound = onSound;
     this.container.addChild(this.warningGfx);
+  }
+
+  /** Visual radius in world units (matches the server hitbox). */
+  get radius(): number {
+    return this.mouthRadius;
   }
 
   /**

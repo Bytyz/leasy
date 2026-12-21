@@ -77,15 +77,15 @@ type viewerSync struct {
 	orbTotal uint16
 	orbs     []orbSlot
 	mouths   []mouthSlot
-	mouthGen uint64            // Arena.mouthGen the mouth table matches; 0 = never
+	mouthGen uint64 // Arena.mouthGen the mouth table matches; 0 = never
 	// Center and radius of the viewer's mouth visibility: the head and view
 	// radius of its last live snapshot, kept while dead so the mouth that
 	// caught the snake still chews on its screen.
 	mouthCenter Vec2
 	mouthViewR  float64
 	mouthViewOK bool
-	lbNames  map[uint16]uint32 // leaderboard names sent: net ID -> ident
-	slots    slotTable         // remote record slots (N15)
+	lbNames     map[uint16]uint32 // leaderboard names sent: net ID -> ident
+	slots       slotTable         // remote record slots (N15)
 }
 
 // slotTable maps net IDs to the one-byte record slots of one viewer. A slot
@@ -179,8 +179,8 @@ type snapEncoder struct {
 	// began later appear in place, others entered the view. After a reset
 	// it is the maximum, so everything already there just enters the view.
 	mouthSince uint64
-	subPool   []*foodSub
-	lod       lodScratch
+	subPool    []*foodSub
+	lod        lodScratch
 	// visStamp[slot] == visGen marks a snake of Arena.order already tested
 	// for the current viewer (a snake can sit in several visGrid cells).
 	visStamp []uint32

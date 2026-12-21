@@ -14,9 +14,8 @@ WorkingDirectory=/var/lib/leasy-super
 EnvironmentFile=/etc/leasy/game-super.env
 Environment=GOGC=300
 Environment=GOMEMLIMIT=1GiB
-# -max-players fits GOMEMLIMIT (S14): 1000 players need ~6 GiB on the main
-# arena. X-Real-IP is trusted only from Caddy on loopback.
-ExecStart=/opt/leasy/current/game -addr 127.0.0.1:8082 -max-players 300 -bots 3 -arena-radius 16000 -view-radius 2400 -profiles /var/lib/leasy-super/profiles.json -secret-file /var/lib/leasy-super/join.secret -trusted-proxy-cidrs 127.0.0.0/8,::1/128 -allowed-origins https://leasy.fun,https://www.leasy.fun
+# X-Real-IP is trusted only from Caddy on loopback.
+ExecStart=/opt/leasy/current/game -addr 127.0.0.1:8082 -max-players 1000 -bots 3 -arena-radius 16000 -view-radius 2400 -profiles /var/lib/leasy-super/profiles.json -secret-file /var/lib/leasy-super/join.secret -trusted-proxy-cidrs 127.0.0.0/8,::1/128 -allowed-origins https://leasy.fun,https://www.leasy.fun
 Restart=always
 RestartSec=2
 TimeoutStopSec=10

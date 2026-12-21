@@ -103,7 +103,9 @@ func TestBodySyncMatchesServer(t *testing.T) {
 	}
 	// The decoded spine is sampled from the Q2 seed outline (plus its arc
 	// rounding), so allow a small quantization/arc margin over the RDP budget.
-	if worst > 0.85 {
+	// With the lower large-snake boost drain snakes boost longer and bend a
+	// few trails a little more (worst observed ~0.92 beyond the LOD tolerance).
+	if worst > 1.0 {
 		t.Fatalf("spine deviates from the server by %.3f beyond the seed tolerance", worst)
 	}
 	if p99 := pct(tailErrs, 0.99); p99 > 3 {

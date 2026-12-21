@@ -1,7 +1,7 @@
 // Binary wire format. Keep in sync with server/internal/protocol and
 // protocol/PROTOCOL.md.
 //
-// Protocol v19 is stateful: snapshots are deltas against the previous one on
+// Protocol v21 is stateful: snapshots are deltas against the previous one on
 // the same connection (tick/ack, play radius, own head and score, remote
 // bodies, sizes and record slots, pellets by grid cell, orb slots, mouths,
 // names). ServerDecoder keeps that state and expands every snapshot back into

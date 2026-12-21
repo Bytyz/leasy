@@ -117,31 +117,29 @@ func (a *Arena) snakeSlowed(s *Snake) bool {
 	return s != nil && s.StopUntil > 0 && a.tick <= s.StopUntil
 }
 
-// Boost drain grows by 0.5 percentage points for every 1000 length units
-// (mass * 10) from length 1000 to 9000: up to 1000 -> 1%, 2000 -> 1.5%,
-// 3000 -> 2%, 4000 -> 2.5%, ..., 9000+ -> 5% (the BoostDrain cap).
-// The absolute loss is also capped at boostDrainMaxMassPerSec regardless of
-// mass.
+// Boost drain is 2% of current mass per second up to mass 100, then falls
+// linearly to 1% at mass 2000 and stays there. The absolute loss is capped
+// at 20 mass per second.
 const (
-	boostDrainLengthStep    = 1000
-	boostDrainRateStep      = 0.005
+	boostDrainLowMass       = 100.0
+	boostDrainHighMass      = 2000.0
 	boostDrainMinRate       = 0.01
-	boostDrainMaxMassPerSec = 100.0
+	boostDrainMaxMassPerSec = 20.0
 )
 
 func (a *Arena) boostDrainRate(s *Snake) float64 {
 	if s == nil || a.cfg.BoostDrain <= 0 {
 		return 0
 	}
-	tier := uint64(scoreForMass(s.Mass)) / boostDrainLengthStep
-	rate := boostDrainMinRate
-	if tier > 1 {
-		rate += float64(tier-1) * boostDrainRateStep
+	startRate := a.cfg.BoostDrain
+	if s.Mass <= boostDrainLowMass {
+		return startRate
 	}
-	if rate > a.cfg.BoostDrain {
-		rate = a.cfg.BoostDrain
+	if s.Mass >= boostDrainHighMass {
+		return boostDrainMinRate
 	}
-	return rate
+	t := (s.Mass - boostDrainLowMass) / (boostDrainHighMass - boostDrainLowMass)
+	return startRate + (boostDrainMinRate-startRate)*t
 }
 
 func (a *Arena) boostDrainPerSecond(s *Snake) float64 {
@@ -193,9 +191,8 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	targetSpeed := a.cfg.BaseSpeed
 	if s.Boosting {
 		targetSpeed = a.cfg.BoostSpeed
-		// Boost drain grows as the snake grows: 1% up to length 1000,
-		// +0.5% for every 1000 length up to 5% at 9000+, with an absolute
-		// cap of 100 mass per second.
+		// Boost drains 2% of current mass per second up to mass 100, falls
+		// linearly to 1% at mass 2000, and is capped at 20 mass per second.
 		drain := a.boostDrainPerSecond(s) * dt
 		if s.Mass-drain < a.cfg.MinBoostMass {
 			drain = s.Mass - a.cfg.MinBoostMass

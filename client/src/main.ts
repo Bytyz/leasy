@@ -286,9 +286,9 @@ function makeClient(): GameClient {
       });
       refreshProfile(activeServerId);
       ui.setFinalScore(death.score);
-      // A mouth death waits long enough to show the full ~0.9s chew before
+      // A mouth death waits long enough to show the full ~1.35s chew before
       // the RESPAWN card covers the arena.
-      const deathDelayMs = death.deathCause === DeathCause.Mouth ? 1150 : 720;
+      const deathDelayMs = death.deathCause === DeathCause.Mouth ? 1600 : 720;
       deathUiTimer = window.setTimeout(() => {
         deathUiTimer = null;
         ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName, death.rank, death.deathCause);

@@ -268,14 +268,10 @@ jobs:
 
           purge_files
 
-          # Make sure the public root already serves the new hashed entry
-          # script. Fall back to a full purge only when the edge returned the
-          # real page (HTTP 200 HTML, no Cloudflare challenge) without the new
-          # hash: a bot challenge to the runner says nothing about the cache,
-          # and a needless full purge evicts every immutable /assets file (S16).
           asset=$(sed -n 's/.*src="\(\/assets\/index-[^"]*\.js\)".*/\1/p' artifacts/client/index.html | head -1)
           headers=$(mktemp)
           page=$(mktemp)
+          page_state=updated
           # Sets page_state to updated, stale (real HTML without the hash) or
           # unknown (challenge, error, non-HTML).
           check_public_html() {
@@ -291,7 +287,14 @@ jobs:
               page_state=unknown
             fi
           }
-          page_state=updated
+
+          # Per-URL purge did not reliably evict the cached root HTML (a stale
+          # "/" pointed at a removed /assets hash -> 404 -> endless loading).
+          # Always finish with purge_everything so fresh HTML is guaranteed;
+          # immutable /assets are simply re-fetched from origin once.
+          echo "::notice::Performing full Cloudflare cache purge to guarantee fresh HTML"
+          purge_everything
+          sleep 5
           if [ -n "$asset" ]; then
             for _ in 1 2 3 4 5; do
               check_public_html
@@ -299,17 +302,11 @@ jobs:
               sleep 3
             done
           fi
-          if [ "$page_state" = stale ]; then
-            echo "::warning::Selective purge did not expose ${asset} on https://${PUBLIC_HOST}/; falling back to purge_everything"
-            purge_everything
-            sleep 5
-            check_public_html
-          fi
           if [ "$page_state" != updated ]; then
             echo "::warning::Could not verify ${asset} on public HTML (state: ${page_state}; a Cloudflare bot challenge is likely when unknown)"
           fi
           rm -f "$headers" "$page"
-          echo "purged ${#urls[@]} URLs"
+          echo "purged ${#urls[@]} URLs and full cache"
 
       # Through Cloudflare: the origin no longer serves the game by IP.
       # Bot Fight Mode may challenge GitHub runner requests; fall back to the
