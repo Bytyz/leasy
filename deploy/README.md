@@ -360,8 +360,9 @@ maciej.ns.cloudflare.com
 |---|---|---|---|
 | `A` | `@` (`leasy.fun`) | `<IP origin>` | **Proxied** (обязательно) |
 | `CNAME` | `www` | `leasy.fun` | **Proxied** |
-| `MX` | `@` | `mx1.timeweb.ru` (10), `mx2.timeweb.ru` (20) | DNS only |
-| `TXT` | `@` | `v=spf1 include:_spf.timeweb.ru ~all` | DNS only |
+| `MX` | `@` | `route1/2/3.mx.cloudflare.net` (Cloudflare Email Routing) | DNS only |
+| `TXT` | `@` | `v=spf1 include:_spf.mx.cloudflare.net ~all` (Cloudflare Email Routing) | DNS only |
+| `TXT` | `cf2024-1._domainkey` | DKIM-запись Cloudflare Email Routing | DNS only |
 | `TXT` | `_acme-challenge` | значения DCV для Universal SSL | DNS only |
 
 Записи, указывающие на origin, должны быть только **Proxied**. Запись
@@ -383,7 +384,9 @@ HTTP-01 challenge Caddy обрабатывает до маршрутов сай�
 
 На стороне Timeweb после смены NS ничего делать не нужно: DNS теперь полностью
 управляется в Cloudflare, в Timeweb остаются только регистрация/продление
-домена. `MX` и SPF перенесены в Cloudflare, почта Timeweb продолжает работать.
+домена. Почта домена настроена через Cloudflare Email Routing: `info@leasy.fun`
+пересылается на `anatoly.lachugin@gmail.com`, а MX, SPF и DKIM-записи создаёт и
+блокирует Email Routing. Домен также не использует почту Timeweb.
 
 ### Обслуживание SSL
 
@@ -405,8 +408,8 @@ HTTP-01 challenge Caddy обрабатывает до маршрутов сай�
    `trusted_proxies` в Caddyfile можно оставить: без Cloudflare он просто не
    срабатывает. Если включали Authenticated Origin Pulls, уберите `client_auth`.
 2. В «Редакторе DNS» Timeweb вернуть `A @` и `A www` → IP сервера, удалить
-   `AAAA`-записи и добавить обратно `MX`/`TXT`. Caddy продолжит работать с
-   Let's Encrypt напрямую.
+   `AAAA`-записи и при необходимости заново добавить MX/SPF/DKIM выбранного
+   почтового провайдера. Caddy продолжит работать с Let's Encrypt напрямую.
 
 ## Альтернатива: docker-compose (локально / на своём хосте)
 

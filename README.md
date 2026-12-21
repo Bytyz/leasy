@@ -404,7 +404,8 @@ systemd + Caddy, origin закрыт за Cloudflare) workflow
   делегированы Cloudflare (`eve` / `maciej.ns.cloudflare.com`), DNS и Universal
   SSL в Cloudflare, режим **Full (strict)**; origin — Caddy с сертификатами
   Let's Encrypt, которые продлеваются автоматически;
-- `MX` и SPF Timeweb перенесены в Cloudflare — почта продолжает работать;
+- DNS домена управляется в Cloudflare; `info@leasy.fun` пересылается на Gmail
+  через Cloudflare Email Routing;
 - подробности и обслуживание SSL — в [deploy/README.md](deploy/README.md);
 - провижининг чистого сервера: `deploy/vps/setup.sh`, конфиги Caddy/systemd —
   в `deploy/vps/`.
