@@ -550,9 +550,10 @@ func (a *Arena) updateMouths() {
 	a.ensureSpinnerMouths()
 }
 
-// detectMouthHits kills any unprotected snake whose head or body touches an
-// active mouth. A mouth that catches at least one snake increments its chew
-// sequence so clients play the chewing animation.
+// detectMouthHits kills any unprotected snake whose head touches an active
+// mouth. The body sliding over a mouth is harmless. A mouth that catches at
+// least one snake increments its chew sequence so clients play the chewing
+// animation.
 func (a *Arena) detectMouthHits() {
 	if len(a.mouths) == 0 {
 		return
@@ -564,7 +565,7 @@ func (a *Arena) detectMouthHits() {
 			continue
 		}
 		queryR := mouthR + maxBodyRadius + 4
-		items := a.segGrid.query(m.Pos.X, m.Pos.Y, queryR, a.mouthSegScratch)
+		items := a.segGrid.queryHeads(m.Pos.X, m.Pos.Y, queryR, a.mouthSegScratch)
 		a.mouthSegScratch = items[:0]
 		chewed := false
 		for i := range items {

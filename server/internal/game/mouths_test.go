@@ -235,8 +235,8 @@ func TestMouthKillsTouchingSnakeAndChews(t *testing.T) {
 	mouth := &Mouth{ID: 77, Pos: Vec2{X: 0, Y: 0}, State: mouthStateActive, Until: 1000}
 	a.mouths = []*Mouth{mouth}
 
-	// Body-only contact: head is far outside the mouth, a middle segment
-	// crosses it.
+	// Body-only contact: the head is far outside the mouth, a middle segment
+	// crosses it. The mouth only kills on head contact, so the snake survives.
 	s.Head = Vec2{X: 400, Y: 0}
 	s.Segments = []Vec2{s.Head, {X: 210, Y: 0}, {X: 0, Y: 0}, {X: -200, Y: 0}}
 	a.segGrid.reset()
@@ -244,8 +244,23 @@ func TestMouthKillsTouchingSnakeAndChews(t *testing.T) {
 	a.indexSnake(s)
 	clear(a.deaths)
 	a.detectMouthHits()
+	if _, dead := a.deaths[1]; dead {
+		t.Fatal("snake died when only its body touched the mouth")
+	}
+	if mouth.ChewSeq != 0 {
+		t.Fatal("mouth chewed without head contact")
+	}
+
+	// Head contact kills and starts the chewing animation.
+	s.Head = Vec2{X: a.mouthRadius() + s.Radius(a.cfg) - 0.5, Y: 0}
+	s.Segments = []Vec2{s.Head}
+	a.segGrid.reset()
+	a.rebuildOrder()
+	a.indexSnake(s)
+	clear(a.deaths)
+	a.detectMouthHits()
 	if _, dead := a.deaths[1]; !dead {
-		t.Fatal("snake touching a mouth with its body did not die")
+		t.Fatal("snake touching a mouth with its head did not die")
 	}
 	if got := a.deathCauses[1]; got != protocol.DeathCauseMouth {
 		t.Fatalf("death cause = %d, want mouth", got)
