@@ -275,7 +275,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 10px;
+  gap: 18px;
 }
 
 .hud-audio {
@@ -334,8 +334,12 @@ body {
   appearance: none;
   -webkit-appearance: none;
   pointer-events: auto;
-  min-width: 86px;
-  padding: 5px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 78px;
+  height: 39px;
+  padding: 0 10px;
   border-radius: 999px;
   border: 1px solid var(--panel-border);
   background: rgba(8, 14, 26, 0.66);
@@ -1659,6 +1663,11 @@ h1 span {
   .boost-btn {
     width: 72px;
     height: 72px;
+  }
+
+  .stop-indicator {
+    width: 72px;
+    height: 39px;
   }
 
   .bonus-timers {
