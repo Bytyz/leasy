@@ -103,6 +103,21 @@ func TestSpinnerMouthRelocatesToSpinnerAfterFiveSeconds(t *testing.T) {
 	if dist := math.Hypot(m.Pos.X, m.Pos.Y); math.Abs(dist-45) > 1 {
 		t.Fatalf("spinner mouth at distance %.1f from loop center, want on the loop (~45)", dist)
 	}
+	if warningTicks := m.Until - m.PhaseTick; warningTicks != uint64(cfg.TickRate*mouthWarningSeconds) {
+		t.Fatalf("spinner mouth warning ticks = %d, want %d", warningTicks, cfg.TickRate*mouthWarningSeconds)
+	}
+	// The relocated mouth then lives the ordinary 15..30 second active life.
+	advance(int(m.Until))
+	m = a.mouths[0]
+	if m.State != mouthStateActive {
+		t.Fatalf("spinner mouth state after warning = %d, want active", m.State)
+	}
+	lifeTicks := m.Until - a.tick
+	if lifeTicks < uint64(cfg.TickRate*mouthLifeMinSeconds) ||
+		lifeTicks > uint64(cfg.TickRate*mouthLifeMaxSeconds) {
+		t.Fatalf("spinner mouth active life = %d ticks, want %d..%d",
+			lifeTicks, cfg.TickRate*mouthLifeMinSeconds, cfg.TickRate*mouthLifeMaxSeconds)
+	}
 }
 
 func TestSpinnerMouthNotRelocatedWhenMouthNearby(t *testing.T) {

@@ -24,6 +24,9 @@ type Mouth struct {
 	// viewer whose previous snapshot predates it sees the mouth appear or
 	// activate in place; otherwise a newly sent mouth merely entered its view.
 	PhaseTick uint64
+	// spinMoved marks a mouth relocated for a spinning snake: it keeps its
+	// normal warning + active lifecycle and is not retargeted until retired.
+	spinMoved bool
 
 	// Wire slot, assigned by prepareMouthWire.
 	slot   int
@@ -401,6 +404,11 @@ func (a *Arena) ensureSpinnerMouths() {
 				near = true
 				break
 			}
+			// A mouth already relocated for a spinner finishes its normal
+			// warning + active life before it can be chosen again.
+			if m.spinMoved {
+				continue
+			}
 			if d2 < best {
 				best = d2
 				nearest = i
@@ -415,9 +423,15 @@ func (a *Arena) ensureSpinnerMouths() {
 			pos.Y *= maxR / d
 		}
 		if nearest < 0 {
-			a.mouths = append(a.mouths, a.newMouthWarningAt(pos))
+			if len(a.mouths) > 0 {
+				continue
+			}
+			m := a.newMouthWarningAt(pos)
+			m.spinMoved = true
+			a.mouths = append(a.mouths, m)
 		} else {
 			a.resetMouthWarning(a.mouths[nearest], pos)
+			a.mouths[nearest].spinMoved = true
 		}
 		s.spinMouthAt = a.tick + cooldown
 	}
