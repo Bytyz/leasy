@@ -26,3 +26,24 @@ export interface ViewRect {
 export function pointInView(view: ViewRect, x: number, y: number): boolean {
   return x >= view.minX && x <= view.maxX && y >= view.minY && y <= view.maxY;
 }
+
+/**
+ * Closeness (0..1) of a world point to the camera center for positional SFX,
+ * or null when the point is outside the visible camera rectangle. Center is 1
+ * and screen corners are 0.
+ */
+export function screenSoundCloseness(
+  x: number,
+  y: number,
+  cameraX: number,
+  cameraY: number,
+  halfW: number,
+  halfH: number,
+): number | null {
+  if (halfW <= 0 || halfH <= 0) return null;
+  const nx = (x - cameraX) / halfW;
+  const ny = (y - cameraY) / halfH;
+  if (Math.abs(nx) > 1 || Math.abs(ny) > 1) return null;
+  const edge = Math.min(1, Math.hypot(nx, ny) / Math.SQRT2);
+  return 1 - edge;
+}

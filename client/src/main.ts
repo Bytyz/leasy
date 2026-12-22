@@ -122,6 +122,7 @@ const game = new Game(gameRoot, minimap, {
     else if (kind === 'disappear') audio.mouthDisappear();
     else audio.mouthChew(kind, 0);
   },
+  onOpponentDeath: (closeness) => audio.opponentDeath(closeness),
   sendInput: (tick, angleQ, boost) => client?.sendInput(tick, angleQ, boost) ?? false,
   onControlInvert() {
     // The server re-anchors its stored input the same way at both ends of

@@ -23,6 +23,7 @@ export class AudioManager {
   private lastMouthChew = 0;
   private lastMouthAppear = 0;
   private lastMouthDisappear = 0;
+  private lastOpponentDeath = 0;
   private backgroundPaused = false;
   private stoppingMusic: HTMLAudioElement | null = null;
 
@@ -672,7 +673,69 @@ export class AudioManager {
     osc.stop(t + 0.7);
   }
 
-  /** A mouth disappearing uses the fifth sound — the player death sound. */
+  /**
+   * Short synthesized pop when a rival dies nearby. Closeness 0..1 lets the
+   * sound get quieter toward the edge of the screen.
+   */
+  opponentDeath(closeness = 0): void {
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    const now = performance.now();
+    if (now - this.lastOpponentDeath < 90) return;
+    this.lastOpponentDeath = now;
+    const level = 0.55 + 0.45 * Math.max(0, Math.min(1, closeness));
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+
+    const tone = ctx.createOscillator();
+    tone.type = 'triangle';
+    tone.frequency.setValueAtTime(520 + Math.random() * 70, t);
+    tone.frequency.exponentialRampToValueAtTime(185, t + 0.22);
+    const toneGain = ctx.createGain();
+    toneGain.gain.setValueAtTime(0.0001, t);
+    toneGain.gain.exponentialRampToValueAtTime(0.075 * level, t + 0.012);
+    toneGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+    tone.connect(toneGain);
+    toneGain.connect(this.master);
+    tone.start(t);
+    tone.stop(t + 0.34);
+
+    const low = ctx.createOscillator();
+    low.type = 'sine';
+    low.frequency.setValueAtTime(150, t);
+    low.frequency.exponentialRampToValueAtTime(58, t + 0.2);
+    const lowGain = ctx.createGain();
+    lowGain.gain.setValueAtTime(0.0001, t);
+    lowGain.gain.exponentialRampToValueAtTime(0.055 * level, t + 0.018);
+    lowGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
+    low.connect(lowGain);
+    lowGain.connect(this.master);
+    low.start(t);
+    low.stop(t + 0.28);
+
+    const noise = ctx.createBufferSource();
+    const len = Math.max(1, Math.floor(ctx.sampleRate * 0.12));
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(900, t);
+    filter.frequency.exponentialRampToValueAtTime(380, t + 0.1);
+    filter.Q.value = 1.1;
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, t);
+    noiseGain.gain.exponentialRampToValueAtTime(0.03 * level, t + 0.008);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(this.master);
+    noise.start(t);
+    noise.stop(t + 0.15);
+  }
+
+  /** A mouth disappearing uses the fifth sound - the player death sound. */
   mouthDisappear(): void {
     const now = performance.now();
     if (now - this.lastMouthDisappear < 250) return;

@@ -19,7 +19,7 @@ import { createEyeTexture, SnakeRibbon } from './ribbon';
 import { steerTargetForInput } from './steering';
 import { interpolateTicks, TickPredictor, type TickEnv, type TickState } from './tick-predictor';
 import { loadEmoteTextures, ORB_TEXTURE_SIZE } from './textures';
-import type { ViewRect } from './util';
+import { screenSoundCloseness, type ViewRect } from './util';
 
 export type BonusTimerKind = 'speed' | 'slow' | 'invis' | 'zoom' | 'antizoom' | 'invert' | 'magnet';
 const BONUS_TIMER_KINDS: readonly BonusTimerKind[] = ['speed', 'slow', 'invis', 'zoom', 'antizoom', 'invert', 'magnet'];
@@ -32,6 +32,8 @@ export interface GameCallbacks {
   onStopState(stopRemaining: number, cooldownRemaining: number): void;
   onBonusTimer(kind: BonusTimerKind, remainingSeconds: number): void;
   onMouthSound(kind: MouthSoundKind): void;
+  /** A rival died in the visible area; closeness is 1 at center, 0 at a corner. */
+  onOpponentDeath(closeness: number): void;
   /**
    * Control inversion started (true) or ended (false) for the live snake.
    * The server mirrors steering itself (pi - input) and re-anchors its stored
@@ -879,6 +881,18 @@ export class Game {
         path.push({ x: sample.path[i].x, y: sample.path[i].y });
       }
       this.fx.addPop(path, sample.radius, skinAt(sample.skin).color, now);
+      if (!this.dead) {
+        const zoom = Math.max(this.zoom, 0.01);
+        const closeness = screenSoundCloseness(
+          sample.head.x,
+          sample.head.y,
+          this.cameraX,
+          this.cameraY,
+          this.app.screen.width / (2 * zoom),
+          this.app.screen.height / (2 * zoom),
+        );
+        if (closeness !== null) this.callbacks.onOpponentDeath(closeness);
+      }
     }
     this.disposeRemote(entry);
     this.remotes.delete(id);
