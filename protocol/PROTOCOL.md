@@ -46,7 +46,9 @@ cd ../client && npm test      # TS-декодер должен совпасть 
    не больше `-max-conns-per-ip` сокетов с одного IP.
 3. Первый фрейм клиента — `0x06 Hello`. Без него за 5 с, с другой версией
    или с уже использованным токеном сервер закрывает сокет кодом 1008
-   (`Game updated, please reload the page` / `Session expired, please try again`).
+   (`Page will be reloaded to play again` / `Session expired, please try again`).
+   После сообщения об устаревшем клиенте клиент сам перезагружает страницу
+   через 1 секунду с очисткой кэша.
    Join-токен **одноразовый** (nonce) и живёт 2 минуты.
 
 ## Клиент → сервер

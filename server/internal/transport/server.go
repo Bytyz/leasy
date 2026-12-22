@@ -431,7 +431,7 @@ const (
 	helloTimeout = 5 * time.Second
 	readTimeout  = 30 * time.Second // clients ping every second
 	writeTimeout = 5 * time.Second
-	outdatedText = "Game updated, please reload the page"
+	outdatedText = "Page will be reloaded to play again"
 )
 
 // readHello authenticates a new socket. The join token travels in the first

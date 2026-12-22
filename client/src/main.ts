@@ -7,6 +7,7 @@ import { GameClient, OUTDATED_MESSAGE } from './net/client';
 import { OrbType } from './net/constants';
 import { DeathCause, type Welcome } from './net/protocol';
 import { ServerSelect, readStored, writeStored } from './server-select';
+import { cacheBustedUrl, clearBrowserCaches, RELOAD_DELAY_MS } from './update-reload';
 import { UI } from './ui';
 
 const gameRoot = document.getElementById('game-root')!;
@@ -33,6 +34,7 @@ let deathUiTimer: number | null = null;
 let lastPlay: { serverId: string; name: string; skin: number } | null = null;
 let reconnectAttempt = 0;
 let reconnectTimer: number | null = null;
+let updateReloadTimer: number | null = null;
 const RECONNECT_DELAYS_MS = [300, 1000, 2500];
 
 interface FullscreenCapableElement extends HTMLElement {
@@ -87,10 +89,28 @@ function exitGameFullscreen(): void {
   }
 }
 
+function forceReloadForUpdate(): void {
+  const navigate = () => {
+    window.location.replace(cacheBustedUrl(window.location.href, Date.now()));
+  };
+  void clearBrowserCaches()
+    .catch(() => {})
+    .finally(navigate);
+}
+
+function scheduleUpdateReload(): void {
+  if (updateReloadTimer !== null) return;
+  updateReloadTimer = window.setTimeout(() => {
+    updateReloadTimer = null;
+    forceReloadForUpdate();
+  }, RELOAD_DELAY_MS);
+}
+
 function showMenuScreen(message = '', isError = false): void {
   exitGameFullscreen();
   ui.showMenu(message, isError);
   void serverSelect?.probePings(true);
+  if (message === OUTDATED_MESSAGE) scheduleUpdateReload();
 }
 
 function saveProfile(clientRef: GameClient | null): void {

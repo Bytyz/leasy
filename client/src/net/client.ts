@@ -53,7 +53,7 @@ export interface ProfileStats {
   kills: number;
 }
 
-export const OUTDATED_MESSAGE = 'Game updated, please reload the page';
+export const OUTDATED_MESSAGE = 'Page will be reloaded to play again';
 
 /** WebSocket close codes after which reconnecting cannot help. */
 const FATAL_CLOSE_CODES = new Set([1008 /* policy */, 1003 /* unsupported */]);
