@@ -8,6 +8,7 @@ import { skinAt } from './config';
 import { ControlInversion } from './control-inversion';
 import { FoodLayer } from './food-layer';
 import { FxLayer } from './fx-layer';
+import { INVIS_ALPHA, stepInvisibilityAlpha } from './invisibility';
 import { Minimap } from './minimap';
 import { MouthLayer, type MouthSoundKind } from './mouth-layer';
 import { OrbLayer } from './orb-layer';
@@ -64,6 +65,8 @@ interface RemoteEntry {
   invertIcon: Sprite;
   protected: boolean;
   invisible: boolean;
+  /** Smoothed invisibility alpha (1 -> 0.02 on activation, back on expiry). */
+  invisAlpha: number;
   inverted: boolean;
   reverseAnim: ReverseAnim | null;
   /** Snapshot generation that last listed this snake. */
@@ -154,8 +157,6 @@ const INVERT_ICON_SCREEN_PX = 52;
 // Fade the whole arena/food/snakes layer in after Welcome/respawn so the
 // first snapshots and textures have time to arrive smoothly.
 const SCENE_FADE_IN_MS = 850;
-// 98% transparency (fully transparent-looking ghost) while invisibility is active.
-const INVIS_ALPHA = 0.02;
 const EMOTE_SIZE_PX = 34;
 const EMOTE_FADE_MS = 160;
 // Off-screen culling margin around the camera view: a fraction of the view
@@ -232,6 +233,7 @@ export class Game {
   private reverseAnim: ReverseAnim | null = null;
   private spawnProtected = false;
   private invisUntil = 0;
+  private ownInvisAlpha = 1;
   private zoomBonusUntil = 0;
   private antiZoomUntil = 0;
   private readonly inversion = new ControlInversion();
@@ -475,6 +477,7 @@ export class Game {
     this.reverseAnim = null;
     this.spawnProtected = false;
     this.invisUntil = 0;
+    this.ownInvisAlpha = 1;
     this.zoomBonusUntil = 0;
     this.antiZoomUntil = 0;
     this.inversion.resetForWelcome();
@@ -547,6 +550,7 @@ export class Game {
           invertIcon,
           protected: snake.protected,
           invisible: snake.invisible,
+          invisAlpha: snake.invisible ? INVIS_ALPHA : 1,
           inverted: snake.inverted,
           reverseAnim: null,
           seenGen: gen,
@@ -777,6 +781,7 @@ export class Game {
     this.reverseAnim = null;
     this.spawnProtected = false;
     this.invisUntil = 0;
+    this.ownInvisAlpha = 1;
     this.zoomBonusUntil = 0;
     this.antiZoomUntil = 0;
     this.endControlInversion();
@@ -817,6 +822,7 @@ export class Game {
     this.reverseAnim = null;
     this.spawnProtected = false;
     this.invisUntil = 0;
+    this.ownInvisAlpha = 1;
     this.zoomBonusUntil = 0;
     this.antiZoomUntil = 0;
     this.endControlInversion();
@@ -1220,7 +1226,8 @@ export class Game {
     if (this.predicted && !this.dead && ownBody && ownEye) {
       const radius = this.predicted.radius;
       const invisible = now < this.invisUntil;
-      const invisAlpha = invisible ? INVIS_ALPHA : 1;
+      this.ownInvisAlpha = stepInvisibilityAlpha(this.ownInvisAlpha, invisible, dt);
+      const invisAlpha = this.ownInvisAlpha;
       this.ownView.render(
         ownBody,
         radius,
@@ -1300,8 +1307,10 @@ export class Game {
         eyePoint,
       );
       // Remote snakes inherit normal alpha, and blink while spawn-protected;
-      // the invisibility bonus makes the whole snake (and label/emote) 98% transparent.
-      const invisAlpha = entry.invisible ? INVIS_ALPHA : 1;
+      // the invisibility bonus fades the whole snake (and label/emote) to 2%
+      // over one second and back over one second on expiry.
+      entry.invisAlpha = stepInvisibilityAlpha(entry.invisAlpha, entry.invisible, dt);
+      const invisAlpha = entry.invisAlpha;
       entry.view.alpha = (entry.protected ? this.protectedBlinkAlpha(now) : 1) * invisAlpha;
       if (entry.name.text !== sample.name) entry.name.text = sample.name;
       entry.name.alpha = invisAlpha;
