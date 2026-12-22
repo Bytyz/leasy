@@ -1078,6 +1078,47 @@ h1 span {
   padding: 6px 9px;
 }
 
+.seo-section ul.faq-emotes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 6px 0 8px;
+  padding-left: 0;
+  list-style: none;
+}
+
+.seo-section ul.faq-emotes li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.faq-emotes kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(134, 165, 215, 0.28);
+  background: rgba(4, 9, 18, 0.55);
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.faq-emotes img {
+  width: 20px;
+  height: 20px;
+  display: block;
+  flex: 0 0 auto;
+}
+
 .seo-section summary {
   cursor: pointer;
   color: var(--text);
