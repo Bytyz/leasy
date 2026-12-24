@@ -200,6 +200,7 @@ type Arena struct {
 	// Ticks when hidden fake-mouth slots become visible again (5..15s pause).
 	fakeMouthRespawns []uint64
 	deathCauses       map[uint32]uint8
+	deathChances      map[uint32]uint8
 	nextOrbID         uint32
 	nextMouthID       uint32
 	mouthWire         []mouthWire
@@ -316,6 +317,7 @@ func NewArena(cfg Config, logger *slog.Logger) *Arena {
 		netIDs:          newNetIDAlloc(seed),
 		deaths:          make(map[uint32]uint32, 64),
 		deathCauses:     make(map[uint32]uint8, 64),
+		deathChances:    make(map[uint32]uint8, 64),
 		bombVictims:     make(map[uint32]bool, 16),
 		nextOrbID:       1,
 		nextMouthID:     1,
@@ -831,6 +833,7 @@ func (a *Arena) step() {
 
 	clear(a.deaths)
 	clear(a.deathCauses)
+	clear(a.deathChances)
 	clear(a.bombVictims)
 	a.detectCollisions()
 	a.detectOrbHits()

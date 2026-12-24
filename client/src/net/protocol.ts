@@ -1,7 +1,7 @@
 // Binary wire format. Keep in sync with server/internal/protocol and
 // protocol/PROTOCOL.md.
 //
-// Protocol v23 is stateful: snapshots are deltas against the previous one on
+// Protocol v24 is stateful: snapshots are deltas against the previous one on
 // the same connection (tick/ack, play radius, own head and score, remote
 // bodies, sizes and record slots, pellets by grid cell, orb slots, mouths,
 // names). ServerDecoder keeps that state and expands every snapshot back into
@@ -14,7 +14,7 @@ import { ORB_SPEED_MAX, snakeRadius } from './constants.ts';
 export { ORB_SPEED_MAX };
 
 /** Must match server/internal/protocol.ProtocolVersion. */
-export const PROTOCOL_VERSION = 23;
+export const PROTOCOL_VERSION = 24;
 
 /** Wire scales of the self record's turn velocity and speed (v23). */
 const SELF_TURN_VEL_SCALE = 4096;
@@ -30,6 +30,7 @@ export const DeathCause = {
   HeadOnSmaller: 1,
   HeadOnEqual: 2,
   Mouth: 3,
+  HeadOnLarger: 4,
 } as const;
 
 export const Msg = {
@@ -297,6 +298,8 @@ export interface Death {
   rank: number;
   /** Death cause code, see DeathCause. */
   deathCause: number;
+  /** Head-on victim's win chance in percent; 0 for other deaths. */
+  winChance: number;
 }
 
 export interface OrbBoom {
@@ -705,7 +708,8 @@ export class ServerDecoder {
         const killerName = r.str();
         const rank = r.u8();
         const deathCause = r.u8();
-        return done({ type: 'death', victimId, killerId, score, bestScore, newRecord, killerName, rank, deathCause });
+        const winChance = r.u8();
+        return done({ type: 'death', victimId, killerId, score, bestScore, newRecord, killerName, rank, deathCause, winChance });
       }
       case Msg.OrbBoom:
         return done({ type: 'orbBoom', x: r.f32(), y: r.f32(), radius: r.f32() });

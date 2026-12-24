@@ -177,6 +177,7 @@
   },
   "deathCauses": {
     "headOnEqual": 2,
+    "headOnLarger": 4,
     "headOnSmaller": 1,
     "mouth": 3,
     "none": 0

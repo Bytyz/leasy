@@ -155,11 +155,14 @@ func (a *Arena) applyDeaths() {
 			p.DeathPos = s.Head
 			killerLabel := ds.killerNames[killerID]
 			deathCause := a.deathCauses[victimID]
+			winChance := a.deathChances[victimID]
 			if a.bombVictims[victimID] {
 				killerLabel = bombDeathReason
 				deathCause = protocol.DeathCauseNone
+				winChance = 0
 			} else if deathCause == protocol.DeathCauseMouth {
 				killerLabel = "Mouth"
+				winChance = 0
 			}
 			newRecord := false
 			if p.ProfileID != 0 && a.statsSink != nil {
@@ -182,7 +185,7 @@ func (a *Arena) applyDeaths() {
 				best = score
 			}
 			if p.Conn != nil {
-				msg := a.encodeDeath(a.snakeNetID(s), ds.killerNets[killerID], score, best, newRecord, killerLabel, ds.ranks[victimID], deathCause)
+				msg := a.encodeDeath(a.snakeNetID(s), ds.killerNets[killerID], score, best, newRecord, killerLabel, ds.ranks[victimID], deathCause, winChance)
 				if !p.Conn.TrySend(msg) {
 					// A momentarily full queue (a burst of pops) must not cost
 					// the player the death screen and the session: retry.

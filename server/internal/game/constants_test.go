@@ -160,6 +160,7 @@ func buildSharedConstants() sharedConstants {
 			"headOnSmaller": int(protocol.DeathCauseHeadOnSmaller),
 			"headOnEqual":   int(protocol.DeathCauseHeadOnEqual),
 			"mouth":         int(protocol.DeathCauseMouth),
+			"headOnLarger":  int(protocol.DeathCauseHeadOnLarger),
 		},
 	}
 	c.PlayerMotion = buildPlayerMotion()

@@ -115,6 +115,7 @@ type fixtureMsg struct {
 	KillerID   uint16  `json:"killerId,omitempty"`
 	Score      uint32  `json:"score,omitempty"`
 	DeathCause uint8   `json:"deathCause,omitempty"`
+	WinChance  uint8   `json:"winChance,omitempty"`
 	X          float32 `json:"x,omitempty"`
 	Y          float32 `json:"y,omitempty"`
 	Angle      float32 `json:"angle,omitempty"`
@@ -234,6 +235,7 @@ func describeFixtures(t *testing.T, cfg Config, msgs [][]byte) []fixtureMsg {
 			fm.Name = r.Str()
 			r.U8() // rank
 			fm.DeathCause = r.U8()
+			fm.WinChance = r.U8()
 		case protocol.MsgOrbBoom:
 			fm.Kind = "orbBoom"
 			fm.X, fm.Y, fm.Radius = r.F32(), r.F32(), r.F32()
@@ -375,7 +377,7 @@ func buildFixtureStream(t *testing.T) (Config, [][]byte) {
 	a.applyDeaths()
 	a.sendSnapshot(p)
 	conn.msgs = append(conn.msgs,
-		a.encodeDeath(self.netID, other.netID, 1234, 2000, true, "Ölaf", 3, protocol.DeathCauseHeadOnSmaller),
+		a.encodeDeath(self.netID, other.netID, 1234, 2000, true, "Ölaf", 3, protocol.DeathCauseHeadOnSmaller, 33),
 		a.encodeOrbBoom(Vec2{X: 12.5, Y: -7.25}, 120),
 		a.encodeOrbReverse(self.netID, 12.5, -7.25, 2.4, 1.0),
 		encodeKillNotice("Victim"),

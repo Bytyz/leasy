@@ -697,9 +697,13 @@ export class UI {
     killerName: string,
     rank: number,
     deathCause: number = DeathCause.None,
+    winChance = 0,
   ): void {
     this.deathScore.textContent = score.toLocaleString('en-US');
-    const headOn = deathCause === DeathCause.HeadOnSmaller || deathCause === DeathCause.HeadOnEqual;
+    const headOn =
+      deathCause === DeathCause.HeadOnSmaller ||
+      deathCause === DeathCause.HeadOnEqual ||
+      deathCause === DeathCause.HeadOnLarger;
     const deathKicker =
       deathCause === DeathCause.Mouth
         ? 'Eaten by a mouth'
@@ -712,10 +716,8 @@ export class UI {
             : 'You crashed into the zone';
     this.deathKicker.textContent = deathKicker;
     if (headOn) {
-      this.deathReason.textContent =
-        deathCause === DeathCause.HeadOnSmaller
-          ? 'You lost because your mass was smaller.'
-          : 'Equal mass: the left snake wins.';
+      const chance = winChance > 0 ? Math.min(100, Math.round(winChance)) : 50;
+      this.deathReason.textContent = `You had a ${chance}% chance to win — you got unlucky.`;
       this.deathReason.classList.remove('hidden');
     } else {
       this.deathReason.textContent = '';

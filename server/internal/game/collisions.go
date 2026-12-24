@@ -223,9 +223,10 @@ func (a *Arena) resolveHeadOnClusters(c *collisionScratch) {
 			if len(c.members) < 2 {
 				continue
 			}
-			// Resolve the head-on cluster deterministically: the heaviest
-			// snake wins without any chance. Equal mass is broken by the
-			// leftmost head (smaller X), then by the lower ID.
+			// Resolve the head-on cluster with mass-dependent odds. Sort
+			// heaviest first (ID as a stable order for equal mass), then run
+			// pairwise duels: the current candidate survives with the odds
+			// given by headOnWinChance, otherwise the challenger advances.
 			slices.SortFunc(c.members, func(x, y uint32) int {
 				sx, sy := a.snakes[x], a.snakes[y]
 				switch {
@@ -239,10 +240,6 @@ func (a *Arena) resolveHeadOnClusters(c *collisionScratch) {
 					return -1
 				case sx.Mass < sy.Mass:
 					return 1
-				case sx.Head.X < sy.Head.X:
-					return -1
-				case sx.Head.X > sy.Head.X:
-					return 1
 				case x < y:
 					return -1
 				case x > y:
@@ -252,9 +249,16 @@ func (a *Arena) resolveHeadOnClusters(c *collisionScratch) {
 			})
 			var w *Snake
 			for _, id := range c.members {
-				if s := a.snakes[id]; s != nil {
+				s := a.snakes[id]
+				if s == nil {
+					continue
+				}
+				if w == nil {
 					w = s
-					break
+					continue
+				}
+				if a.rng.Float64() >= headOnWinChance(w.Mass, s.Mass) {
+					w = s
 				}
 			}
 			if w == nil {
@@ -268,6 +272,56 @@ func (a *Arena) resolveHeadOnClusters(c *collisionScratch) {
 			clusterIndex++
 		}
 	}
+}
+
+const (
+	// Masses within 25% count as approximately equal -> 1:1 odds.
+	headOnEqualRatio = 1.25
+	// At x3 mass the odds are 2:1, at >=x10 they are 3:1; between the
+	// anchors the odds weight changes linearly.
+	headOnMidRatio = 3.0
+	headOnMaxRatio = 10.0
+)
+
+// headOnWinChance returns the probability that the first snake wins a
+// head-on collision against the second one. Odds depend on the mass ratio:
+//
+//	ratio <= 1.25 -> 1:1 (50%)
+//	ratio 3       -> 2:1 (66.7%)
+//	ratio >= 10   -> 3:1 (75%)
+func headOnWinChance(firstMass, secondMass float64) float64 {
+	if firstMass <= 0 && secondMass <= 0 {
+		return 0.5
+	}
+	if firstMass <= 0 {
+		return 0
+	}
+	if secondMass <= 0 {
+		return 1
+	}
+	if firstMass == secondMass {
+		return 0.5
+	}
+	firstStronger := firstMass > secondMass
+	stronger, weaker := firstMass, secondMass
+	if !firstStronger {
+		stronger, weaker = secondMass, firstMass
+	}
+	ratio := stronger / weaker
+	weight := 3.0
+	switch {
+	case ratio <= headOnEqualRatio:
+		weight = 1
+	case ratio < headOnMidRatio:
+		weight = 1 + (ratio-headOnEqualRatio)/(headOnMidRatio-headOnEqualRatio)
+	case ratio < headOnMaxRatio:
+		weight = 2 + (ratio-headOnMidRatio)/(headOnMaxRatio-headOnMidRatio)
+	}
+	p := weight / (1 + weight)
+	if firstStronger {
+		return p
+	}
+	return 1 - p
 }
 
 // assignCollisionDeaths marks this tick's collision victims and causes.
@@ -297,11 +351,19 @@ func (a *Arena) assignCollisionDeaths(c *collisionScratch) {
 		if inCluster {
 			if winner := c.clusterWinner[id]; winner != id {
 				a.deaths[id] = winner
-				cause := protocol.DeathCauseHeadOnSmaller
-				if ws := a.snakes[winner]; ws == nil || s.Mass >= ws.Mass {
-					cause = protocol.DeathCauseHeadOnEqual
+				chance := 0.5
+				cause := protocol.DeathCauseHeadOnEqual
+				if ws := a.snakes[winner]; ws != nil {
+					chance = headOnWinChance(s.Mass, ws.Mass)
+					switch {
+					case s.Mass < ws.Mass:
+						cause = protocol.DeathCauseHeadOnSmaller
+					case s.Mass > ws.Mass:
+						cause = protocol.DeathCauseHeadOnLarger
+					}
 				}
 				a.deathCauses[id] = cause
+				a.deathChances[id] = uint8(math.Round(chance * 100))
 			}
 		}
 	}

@@ -103,6 +103,7 @@ interface FixtureMsg {
   killerId?: number;
   score?: number;
   deathCause?: number;
+  winChance?: number;
   x?: number;
   y?: number;
   angle?: number;
@@ -272,6 +273,7 @@ test('client decoder matches server fixtures', () => {
         assert.equal(msg.score, fx.score ?? 0);
         assert.equal(msg.killerName, fx.name ?? '');
         assert.equal(msg.deathCause, fx.deathCause ?? 0);
+        assert.equal(msg.winChance, fx.winChance ?? 0);
         break;
       case 'orbBoom':
         assert.equal(msg.type, 'orbBoom');

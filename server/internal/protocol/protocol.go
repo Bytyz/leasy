@@ -39,7 +39,7 @@ func IsPooled(msg []byte) bool { return len(msg) > 0 && msg[0] == MsgSnapshot }
 // ProtocolVersion is bumped on every incompatible wire change. The client
 // sends it in Hello and the server announces it in Welcome; on mismatch the
 // server closes the socket asking the player to reload the page.
-const ProtocolVersion = 23
+const ProtocolVersion = 24
 
 // Own-snake motion state in the snapshot's self record (v23): the client
 // replays its unacknowledged ticks from it. Turn velocity is an int16 in
@@ -64,8 +64,9 @@ const (
 const (
 	DeathCauseNone          uint8 = 0
 	DeathCauseHeadOnSmaller uint8 = 1 // lost a head-on crash: victim mass < winner mass
-	DeathCauseHeadOnEqual   uint8 = 2 // lost a head-on crash on equal-mass tie-break
+	DeathCauseHeadOnEqual   uint8 = 2 // lost a head-on crash: equal masses
 	DeathCauseMouth         uint8 = 3 // swallowed by a stationary ground mouth
+	DeathCauseHeadOnLarger  uint8 = 4 // lost a head-on crash: victim mass > winner mass
 )
 
 // Client -> server message types.

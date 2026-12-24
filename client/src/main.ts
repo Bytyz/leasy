@@ -311,7 +311,7 @@ function makeClient(): GameClient {
       const deathDelayMs = death.deathCause === DeathCause.Mouth ? 1600 : 720;
       deathUiTimer = window.setTimeout(() => {
         deathUiTimer = null;
-        ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName, death.rank, death.deathCause);
+        ui.showDeath(death.score, death.bestScore, death.newRecord, death.killerName, death.rank, death.deathCause, death.winChance);
         refreshProfile(activeServerId);
       }, deathDelayMs);
     },

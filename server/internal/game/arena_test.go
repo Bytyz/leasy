@@ -678,9 +678,10 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 				winnerID = 2
 			}
 			loserID := uint32(3) - winnerID
-			// The heavier snake always survives a head-on hit.
-			if (tc.mass1 > tc.mass2 && winnerID != 1) || (tc.mass2 > tc.mass1 && winnerID != 2) {
-				t.Fatalf("winner = %d with masses %.0f / %.0f, want the heavier snake", winnerID, tc.mass1, tc.mass2)
+			winnerMass := tc.mass1
+			loserMass := tc.mass2
+			if winnerID == 2 {
+				winnerMass, loserMass = tc.mass2, tc.mass1
 			}
 			if a.players[loserID].Alive {
 				t.Fatalf("loser %d is still alive", loserID)
@@ -717,12 +718,19 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 					deathMsg = m
 				}
 			}
-			wantCause := protocol.DeathCauseHeadOnSmaller
-			if tc.mass1 == tc.mass2 {
-				wantCause = protocol.DeathCauseHeadOnEqual
+			wantCause := protocol.DeathCauseHeadOnEqual
+			switch {
+			case loserMass < winnerMass:
+				wantCause = protocol.DeathCauseHeadOnSmaller
+			case loserMass > winnerMass:
+				wantCause = protocol.DeathCauseHeadOnLarger
 			}
-			if cause := deathMsg[len(deathMsg)-1]; cause != wantCause {
+			wantChance := uint8(math.Round(headOnWinChance(loserMass, winnerMass) * 100))
+			if cause := deathMsg[len(deathMsg)-2]; cause != wantCause {
 				t.Fatalf("head-on death cause = %d, want %d", cause, wantCause)
+			}
+			if chance := deathMsg[len(deathMsg)-1]; chance != wantChance {
+				t.Fatalf("head-on win chance = %d%%, want %d%%", chance, wantChance)
 			}
 
 			// The pop animation rides in the viewers' next snapshots.
@@ -732,6 +740,35 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 			}
 			if !logged {
 				t.Fatalf("loser %d missing from the death log %+v", loserID, a.deathLog)
+			}
+		})
+	}
+}
+
+func TestHeadOnWinChanceByMassRatio(t *testing.T) {
+	const eps = 1e-9
+	ratioTwoWeight := 1 + (2-headOnEqualRatio)/(headOnMidRatio-headOnEqualRatio)
+	ratioTwo := ratioTwoWeight / (1 + ratioTwoWeight)
+	cases := []struct {
+		name       string
+		firstMass  float64
+		secondMass float64
+		want       float64
+	}{
+		{name: "equal", firstMass: 30, secondMass: 30, want: 0.5},
+		{name: "approximately equal", firstMass: 36, secondMass: 30, want: 0.5},
+		{name: "x3 gives 2:1", firstMass: 90, secondMass: 30, want: 2.0 / 3.0},
+		{name: "reverse x3", firstMass: 30, secondMass: 90, want: 1.0 / 3.0},
+		{name: "x10 gives 3:1", firstMass: 300, secondMass: 30, want: 0.75},
+		{name: "reverse x10", firstMass: 30, secondMass: 300, want: 0.25},
+		{name: "above x10 capped at 3:1", firstMass: 3000, secondMass: 30, want: 0.75},
+		{name: "between x1.25 and x3", firstMass: 60, secondMass: 30, want: ratioTwo},
+		{name: "between x3 and x10", firstMass: 195, secondMass: 30, want: 5.0 / 7.0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := headOnWinChance(tc.firstMass, tc.secondMass); math.Abs(got-tc.want) > eps {
+				t.Fatalf("headOnWinChance(%v, %v) = %v, want %v", tc.firstMass, tc.secondMass, got, tc.want)
 			}
 		})
 	}
@@ -2138,6 +2175,7 @@ func TestDeathMessageCauseAndRank(t *testing.T) {
 	a.players = map[uint32]*Player{1: {ID: 1, Conn: conn, Alive: true}}
 	a.deaths = map[uint32]uint32{1: 2}
 	a.deathCauses = map[uint32]uint8{1: protocol.DeathCauseHeadOnSmaller}
+	a.deathChances = map[uint32]uint8{1: 33}
 
 	a.applyDeaths()
 
@@ -2161,6 +2199,9 @@ func TestDeathMessageCauseAndRank(t *testing.T) {
 	}
 	if cause := msg[off+1]; cause != protocol.DeathCauseHeadOnSmaller {
 		t.Fatalf("death cause = %d, want %d", cause, protocol.DeathCauseHeadOnSmaller)
+	}
+	if chance := msg[off+2]; chance != 33 {
+		t.Fatalf("death win chance = %d, want 33", chance)
 	}
 }
 

@@ -154,7 +154,7 @@ func TestNoseSectorsTouchAtArcTips(t *testing.T) {
 	}
 }
 
-func TestDeep120HeadOnLeftSnakeAlwaysWins(t *testing.T) {
+func TestDeep120HeadOnCollisionHasOneWinner(t *testing.T) {
 	cfg := testConfig()
 	cfg.ArenaRadius = 16000
 	cfg.Bots = 0
@@ -224,9 +224,11 @@ func TestDeep120HeadOnLeftSnakeAlwaysWins(t *testing.T) {
 			if deathTick == 0 {
 				t.Fatal("snakes never collided")
 			}
-			if a.snakes[tc.leftID] == nil || a.snakes[tc.rightID] != nil {
-				t.Fatalf("survivors: leftAlive=%v rightAlive=%v, want left snake to win",
-					a.snakes[tc.leftID] != nil, a.snakes[tc.rightID] != nil)
+			leftAlive := a.snakes[tc.leftID] != nil
+			rightAlive := a.snakes[tc.rightID] != nil
+			if leftAlive == rightAlive {
+				t.Fatalf("survivors: leftAlive=%v rightAlive=%v, want exactly one winner",
+					leftAlive, rightAlive)
 			}
 			// The hit is registered by the visible-overlap cap: the drawn
 			// heads overlap by about 10 world units (plus up to one tick of

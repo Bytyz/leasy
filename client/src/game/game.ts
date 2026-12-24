@@ -11,6 +11,7 @@ import { FxLayer } from './fx-layer';
 import { INVIS_ALPHA, stepInvisibilityAlpha } from './invisibility';
 import { Minimap } from './minimap';
 import { MouthLayer, type MouthSoundKind } from './mouth-layer';
+import type { MouthCoverBody } from './mouth-cover';
 import { OrbLayer } from './orb-layer';
 import { RadiusSmoother } from './radius-smoother';
 import { CAMERA_ZOOM_RATE, MAX_SNAKE_RADIUS, OrbType, VIEW_HALF_DIAG } from '../net/constants.ts';
@@ -269,6 +270,7 @@ export class Game {
   private readonly simPoseOut = { x: 0, y: 0, angle: 0 };
   // Scratch buffer for the own body path, rewritten every frame.
   private readonly ownBody: Point[] = [];
+  private readonly mouthCoverBodies: MouthCoverBody[] = [];
   private roundTripMs = 0;
   private remotes = new Map<number, RemoteEntry>();
   /** Incremented per snapshot; entries not stamped with it were not listed. */
@@ -319,9 +321,11 @@ export class Game {
       this.backdrop.hazard,
       this.food.container,
       this.food.glintContainer,
-      // Ground mouths sit above food but under every snake body.
+      // Ground mouths sit above food but under every snake body; the overlay
+      // marks mouths completely hidden under snake bodies.
       this.mouths.container,
       this.snakeLayer,
+      this.mouths.overlay,
       this.fx.container,
       this.backdrop.border,
       this.nameLayer,
@@ -1147,6 +1151,7 @@ export class Game {
   private frame(dt: number): void {
     if (!this.cfg || !this.welcome) return;
     const now = performance.now();
+    this.mouthCoverBodies.length = 0;
     if (this.sceneFadeStart > 0) {
       const u = Math.min(1, Math.max(0, (now - this.sceneFadeStart) / SCENE_FADE_IN_MS));
       if (u >= 1) {
@@ -1238,7 +1243,9 @@ export class Game {
         edgeScale,
         ownEye,
       );
-      this.ownView.alpha = (this.spawnProtected ? this.protectedBlinkAlpha(now) : 1) * invisAlpha;
+      const ownAlpha = (this.spawnProtected ? this.protectedBlinkAlpha(now) : 1) * invisAlpha;
+      this.ownView.alpha = ownAlpha;
+      if (ownAlpha > 0.5) this.mouthCoverBodies.push({ path: ownBody, radius });
       if (this.ownName.text !== this.predicted.name) this.ownName.text = this.predicted.name;
       this.positionName(this.ownName, ownEye, radius);
       this.ownName.alpha = invisAlpha;
@@ -1311,7 +1318,9 @@ export class Game {
       // over one second and back over one second on expiry.
       entry.invisAlpha = stepInvisibilityAlpha(entry.invisAlpha, entry.invisible, dt);
       const invisAlpha = entry.invisAlpha;
-      entry.view.alpha = (entry.protected ? this.protectedBlinkAlpha(now) : 1) * invisAlpha;
+      const viewAlpha = (entry.protected ? this.protectedBlinkAlpha(now) : 1) * invisAlpha;
+      entry.view.alpha = viewAlpha;
+      if (viewAlpha > 0.5) this.mouthCoverBodies.push({ path: sample.path, radius: sample.radius });
       if (entry.name.text !== sample.name) entry.name.text = sample.name;
       entry.name.alpha = invisAlpha;
       entry.name.visible = true;
@@ -1330,7 +1339,7 @@ export class Game {
 
     this.food.animate(now, this.viewRect, this.predicted);
     this.orbs.animate(now, dt, this.playRadiusTarget, this.roundTripMs);
-    this.mouths.animate(now, this.viewRect);
+    this.mouths.animate(now, this.viewRect, this.mouthCoverBodies);
     this.fx.draw(now);
     this.updateMinimap(now, false);
   }

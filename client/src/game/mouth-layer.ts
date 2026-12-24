@@ -9,6 +9,7 @@ import {
   mouthIdleChewDelay,
 } from './mouth-animation';
 import { MOUTH_FRAME_COUNT, packMouthAtlas } from './mouth-atlas';
+import { mouthCoveredByBodies, type MouthCoverBody } from './mouth-cover';
 import { seed01, type ViewRect } from './util';
 
 // Stationary ground mouths: warning ripples, a subtly swaying idle mouth, and
@@ -39,6 +40,7 @@ interface MouthVisual {
   idleChewDone: boolean;
   phase: number;
   sprite: Sprite | null;
+  overlaySprite: Sprite | null;
   seenGen: number;
 }
 
@@ -106,18 +108,23 @@ async function loadMouthFrames(): Promise<Texture[]> {
 export class MouthLayer {
   /** Ground layer inserted beneath food and snakes. */
   readonly container = new Container();
+  /** Indicator layer above snakes for mouths completely covered by bodies. */
+  readonly overlay = new Container();
   private readonly warningGfx = new Graphics();
+  private readonly overlayGfx = new Graphics();
   private frames: Texture[] = [];
   private visuals = new Map<number, MouthVisual>();
   private generation = 0;
   private mouthRadius = 40;
   private warningDrawn = false;
+  private overlayDrawn = false;
   private synced = false;
   private readonly onSound: MouthSoundListener | undefined;
 
   constructor(onSound?: MouthSoundListener) {
     this.onSound = onSound;
     this.container.addChild(this.warningGfx);
+    this.overlay.addChild(this.overlayGfx);
   }
 
   /** Visual radius in world units (matches the server hitbox). */
@@ -146,22 +153,35 @@ export class MouthLayer {
     for (const v of this.visuals.values()) this.destroySprite(v);
     this.visuals.clear();
     this.warningGfx.clear();
+    this.overlayGfx.clear();
     this.warningDrawn = false;
+    this.overlayDrawn = false;
     this.synced = false;
   }
 
   private ensureSprite(v: MouthVisual): void {
-    if (v.sprite || this.frames.length === 0) return;
-    const sprite = new Sprite(this.frames[0]);
-    sprite.anchor.set(0.5);
-    sprite.position.set(v.x, v.y);
-    this.container.addChild(sprite);
-    v.sprite = sprite;
+    if (!v.sprite && this.frames.length > 0) {
+      const sprite = new Sprite(this.frames[0]);
+      sprite.anchor.set(0.5);
+      sprite.position.set(v.x, v.y);
+      this.container.addChild(sprite);
+      v.sprite = sprite;
+    }
+    if (!v.overlaySprite && this.frames.length > 0) {
+      const overlaySprite = new Sprite(this.frames[0]);
+      overlaySprite.anchor.set(0.5);
+      overlaySprite.position.set(v.x, v.y);
+      overlaySprite.visible = false;
+      this.overlay.addChild(overlaySprite);
+      v.overlaySprite = overlaySprite;
+    }
   }
 
   private destroySprite(v: MouthVisual): void {
     v.sprite?.destroy();
     v.sprite = null;
+    v.overlaySprite?.destroy();
+    v.overlaySprite = null;
   }
 
   /**
@@ -203,6 +223,7 @@ export class MouthLayer {
           idleChewDone: false,
           phase: seed01(m.id, 73) * Math.PI * 2,
           sprite: null,
+          overlaySprite: null,
           seenGen: gen,
         };
         this.visuals.set(m.id, v);
@@ -307,10 +328,13 @@ export class MouthLayer {
   /**
    * Advances warning ripples, idle sway and chewing animations. Mouths
    * outside `view` (the camera rect with its culling margin) keep their
-   * timers and sounds but are not drawn.
+   * timers and sounds but are not drawn. When a mouth is completely covered
+   * by snake bodies, it gets a pulsing marker and a translucent overlay copy
+   * above the snake layer so the player can still see where it is.
    */
-  animate(now: number, view?: ViewRect): void {
+  animate(now: number, view?: ViewRect, bodies: readonly MouthCoverBody[] = []): void {
     let drewWarning = false;
+    let drewOverlay = false;
     const pad = this.mouthRadius * 2;
     for (const [id, v] of this.visuals) {
       if (v.disappearing && mouthDisappearFinished(now, v.disappearStartMs)) {
@@ -323,6 +347,11 @@ export class MouthLayer {
       const onScreen =
         !view ||
         (v.x >= view.minX - pad && v.x <= view.maxX + pad && v.y >= view.minY - pad && v.y <= view.maxY + pad);
+      const covered =
+        !v.disappearing &&
+        lifeScale > 0.001 &&
+        onScreen &&
+        mouthCoveredByBodies(v.x, v.y, this.mouthRadius * lifeScale, bodies);
       if (v.warning) {
         if (!onScreen) continue;
         if (!drewWarning) {
@@ -330,6 +359,13 @@ export class MouthLayer {
           drewWarning = true;
         }
         this.drawWarning(v, now, lifeScale);
+        if (covered) {
+          if (!drewOverlay) {
+            this.overlayGfx.clear();
+            drewOverlay = true;
+          }
+          this.drawOccludedMarker(v, now, lifeScale);
+        }
         continue;
       }
       // Mouths that turned active before the sprite sheet loaded.
@@ -349,6 +385,7 @@ export class MouthLayer {
       }
       if (!onScreen) {
         sprite.visible = false;
+        if (v.overlaySprite) v.overlaySprite.visible = false;
         continue;
       }
       const baseScale = this.mouthRadius / MOUTH_TEXTURE_RADIUS;
@@ -374,11 +411,31 @@ export class MouthLayer {
         sy *= breath;
       }
       const scale = Math.max(0, lifeScale);
-      sprite.visible = scale > 0.001;
+      const visible = scale > 0.001;
+      sprite.visible = visible;
       sprite.texture = this.frames[frame];
       sprite.position.set(v.x, v.y);
       sprite.rotation = rotation;
       sprite.scale.set(baseScale * sx * scale, baseScale * sy * scale);
+      if (v.overlaySprite) {
+        if (covered && visible) {
+          v.overlaySprite.visible = true;
+          v.overlaySprite.alpha = 0.72;
+          v.overlaySprite.texture = this.frames[frame];
+          v.overlaySprite.position.set(v.x, v.y);
+          v.overlaySprite.rotation = rotation;
+          v.overlaySprite.scale.set(baseScale * sx * scale, baseScale * sy * scale);
+        } else {
+          v.overlaySprite.visible = false;
+        }
+      }
+      if (covered) {
+        if (!drewOverlay) {
+          this.overlayGfx.clear();
+          drewOverlay = true;
+        }
+        this.drawOccludedMarker(v, now, lifeScale);
+      }
     }
     if (!drewWarning && this.warningDrawn) {
       this.warningGfx.clear();
@@ -386,6 +443,30 @@ export class MouthLayer {
     } else if (drewWarning) {
       this.warningDrawn = true;
     }
+    if (!drewOverlay && this.overlayDrawn) {
+      this.overlayGfx.clear();
+      this.overlayDrawn = false;
+    } else if (drewOverlay) {
+      this.overlayDrawn = true;
+    }
+  }
+
+  /** Pulsing danger ring for a mouth hidden completely under snake bodies. */
+  private drawOccludedMarker(v: MouthVisual, now: number, lifeScale: number): void {
+    if (lifeScale <= 0.001) return;
+    const g = this.overlayGfx;
+    const radius = this.mouthRadius * lifeScale;
+    const pulse = 0.5 + 0.5 * Math.sin(now * 0.008 + v.phase);
+    g.circle(v.x, v.y, radius * 1.08).stroke({
+      width: Math.max(0.8, 3.2 * lifeScale),
+      color: 0xff4a60,
+      alpha: (0.5 + 0.38 * pulse) * lifeScale,
+    });
+    g.circle(v.x, v.y, radius * 0.94).stroke({
+      width: Math.max(0.5, 1.5 * lifeScale),
+      color: 0xffd166,
+      alpha: (0.22 + 0.2 * pulse) * lifeScale,
+    });
   }
 
   private drawWarning(v: MouthVisual, now: number, lifeScale: number): void {

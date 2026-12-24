@@ -143,7 +143,7 @@ func encodeKillNotice(victimName string) []byte {
 	return w.B
 }
 
-func (a *Arena) encodeDeath(victimNet, killerNet uint16, score, bestScore uint32, newRecord bool, killerName string, rank, deathCause uint8) []byte {
+func (a *Arena) encodeDeath(victimNet, killerNet uint16, score, bestScore uint32, newRecord bool, killerName string, rank, deathCause, winChance uint8) []byte {
 	w := protocol.NewCap(protocol.MsgDeath, 512)
 	w.U16(victimNet)
 	w.U16(killerNet)
@@ -159,6 +159,7 @@ func (a *Arena) encodeDeath(victimNet, killerNet uint16, score, bestScore uint32
 	// new field here needs a protocol version bump.
 	w.U8(rank)
 	w.U8(deathCause)
+	w.U8(winChance)
 	return w.B
 }
 
