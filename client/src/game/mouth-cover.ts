@@ -7,6 +7,16 @@ export interface MouthCoverBody {
   radius: number;
 }
 
+// The covered-mouth hint stays intentionally subtle: it fades between 0 and
+// this low maximum instead of showing a bright opaque ghost mouth.
+export const OCCLUDED_MOUTH_MAX_ALPHA = 0.35;
+
+/** Flickering alpha (0..OCCLUDED_MOUTH_MAX_ALPHA) for a covered mouth hint. */
+export function occludedMouthAlpha(nowMs: number, phase: number): number {
+  const wave = 0.5 + 0.5 * Math.sin(nowMs * 0.009 + phase);
+  return OCCLUDED_MOUTH_MAX_ALPHA * wave * wave;
+}
+
 function pointSegmentDistance(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
   const dx = x2 - x1;
   const dy = y2 - y1;
