@@ -258,6 +258,7 @@ body {
 }
 
 .mini-panel {
+  position: relative;
   padding: 8px;
   border-radius: 50%;
 }
@@ -266,6 +267,70 @@ body {
   display: block;
   width: 132px;
   height: 132px;
+}
+
+.joystick {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: 50%;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+
+.joystick::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  border: 1px solid rgba(126, 244, 220, 0.3);
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+
+.joystick.active::before {
+  border-color: rgba(126, 244, 220, 0.65);
+  box-shadow:
+    inset 0 0 20px rgba(92, 226, 178, 0.18),
+    0 0 18px rgba(92, 226, 178, 0.25);
+}
+
+.joystick.active {
+  cursor: grabbing;
+}
+
+.joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 32%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 2px solid rgba(160, 255, 235, 0.75);
+  background: radial-gradient(
+    circle at 35% 30%,
+    rgba(255, 255, 255, 0.35),
+    rgba(92, 226, 178, 0.26) 45%,
+    rgba(6, 16, 24, 0.72)
+  );
+  box-shadow:
+    0 0 18px rgba(92, 226, 178, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.joystick.active .joystick-knob {
+  border-color: rgba(210, 255, 245, 0.95);
+}
+
+@media (pointer: coarse) {
+  .joystick {
+    display: block;
+  }
 }
 
 .hud-bottom-right {

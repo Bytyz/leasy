@@ -3,6 +3,7 @@ import { AudioManager } from './game/audio';
 import { startMenuBonusArena } from './menu-bonuses';
 import { Game } from './game/game';
 import { arrowDirection, arrowStartInput, inputForHeading } from './game/steering';
+import { Joystick } from './joystick';
 import { GameClient, OUTDATED_MESSAGE } from './net/client';
 import { OrbType } from './net/constants';
 import { DeathCause, type Welcome } from './net/protocol';
@@ -167,6 +168,15 @@ function applyControl(): void {
   audio.setBoosting(!!boosting);
 }
 
+const joystick = new Joystick(
+  document.getElementById('joystick')!,
+  document.getElementById('joystick-knob')!,
+  (angle) => {
+    pointerAngle = angle;
+    applyControl();
+  },
+);
+
 function normalizeAngle(angle: number): number {
   const twoPi = Math.PI * 2;
   return ((angle % twoPi) + twoPi) % twoPi;
@@ -178,6 +188,7 @@ function resetInputState(): void {
   arrowUpBoost = false;
   touchBoost = false;
   activeTouch = null;
+  joystick.reset();
   steerLeft = false;
   steerRight = false;
   if (steerFrame !== 0) {

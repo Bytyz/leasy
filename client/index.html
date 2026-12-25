@@ -110,7 +110,7 @@
                 "name": "Can I play LEasy Snake on mobile?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. LEasy Snake works on modern desktop and mobile browsers with touch steering, a boost button and a responsive HUD."
+                  "text": "Yes. LEasy Snake works on modern desktop and mobile browsers with a radar joystick for steering, a boost button and a responsive HUD."
                 }
               },
               {
@@ -244,6 +244,9 @@
           </div>
           <div class="panel mini-panel">
             <canvas id="minimap" width="180" height="180" aria-label="Minimap"></canvas>
+            <div id="joystick" class="joystick" role="application" aria-label="Steering joystick">
+              <div id="joystick-knob" class="joystick-knob" aria-hidden="true"></div>
+            </div>
           </div>
         </div>
 
@@ -416,7 +419,7 @@
             </details>
             <details>
               <summary>Can I play LEasy Snake on mobile?</summary>
-              <p>Yes. LEasy Snake works on modern desktop and mobile browsers with touch steering, a boost button and a responsive HUD.</p>
+              <p>Yes. LEasy Snake works on modern desktop and mobile browsers with a radar joystick for steering, a boost button and a responsive HUD.</p>
             </details>
             <details>
               <summary>How do collisions work in LEasy Snake?</summary>
