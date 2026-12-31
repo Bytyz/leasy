@@ -745,6 +745,41 @@ func TestMagnetOrbPullsFoodWithinRadiusForTenSecondsAndRefreshes(t *testing.T) {
 	}
 }
 
+func TestMagnetFlagAdvertisedOnRemoteSnapshotAndClearsOnExpiry(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	conn := &fakeConn{}
+	p := joinPlayer(a, 1, 0, conn)
+	self := a.snakes[1]
+	self.ProtectUntil = 0
+	other := a.newSnake(2, "Other", 4, true, Vec2{X: self.Head.X + 250, Y: self.Head.Y + 40}, 0, 90)
+	a.addSnake(other)
+	a.updateRanks()
+	a.tick = 100
+	a.applyOrbMagnet(other)
+	a.sendSnapshot(p)
+	snap := lastSnapshot(t, conn)
+	found := false
+	for _, sn := range snap.snakes {
+		if sn.name == "Other" {
+			found = true
+			if sn.flags&protocol.FlagMagnet == 0 {
+				t.Fatal("remote snake with active magnet is missing FlagMagnet")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("remote snake missing from snapshot")
+	}
+	a.tick = other.MagnetUntil
+	a.sendSnapshot(p)
+	snap = lastSnapshot(t, conn)
+	for _, sn := range snap.snakes {
+		if sn.name == "Other" && sn.flags&protocol.FlagMagnet != 0 {
+			t.Fatal("expired remote magnet still sets FlagMagnet")
+		}
+	}
+}
+
 func TestOrbSpawnTypesAreBalancedAcrossAllEleven(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	const total = 110

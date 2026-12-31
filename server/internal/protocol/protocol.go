@@ -156,6 +156,9 @@ const (
 	// FlagBind: a remote record carries its u16 net ID after the slot byte;
 	// the client binds the slot to it (slot SlotUnbound binds nothing).
 	FlagBind = 1 << 14
+	// FlagMagnet: the snake's magnet bonus is active (food within
+	// orbMagnetRadius is being pulled in and eaten).
+	FlagMagnet = 1 << 15
 )
 
 // SlotUnbound is the remote record slot used when every per-viewer slot is

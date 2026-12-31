@@ -18,7 +18,7 @@ import { RadiusSmoother } from './radius-smoother';
 import { CAMERA_ZOOM_RATE, MAX_SNAKE_RADIUS, OrbType, VIEW_HALF_DIAG } from '../net/constants.ts';
 import { PredictedSnake, predictionConfig, type PredictionConfig } from './predicted';
 import { isRemoteListed, RemoteSnake, shouldForgetRemote, SnapshotClock } from './remote';
-import { createEyeTexture, SnakeRibbon } from './ribbon';
+import { createEyeTexture, EYE_FORWARD_FACTOR, SnakeRibbon } from './ribbon';
 import { steerTargetForInput } from './steering';
 import { interpolateTicks, TickPredictor, type TickEnv, type TickState } from './tick-predictor';
 import { loadEmoteTextures, ORB_TEXTURE_SIZE } from './textures';
@@ -72,6 +72,9 @@ interface RemoteEntry {
   /** Smoothed invisibility alpha (1 -> 0.02 on activation, back on expiry). */
   invisAlpha: number;
   inverted: boolean;
+  /** World-space point between the eyes, updated by the render loop. */
+  mouthX: number;
+  mouthY: number;
   reverseAnim: ReverseAnim | null;
   /** Snapshot generation that last listed this snake. */
   seenGen: number;
@@ -296,6 +299,15 @@ export class Game {
   private remotes = new Map<number, RemoteEntry>();
   /** Incremented per snapshot; entries not stamped with it were not listed. */
   private snapshotGen = 0;
+  private readonly magnetTargetScratch: Point = { x: 0, y: 0 };
+
+  private readonly resolveRemoteMouthTarget = (snakeId: number): Point | null => {
+    const entry = this.remotes.get(snakeId);
+    if (!entry) return null;
+    this.magnetTargetScratch.x = entry.mouthX;
+    this.magnetTargetScratch.y = entry.mouthY;
+    return this.magnetTargetScratch;
+  };
 
   private leaderboard: LeaderboardEntry[] = [];
   private controlAngle = 0;
@@ -584,6 +596,8 @@ export class Game {
           invisible: snake.invisible,
           invisAlpha: snake.invisible ? INVIS_ALPHA : 1,
           inverted: snake.inverted,
+          mouthX: snake.head.x,
+          mouthY: snake.head.y,
           reverseAnim: null,
           seenGen: gen,
         };
@@ -1323,6 +1337,11 @@ export class Game {
       const sample = highlighted
         ? entry.entity.sample(entry.entity.latestServerMs())
         : entry.entity.render(renderServerMs, dt * 1000);
+      if (sample) {
+        const forward = sample.radius * EYE_FORWARD_FACTOR;
+        entry.mouthX = sample.head.x + Math.cos(sample.angle) * forward;
+        entry.mouthY = sample.head.y + Math.sin(sample.angle) * forward;
+      }
       // render() above runs for off-screen snakes too: it advances the
       // smoothing filter, so a snake entering the view looks exactly as if
       // it had been drawn all along. Only the ribbon rebuild/upload and the
@@ -1380,7 +1399,7 @@ export class Game {
       );
     }
 
-    this.food.animate(now, this.viewRect, this.predicted);
+    this.food.animate(now, this.viewRect, this.predicted, this.resolveRemoteMouthTarget);
     this.orbs.animate(now, dt, this.playRadiusTarget, this.roundTripMs);
     this.mouths.animate(now, this.viewRect, this.mouthCoverBodies);
     this.fx.draw(now);

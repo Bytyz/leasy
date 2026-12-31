@@ -86,6 +86,8 @@ export const FlagEmote = 1 << 12;
 export const FlagScore = 1 << 13;
 /** Remote record carries its u16 net ID after the slot: bind the slot. */
 export const FlagBind = 1 << 14;
+/** The snake's magnet bonus is active (food is being pulled toward it). */
+export const FlagMagnet = 1 << 15;
 /** Remote record slot that binds nothing (all slots in use this snapshot). */
 export const SLOT_UNBOUND = 255;
 
@@ -163,6 +165,7 @@ export interface SnakeState {
   protected: boolean;
   invisible: boolean;
   inverted: boolean;
+  magnet: boolean;
   /** The body was re-sent in full this snapshot (new or resynchronised). */
   seed: boolean;
   skin: number;
@@ -1189,6 +1192,7 @@ export class ServerDecoder {
       protected: (flags & FlagProtected) !== 0,
       invisible: (flags & FlagInvisible) !== 0,
       inverted: (flags & FlagInverted) !== 0,
+      magnet: (flags & FlagMagnet) !== 0,
       seed,
       skin: identity?.skin ?? 0,
       mass: st.mass,

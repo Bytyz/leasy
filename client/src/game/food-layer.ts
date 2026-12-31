@@ -17,6 +17,11 @@ const FOOD_FADE_MS = 420;
 // Visual suction starts this far (world units) beyond normal eat reach so the
 // pellet visibly flies into the mouth instead of vanishing under the head.
 const FOOD_MAGNET_MARGIN = 46;
+// Tolerance for matching a removed pellet to the magnet that consumed it
+// (server consumption uses the authoritative head; the local head is predicted).
+const MAGNET_VISUAL_MARGIN = 60;
+const NO_MAGNET_SOURCE = -2;
+const LOCAL_MAGNET_SOURCE = -1;
 // Detached sprite + glint pairs kept for reuse (a food reset can drop and
 // re-add ~1000 pellets at once).
 const FOOD_POOL_MAX = 2048;
@@ -61,10 +66,15 @@ interface FoodVisual {
   collecting: boolean;
   /** Server already removed it; disposed once the suction finishes. */
   removed: boolean;
+  /** null = pulled to the local snake, otherwise the remote collector's id. */
+  collectTargetId: number | null;
   collectStart: number;
   collectDuration: number;
   collectFromX: number;
   collectFromY: number;
+  /** Fallback destination if the collecting snake is no longer available. */
+  collectToX: number;
+  collectToY: number;
   collectScale: number;
   fadeStart: number;
   fadeDuration: number;
@@ -176,10 +186,13 @@ export class FoodLayer {
         spinPhase: seed01(food.id, 11) * Math.PI * 2,
         collecting: false,
         removed: false,
+        collectTargetId: null,
         collectStart: 0,
         collectDuration: 0,
         collectFromX: food.x,
         collectFromY: food.y,
+        collectToX: food.x,
+        collectToY: food.y,
         collectScale: baseScale,
         fadeStart: 0,
         fadeDuration: 0,
@@ -206,16 +219,26 @@ export class FoodLayer {
       if (!visual) continue;
       const live = !visual.removed;
       visual.eatRequestedAt = 0;
-      if (
-        !visual.collecting &&
-        magnetActive &&
-        live &&
-        snake &&
-        Math.hypot(visual.baseX - snake.renderX, visual.baseY - snake.renderY) <= MAGNET_RADIUS + 60
-      ) {
-        // Server magnet consumed this pellet within our radius: animate it
-        // flying into the mouth instead of fading out in place.
-        this.startFoodPull(visual, now, snake);
+      if (!visual.collecting && live) {
+        const source = this.nearestMagnetSource(visual, snapshot, snake, magnetActive);
+        if (source === LOCAL_MAGNET_SOURCE) {
+          // Server magnet consumed this pellet within our radius: animate it
+          // flying into the mouth instead of fading out in place.
+          this.startFoodPull(visual, now, null, snake);
+        } else if (source !== NO_MAGNET_SOURCE) {
+          // An opponent's magnet consumed this pellet: pull it visibly toward
+          // that opponent's mouth before removing it.
+          let targetX = visual.baseX;
+          let targetY = visual.baseY;
+          for (const s of snapshot.snakes) {
+            if (s.id === source) {
+              targetX = s.head.x;
+              targetY = s.head.y;
+              break;
+            }
+          }
+          this.startFoodPull(visual, now, source, null, targetX, targetY);
+        }
       }
       if (visual.collecting) {
         // Keep the magnet animation running; it cleans up when it finishes.
@@ -230,6 +253,43 @@ export class FoodLayer {
         this.fading.add(visual);
       }
     }
+  }
+
+  /**
+   * Id of the snake whose active magnet is consuming a removed pellet:
+   * LOCAL_MAGNET_SOURCE for the player, a remote id for an opponent, or
+   * NO_MAGNET_SOURCE when no active magnet is close enough (plain fade-out).
+   */
+  private nearestMagnetSource(
+    visual: FoodVisual,
+    snapshot: Snapshot,
+    snake: PredictedSnake | null,
+    magnetActive: boolean,
+  ): number {
+    const limit = MAGNET_RADIUS + MAGNET_VISUAL_MARGIN;
+    const limitSq = limit * limit;
+    let nearest = NO_MAGNET_SOURCE;
+    let bestD2 = Infinity;
+    if (magnetActive && snake) {
+      const dx = visual.baseX - snake.renderX;
+      const dy = visual.baseY - snake.renderY;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= limitSq) {
+        nearest = LOCAL_MAGNET_SOURCE;
+        bestD2 = d2;
+      }
+    }
+    for (const s of snapshot.snakes) {
+      if (s.self || !s.magnet) continue;
+      const dx = visual.baseX - s.head.x;
+      const dy = visual.baseY - s.head.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= limitSq && d2 < bestD2) {
+        nearest = s.id;
+        bestD2 = d2;
+      }
+    }
+    return nearest;
   }
 
   /** Death: pellets with a pending eat request pop back in place. */
@@ -248,9 +308,14 @@ export class FoodLayer {
    * identical when they come back into view. Suction and fade-out effects
    * always run because they drive disposal.
    */
-  animate(now: number, view: ViewRect, snake: PredictedSnake | null): void {
+  animate(
+    now: number,
+    view: ViewRect,
+    snake: PredictedSnake | null,
+    remoteMouthTarget?: (snakeId: number) => { x: number; y: number } | null,
+  ): void {
     this.animatedAt = now;
-    const target = this.pullTarget(snake);
+    const localTarget = this.pullTarget(snake);
     for (const visual of this.foods.values()) {
       if (!visual.collecting && !pointInView(view, visual.baseX, visual.baseY)) {
         visual.culled = true;
@@ -263,6 +328,10 @@ export class FoodLayer {
         visual.sprite.visible = true;
         visual.glint.visible = true;
       }
+      const target =
+        visual.collecting && visual.collectTargetId !== null
+          ? (remoteMouthTarget?.(visual.collectTargetId) ?? null)
+          : localTarget;
       this.animateFoodVisual(visual, now, target);
     }
     for (const visual of this.fading) {
@@ -311,11 +380,11 @@ export class FoodLayer {
       }
       if (magnetActive) {
         if (!visual.collecting && d2 <= MAGNET_RADIUS_SQ) {
-          this.startFoodPull(visual, now, snake);
+          this.startFoodPull(visual, now, null, snake);
         }
       } else if (!visual.collecting && onPath && d2 <= magnetR * magnetR) {
         if (started < 4) {
-          this.startFoodPull(visual, now, snake);
+          this.startFoodPull(visual, now, null, snake);
           started++;
         }
       }
@@ -323,7 +392,7 @@ export class FoodLayer {
       const last = visual.eatRequestedAt;
       if (now - last < 450 || sent >= 3) continue;
       visual.eatRequestedAt = now;
-      this.startFoodPull(visual, now, snake);
+      this.startFoodPull(visual, now, null, snake);
       this.onEatRequest(visual.id);
       sent++;
     }
@@ -395,20 +464,36 @@ export class FoodLayer {
     return target;
   }
 
-  private startFoodPull(visual: FoodVisual, now: number, snake: PredictedSnake | null): void {
+  private startFoodPull(
+    visual: FoodVisual,
+    now: number,
+    targetId: number | null,
+    snake: PredictedSnake | null,
+    fallbackX = visual.baseX,
+    fallbackY = visual.baseY,
+  ): void {
     if (visual.collecting) return;
     this.uncull(visual);
     const sprite = visual.sprite;
-    const target = this.pullTarget(snake);
-    const headX = target?.x ?? visual.baseX;
-    const headY = target?.y ?? visual.baseY;
-    const dist = Math.hypot(sprite.x - headX, sprite.y - headY);
+    let targetX = fallbackX;
+    let targetY = fallbackY;
+    if (targetId === null) {
+      const target = this.pullTarget(snake);
+      if (target) {
+        targetX = target.x;
+        targetY = target.y;
+      }
+    }
+    const dist = Math.hypot(sprite.x - targetX, sprite.y - targetY);
     visual.collecting = true;
     visual.removed = false;
+    visual.collectTargetId = targetId;
     visual.collectStart = now;
     visual.collectDuration = Math.min(360, 220 + dist * 2.2);
     visual.collectFromX = sprite.x;
     visual.collectFromY = sprite.y;
+    visual.collectToX = targetX;
+    visual.collectToY = targetY;
     visual.collectScale = sprite.scale.x || visual.baseScale;
     sprite.visible = true;
   }
@@ -448,8 +533,8 @@ export class FoodLayer {
 
     if (visual.collecting) {
       const u = Math.min(1, Math.max(0, (now - visual.collectStart) / visual.collectDuration));
-      const targetX = target?.x ?? visual.collectFromX;
-      const targetY = target?.y ?? visual.collectFromY;
+      const targetX = target?.x ?? visual.collectToX;
+      const targetY = target?.y ?? visual.collectToY;
       const pull = u * u;
       // Sucked under the head: accelerate toward the point between the eyes
       // while shrinking all the way to zero before vanishing.

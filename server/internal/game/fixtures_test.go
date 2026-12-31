@@ -31,6 +31,7 @@ type fixtureSnake struct {
 	Emote     *uint8         `json:"emote,omitempty"`
 	Invisible bool           `json:"invisible,omitempty"`
 	Inverted  bool           `json:"inverted,omitempty"`
+	Magnet    bool           `json:"magnet,omitempty"`
 	Boost     bool           `json:"boost,omitempty"`
 	Mass      float64        `json:"mass"`
 	Score     uint32         `json:"score,omitempty"`
@@ -142,6 +143,7 @@ func fixtureSnakeOf(s decodedSnake) fixtureSnake {
 		Seed:      s.seed,
 		Invisible: s.flags&protocol.FlagInvisible != 0,
 		Inverted:  s.flags&protocol.FlagInverted != 0,
+		Magnet:    s.flags&protocol.FlagMagnet != 0,
 		Boost:     s.flags&protocol.FlagBoost != 0,
 		Mass:      round6(s.mass),
 		Score:     s.score,
@@ -343,12 +345,13 @@ func buildFixtureStream(t *testing.T) (Config, [][]byte) {
 	advance(2)
 	a.sendSnapshot(p) // mouth removed
 	a.applyOrbInvis(other)
+	a.applyOrbMagnet(other)
 	a.applyOrbInvis(self)
 	a.applyOrbZoom(self)
 	a.applyOrbInvert(self)
 	a.applyOrbMagnet(self)
 	advance(3)
-	a.sendSnapshot(p) // timers; other still close enough to be revealed
+	a.sendSnapshot(p) // timers and magnet flags; other still revealed
 	self.ZoomUntil = 0
 	a.applyOrbAntiZoom(self)
 	advance(3)
@@ -413,7 +416,7 @@ func TestProtocolFixtures(t *testing.T) {
 	if err := json.Unmarshal(committed, &msgs); err != nil {
 		t.Fatal(err)
 	}
-	var seeds, deltas, drops, orbs, mouths, hidden, deaths, boards int
+	var seeds, deltas, drops, orbs, mouths, hidden, deaths, boards, magnets int
 	for _, m := range msgs {
 		deaths += len(m.Deaths)
 		if m.HasLeaderboard {
@@ -424,6 +427,9 @@ func TestProtocolFixtures(t *testing.T) {
 				seeds++
 			} else if !s.Self && len(s.Points) > 0 {
 				deltas++
+			}
+			if s.Magnet {
+				magnets++
 			}
 		}
 		if len(m.Orbs) > 0 {
@@ -441,8 +447,8 @@ func TestProtocolFixtures(t *testing.T) {
 			}
 		}
 	}
-	if seeds < 2 || deltas < 3 || drops < 2 || orbs < 2 || mouths < 3 || hidden < 1 || deaths < 1 || boards < 2 {
-		t.Fatalf("fixture coverage: seeds=%d deltas=%d drops=%d orbs=%d mouths=%d hidden=%d deaths=%d boards=%d",
-			seeds, deltas, drops, orbs, mouths, hidden, deaths, boards)
+	if seeds < 2 || deltas < 3 || drops < 2 || orbs < 2 || mouths < 3 || hidden < 1 || deaths < 1 || boards < 2 || magnets < 2 {
+		t.Fatalf("fixture coverage: seeds=%d deltas=%d drops=%d orbs=%d mouths=%d hidden=%d deaths=%d boards=%d magnets=%d",
+			seeds, deltas, drops, orbs, mouths, hidden, deaths, boards, magnets)
 	}
 }

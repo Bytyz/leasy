@@ -27,6 +27,7 @@ interface FixtureSnake {
   emote?: number;
   invisible?: boolean;
   inverted?: boolean;
+  magnet?: boolean;
   boost?: boolean;
   mass: number;
   score?: number;
@@ -175,7 +176,7 @@ test('client decoder matches server fixtures', () => {
           const e = expected[j];
           const sat = `${at} snake ${e.id}`;
           assert.deepEqual(
-            { id: s.id, name: s.name, self: s.self, seed: s.seed, emote: s.emote, invisible: s.invisible, inverted: s.inverted, boost: s.boost },
+            { id: s.id, name: s.name, self: s.self, seed: s.seed, emote: s.emote, invisible: s.invisible, inverted: s.inverted, magnet: s.magnet, boost: s.boost },
             {
               id: e.id,
               name: e.name,
@@ -184,6 +185,7 @@ test('client decoder matches server fixtures', () => {
               emote: e.emote ?? null,
               invisible: e.invisible ?? false,
               inverted: e.inverted ?? false,
+              magnet: e.magnet ?? false,
               boost: e.boost ?? false,
             },
             sat,

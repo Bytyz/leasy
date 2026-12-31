@@ -625,6 +625,9 @@ func (a *Arena) snakeFlags(s *Snake) uint64 {
 	if a.tick < s.InvertUntil {
 		flags |= protocol.FlagInverted
 	}
+	if a.tick < s.MagnetUntil {
+		flags |= protocol.FlagMagnet
+	}
 	if s.EmoteUntil > a.tick {
 		flags |= protocol.FlagEmote
 	}
