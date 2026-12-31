@@ -233,13 +233,17 @@ func (a *Arena) spawnCorpseFood(s *Snake) {
 	if n == 0 {
 		return
 	}
-	count := n
-	if count > 220 {
-		count = 220
+	// Every gram of the snake's mass becomes corpse food, spread over enough
+	// pellets that no single pellet exceeds corpseFoodMaxValue.
+	totalValue := s.Mass
+	count := int(math.Ceil(totalValue / corpseFoodMaxValue))
+	if count < n {
+		count = n
 	}
-	// Almost all mass becomes a pile along the body, with every pellet capped
-	// at corpseFoodMaxValue so corpse food never grows into oversized blobs.
-	value := s.Mass * 0.85 / float64(count)
+	if count > maxCorpseFoodDrops {
+		count = maxCorpseFoodDrops
+	}
+	value := totalValue / float64(count)
 	if value < corpseFoodMinValue {
 		value = corpseFoodMinValue
 	} else if value > corpseFoodMaxValue {
@@ -272,10 +276,6 @@ func (a *Arena) spawnCorpseFood(s *Snake) {
 			}
 		}
 		return Vec2{X: x, Y: y}
-	}
-	if n == 1 {
-		a.spawnFood(scatterPos(s.Segments[0]), value, a.randomSkinFoodColor(s.Skin), FoodCorpse)
-		return
 	}
 	// Make room up front; otherwise a full food cap drops the tail end of the
 	// trail (spawnFood returns nil) and everything appears bunched near the

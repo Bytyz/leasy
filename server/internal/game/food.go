@@ -17,6 +17,9 @@ const (
 	ambientFoodMaxValue = 0.5
 	corpseFoodMinValue  = 0.1
 	corpseFoodMaxValue  = 5.0
+	// Enough corpse pellets to carry the whole mass of a bigger snake (mass
+	// is capped at maxSnakeMass) without exceeding corpseFoodMaxValue each.
+	maxCorpseFoodDrops = int(maxSnakeMass / corpseFoodMaxValue)
 
 	// Boost crumbs are independent of the mass drain rate: a fixed number of
 	// crumbs per second, each worth a random 1..5 displayed units (0.1..0.5

@@ -126,13 +126,13 @@ func (a *Arena) snakeSlowed(s *Snake) bool {
 }
 
 // Boost drain starts at 5% of current mass per second at mass 20, falls
-// linearly to 2% at mass 100, then falls linearly to 1% at mass 2000 and
+// linearly to 2% at mass 100, then falls linearly to 0.5% at mass 2000 and
 // stays there. The absolute loss is capped at 20 mass per second.
 const (
 	boostDrainMidMass       = 100.0
 	boostDrainHighMass      = 2000.0
 	boostDrainMidRate       = 0.02
-	boostDrainMinRate       = 0.01
+	boostDrainMinRate       = 0.005
 	boostDrainMaxMassPerSec = 20.0
 )
 
@@ -209,7 +209,7 @@ func (a *Arena) moveSnake(s *Snake, dt float64) {
 	if s.Boosting {
 		targetSpeed = a.cfg.BoostSpeed
 		// Boost drains 5% of current mass per second at mass 20, falls
-		// linearly to 2% at mass 100, then linearly to 1% at mass 2000,
+		// linearly to 2% at mass 100, then linearly to 0.5% at mass 2000,
 		// and is capped at 20 mass per second.
 		drain := a.boostDrainPerSecond(s) * dt
 		if s.Mass-drain < a.cfg.MinBoostMass {

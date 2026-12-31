@@ -24,7 +24,7 @@ type Config struct {
 	BaseSpeed       float64
 	BoostSpeed      float64
 	TurnRate        float64
-	BoostDrain      float64 // boost drain fraction at MinBoostMass (5%); falls linearly to 2% at mass 100, then to 1% at mass 2000
+	BoostDrain      float64 // boost drain fraction at MinBoostMass (5%); falls linearly to 2% at mass 100, then to 0.5% at mass 2000
 	RadiusBase      float64
 	RadiusScale     float64
 	SpacingFactor   float64

@@ -404,7 +404,7 @@ func TestSimplifyBodyPreservesBends(t *testing.T) {
 	}
 }
 
-func TestBoostDrainFallsFromFiveToTwoPercentThenOnePercent(t *testing.T) {
+func TestBoostDrainFallsFromFiveToTwoPercentThenHalfPercent(t *testing.T) {
 	a := NewArena(testConfig(), nil)
 	cases := []struct {
 		mass float64
@@ -419,16 +419,16 @@ func TestBoostDrainFallsFromFiveToTwoPercentThenOnePercent(t *testing.T) {
 		{80, 0.0275},
 		{90, 0.02375},
 		{100, 0.02},
-		{200, 0.019473684210526315},
-		{300, 0.01894736842105263},
-		{500, 0.017894736842105263},
-		{1000, 0.015263157894736842},
-		{1500, 0.012631578947368421},
-		{1900, 0.010526315789473684},
-		{2000, 0.01},
-		{2500, 0.01},
-		{5000, 0.01},
-		{50000, 0.01},
+		{200, 0.019210526315789474},
+		{300, 0.018421052631578947},
+		{500, 0.016842105263157894},
+		{1000, 0.012894736842105263},
+		{1500, 0.008947368421052631},
+		{1900, 0.005789473684210526},
+		{2000, 0.005},
+		{2500, 0.005},
+		{5000, 0.005},
+		{50000, 0.005},
 	}
 	for i, tc := range cases {
 		s := a.newSnake(uint32(i+1), "snake", 0, false, Vec2{}, 0, tc.mass)
@@ -465,13 +465,13 @@ func TestBoostDrainFallsFromFiveToTwoPercentThenOnePercent(t *testing.T) {
 	}
 
 	// Absolute cap: the progressive percentage is still capped at 20 mass/s.
-	justBelow := a.newSnake(102, "below", 0, false, Vec2{}, 0, 1800)
-	if got, want := a.boostDrainPerSecond(justBelow), 19.894736842105264; math.Abs(got-want) > 1e-9 {
-		t.Fatalf("mass 1800 drain/sec = %v, want %v", got, want)
+	justBelow := a.newSnake(102, "below", 0, false, Vec2{}, 0, 3990)
+	if got, want := a.boostDrainPerSecond(justBelow), 19.95; math.Abs(got-want) > 1e-9 {
+		t.Fatalf("mass 3990 drain/sec = %v, want %v", got, want)
 	}
-	atCap := a.newSnake(103, "cap", 0, false, Vec2{}, 0, 1950)
+	atCap := a.newSnake(103, "cap", 0, false, Vec2{}, 0, 4000)
 	if got := a.boostDrainPerSecond(atCap); math.Abs(got-20) > 1e-12 {
-		t.Fatalf("mass 1950 drain/sec = %v, want 20", got)
+		t.Fatalf("mass 4000 drain/sec = %v, want 20", got)
 	}
 	huge := a.newSnake(104, "huge", 0, false, Vec2{}, 0, 5000)
 	huge.Boost = true
@@ -1533,12 +1533,38 @@ func TestCorpseFoodIsBigCluster(t *testing.T) {
 	if a.ambientAlive != ambientBefore {
 		t.Fatalf("ambient count changed by corpse food")
 	}
-	want := 500 * 0.85
-	if maxTotal := float64(drops) * corpseFoodMaxValue; want > maxTotal {
-		want = maxTotal
-	}
-	if total < want*0.9 || total > want*1.1 {
+	want := 500.0
+	if total < want*0.99 || total > want*1.01 {
 		t.Fatalf("corpse mass = %.1f, want ~%.1f", total, want)
+	}
+}
+
+func TestCorpseFoodPreservesWholeMassOfBigSnake(t *testing.T) {
+	a := NewArena(testConfig(), nil)
+	a.foods = nil
+	a.foodByID = make(map[uint32]*Food)
+	a.foodGrid = newFoodGrid(400, a.cfg.ArenaRadius*1.05+200)
+	a.foodAlive, a.ambientAlive = 0, 0
+	s := a.newSnake(1, "corpse", 2, false, Vec2{}, 0, maxSnakeMass)
+	a.spawnCorpseFood(s)
+	drops := 0
+	total := 0.0
+	for _, f := range a.foods {
+		if f.Kind != FoodCorpse || !f.Alive {
+			continue
+		}
+		drops++
+		total += f.Value
+		if f.Value > corpseFoodMaxValue+1e-9 {
+			t.Fatalf("corpse pellet value = %v, want <= %v", f.Value, corpseFoodMaxValue)
+		}
+	}
+	wantDrops := int(math.Ceil(maxSnakeMass / corpseFoodMaxValue))
+	if drops != wantDrops || a.foodAlive != wantDrops {
+		t.Fatalf("corpse drops = %d (alive %d), want %d immediately", drops, a.foodAlive, wantDrops)
+	}
+	if math.Abs(total-maxSnakeMass) > 0.01 {
+		t.Fatalf("corpse mass = %.3f, want full %.3f", total, maxSnakeMass)
 	}
 }
 
