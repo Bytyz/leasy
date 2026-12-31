@@ -37,7 +37,7 @@ operations:
   apply:
     guidance:
       - Implement tasks in order and keep the delta specs in sync with what was built.
-      - Run server tests, client tests/build and `npx --yes @fission-ai/openspec@2.4.1 validate --all --strict --no-interactive`.
+      - Run server tests, client tests/build and `npx --yes @fission-ai/openspec@2.5.0 validate --all --strict --no-interactive`.
   archive:
     guidance:
       - Validate the change and all specs before archiving, then summarize what changed for the player.
