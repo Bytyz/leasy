@@ -17,6 +17,8 @@ type collisionScratch struct {
 	visited       map[uint32]bool
 	clusterOf     map[uint32]int
 	clusterWinner map[uint32]uint32
+	clusterChance map[uint32]float64 // win chance of each cluster member
+	weights       []float64
 	stack         []uint32
 	members       []uint32
 	starts        []uint32
@@ -41,6 +43,7 @@ func newCollisionScratch() collisionScratch {
 		visited:       make(map[uint32]bool, 16),
 		clusterOf:     make(map[uint32]int, 16),
 		clusterWinner: make(map[uint32]uint32, 16),
+		clusterChance: make(map[uint32]float64, 16),
 	}
 }
 
@@ -52,6 +55,7 @@ func (c *collisionScratch) reset() {
 	clear(c.visited)
 	clear(c.clusterOf)
 	clear(c.clusterWinner)
+	clear(c.clusterChance)
 }
 
 // maxBodyRadius is the cap applied by radiusForMass.
@@ -169,7 +173,7 @@ func (a *Arena) resolveHeadOnClusters(c *collisionScratch) {
 	// sectors touch each other. A non-zero frontal head hit without a mutual
 	// sector contact counts as that snake crashing into the other's head:
 	// only the hitting snake dies.
-	// Every mutual cluster has exactly one winner (heaviest, then lowest ID);
+	// Every mutual cluster has exactly one winner (see drawClusterWinner);
 	// every other member loses to that winner, so two worms can never
 	// eliminate each other in a clean head-on crash. Contacts with snakes
 	// outside the cluster (body or border) still apply to the winner as usual.
@@ -223,10 +227,8 @@ func (a *Arena) resolveHeadOnClusters(c *collisionScratch) {
 			if len(c.members) < 2 {
 				continue
 			}
-			// Resolve the head-on cluster with mass-dependent odds. Sort
-			// heaviest first (ID as a stable order for equal mass), then run
-			// pairwise duels: the current candidate survives with the odds
-			// given by headOnWinChance, otherwise the challenger advances.
+			// Heaviest first (ID as a stable order for equal mass): a fixed
+			// order keeps seeded runs reproducible.
 			slices.SortFunc(c.members, func(x, y uint32) int {
 				sx, sy := a.snakes[x], a.snakes[y]
 				switch {
@@ -247,24 +249,10 @@ func (a *Arena) resolveHeadOnClusters(c *collisionScratch) {
 				}
 				return 0
 			})
-			var w *Snake
-			for _, id := range c.members {
-				s := a.snakes[id]
-				if s == nil {
-					continue
-				}
-				if w == nil {
-					w = s
-					continue
-				}
-				if a.rng.Float64() >= headOnWinChance(w.Mass, s.Mass) {
-					w = s
-				}
-			}
-			if w == nil {
+			winner := a.drawClusterWinner(c)
+			if winner == 0 {
 				continue
 			}
-			winner := w.ID
 			for _, id := range c.members {
 				c.clusterOf[id] = clusterIndex
 				c.clusterWinner[id] = winner
@@ -283,45 +271,59 @@ const (
 	headOnMaxRatio = 10.0
 )
 
-// headOnWinChance returns the probability that the first snake wins a
-// head-on collision against the second one. Odds depend on the mass ratio:
+// headOnWeight is the odds weight of a snake `ratio` (>= 1) times heavier
+// than its opponent:
 //
-//	ratio <= 1.25 -> 1:1 (50%)
-//	ratio 3       -> 2:1 (66.7%)
-//	ratio >= 10   -> 3:1 (75%)
-func headOnWinChance(firstMass, secondMass float64) float64 {
-	if firstMass <= 0 && secondMass <= 0 {
-		return 0.5
-	}
-	if firstMass <= 0 {
-		return 0
-	}
-	if secondMass <= 0 {
-		return 1
-	}
-	if firstMass == secondMass {
-		return 0.5
-	}
-	firstStronger := firstMass > secondMass
-	stronger, weaker := firstMass, secondMass
-	if !firstStronger {
-		stronger, weaker = secondMass, firstMass
-	}
-	ratio := stronger / weaker
-	weight := 3.0
+//	ratio <= 1.25 -> 1 (1:1, 50%)
+//	ratio 3       -> 2 (2:1, 66.7%)
+//	ratio >= 10   -> 3 (3:1, 75%)
+func headOnWeight(ratio float64) float64 {
 	switch {
 	case ratio <= headOnEqualRatio:
-		weight = 1
+		return 1
 	case ratio < headOnMidRatio:
-		weight = 1 + (ratio-headOnEqualRatio)/(headOnMidRatio-headOnEqualRatio)
+		return 1 + (ratio-headOnEqualRatio)/(headOnMidRatio-headOnEqualRatio)
 	case ratio < headOnMaxRatio:
-		weight = 2 + (ratio-headOnMidRatio)/(headOnMaxRatio-headOnMidRatio)
+		return 2 + (ratio-headOnMidRatio)/(headOnMaxRatio-headOnMidRatio)
 	}
-	p := weight / (1 + weight)
-	if firstStronger {
-		return p
+	return 3
+}
+
+// drawClusterWinner picks the winner of the head-on cluster in c.members with
+// one draw, so the outcome does not depend on the order of the members: every
+// snake gets the weight of its mass ratio to the lightest one. It records
+// each member's chance in c.clusterChance and returns 0 if nobody is alive.
+func (a *Arena) drawClusterWinner(c *collisionScratch) uint32 {
+	lightest := math.Inf(1)
+	for _, id := range c.members {
+		if s := a.snakes[id]; s != nil {
+			lightest = math.Min(lightest, s.Mass)
+		}
 	}
-	return 1 - p
+	total := 0.0
+	c.weights = c.weights[:0]
+	for _, id := range c.members {
+		weight := 0.0
+		if s := a.snakes[id]; s != nil {
+			weight = headOnWeight(s.Mass / math.Max(lightest, 1e-9))
+		}
+		c.weights = append(c.weights, weight)
+		total += weight
+	}
+	if total <= 0 {
+		return 0
+	}
+	winner := uint32(0)
+	draw := a.rng.Float64() * total
+	for i, id := range c.members {
+		weight := c.weights[i]
+		c.clusterChance[id] = weight / total
+		if weight > 0 && draw >= 0 {
+			winner = id // the last live member also takes a draw rounded up to total
+		}
+		draw -= weight
+	}
+	return winner
 }
 
 // assignCollisionDeaths marks this tick's collision victims and causes.
@@ -351,10 +353,8 @@ func (a *Arena) assignCollisionDeaths(c *collisionScratch) {
 		if inCluster {
 			if winner := c.clusterWinner[id]; winner != id {
 				a.deaths[id] = winner
-				chance := 0.5
 				cause := protocol.DeathCauseHeadOnEqual
 				if ws := a.snakes[winner]; ws != nil {
-					chance = headOnWinChance(s.Mass, ws.Mass)
 					switch {
 					case s.Mass < ws.Mass:
 						cause = protocol.DeathCauseHeadOnSmaller
@@ -363,7 +363,7 @@ func (a *Arena) assignCollisionDeaths(c *collisionScratch) {
 					}
 				}
 				a.deathCauses[id] = cause
-				a.deathChances[id] = uint8(math.Round(chance * 100))
+				a.deathChances[id] = uint8(math.Round(c.clusterChance[id] * 100))
 			}
 		}
 	}

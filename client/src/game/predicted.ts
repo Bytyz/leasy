@@ -14,6 +14,7 @@ export interface PredictionConfig {
   boostSpeed: number;
   turnRate: number;
   minBoostMass: number;
+  boostDrain: number;
   radiusBase: number;
   radiusScale: number;
   spacingFactor: number;
@@ -28,6 +29,7 @@ export function predictionConfig(welcome: Welcome): PredictionConfig {
     boostSpeed: welcome.boostSpeed,
     turnRate: welcome.turnRate,
     minBoostMass: welcome.minBoostMass,
+    boostDrain: welcome.boostDrain,
     radiusBase: welcome.radiusBase,
     radiusScale: welcome.radiusScale,
     spacingFactor: welcome.spacingFactor,

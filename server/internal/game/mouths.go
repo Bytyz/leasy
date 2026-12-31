@@ -75,7 +75,6 @@ const (
 	mouthClusterMinGap2 = mouthClusterMinGap * mouthClusterMinGap
 )
 
-// mouthRadius is half the head radius of a maximum-mass (5000) snake.
 // mouthArmDelayTicks covers the client's appear animation plus one snapshot
 // interval, so a mouth that just finished its red-line warning cannot kill
 // before players can actually see the mouth on screen.
@@ -88,6 +87,7 @@ func (a *Arena) mouthArmDelayTicks() uint64 {
 	return uint64(ticks)
 }
 
+// mouthRadius is half the head radius of a maximum-mass (5000) snake.
 func (a *Arena) mouthRadius() float64 {
 	return radiusForMass(a.cfg, maxSnakeMass) * mouthRadiusScale
 }

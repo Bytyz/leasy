@@ -167,14 +167,16 @@ export class MouthLayer {
       this.container.addChild(sprite);
       v.sprite = sprite;
     }
-    if (!v.overlaySprite && this.frames.length > 0) {
-      const overlaySprite = new Sprite(this.frames[0]);
-      overlaySprite.anchor.set(0.5);
-      overlaySprite.position.set(v.x, v.y);
-      overlaySprite.visible = false;
-      this.overlay.addChild(overlaySprite);
-      v.overlaySprite = overlaySprite;
+  }
+
+  /** Overlay copy of a covered mouth; most mouths never need one. */
+  private overlaySpriteFor(v: MouthVisual): Sprite {
+    if (!v.overlaySprite) {
+      v.overlaySprite = new Sprite(this.frames[0]);
+      v.overlaySprite.anchor.set(0.5);
+      this.overlay.addChild(v.overlaySprite);
     }
+    return v.overlaySprite;
   }
 
   private destroySprite(v: MouthVisual): void {
@@ -418,17 +420,16 @@ export class MouthLayer {
       sprite.position.set(v.x, v.y);
       sprite.rotation = rotation;
       sprite.scale.set(baseScale * sx * scale, baseScale * sy * scale);
-      if (v.overlaySprite) {
-        if (covered && visible && overlayAlpha > 0.005) {
-          v.overlaySprite.visible = true;
-          v.overlaySprite.alpha = overlayAlpha;
-          v.overlaySprite.texture = this.frames[frame];
-          v.overlaySprite.position.set(v.x, v.y);
-          v.overlaySprite.rotation = rotation;
-          v.overlaySprite.scale.set(baseScale * sx * scale, baseScale * sy * scale);
-        } else {
-          v.overlaySprite.visible = false;
-        }
+      if (covered && visible && overlayAlpha > 0.005) {
+        const overlay = this.overlaySpriteFor(v);
+        overlay.visible = true;
+        overlay.alpha = overlayAlpha;
+        overlay.texture = this.frames[frame];
+        overlay.position.set(v.x, v.y);
+        overlay.rotation = rotation;
+        overlay.scale.set(baseScale * sx * scale, baseScale * sy * scale);
+      } else if (v.overlaySprite) {
+        v.overlaySprite.visible = false;
       }
       if (covered && overlayAlpha > 0.005) {
         if (!drewOverlay) {

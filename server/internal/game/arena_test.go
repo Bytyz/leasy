@@ -745,6 +745,58 @@ func TestHeadOnCollisionHasSingleWinner(t *testing.T) {
 	}
 }
 
+// headOnWinChance is the chance of the first of two snakes.
+func headOnWinChance(firstMass, secondMass float64) float64 {
+	if firstMass < secondMass {
+		return 1 - headOnWinChance(secondMass, firstMass)
+	}
+	w := headOnWeight(firstMass / secondMass)
+	return w / (1 + w)
+}
+
+// Three and more heads meeting at once are decided by one weighted draw: the
+// position in the member list must not matter.
+func TestHeadOnClusterOdds(t *testing.T) {
+	const runs = 60000
+	cases := []struct {
+		masses []float64
+		want   []float64
+	}{
+		{[]float64{100, 100}, []float64{0.5, 0.5}},
+		{[]float64{300, 100}, []float64{2.0 / 3, 1.0 / 3}},
+		{[]float64{100, 100, 100}, []float64{1.0 / 3, 1.0 / 3, 1.0 / 3}},
+		{[]float64{300, 100, 100}, []float64{0.5, 0.25, 0.25}},
+		{[]float64{1000, 100, 100, 100}, []float64{0.5, 1.0 / 6, 1.0 / 6, 1.0 / 6}},
+	}
+	for _, tc := range cases {
+		cfg := testConfig()
+		cfg.Seed = 5
+		a := NewArena(cfg, nil)
+		c := newCollisionScratch()
+		for i, mass := range tc.masses {
+			id := uint32(i + 1)
+			a.snakes[id] = a.newSnake(id, "x", 0, false, Vec2{}, 0, mass)
+			c.members = append(c.members, id)
+		}
+		wins := make([]int, len(tc.masses)+1)
+		for i := 0; i < runs; i++ {
+			wins[a.drawClusterWinner(&c)]++
+		}
+		if wins[0] != 0 {
+			t.Fatalf("%v: %d draws without a winner", tc.masses, wins[0])
+		}
+		for i, want := range tc.want {
+			id := uint32(i + 1)
+			if got := c.clusterChance[id]; math.Abs(got-want) > 1e-9 {
+				t.Errorf("%v: reported chance of snake %d = %v, want %v", tc.masses, id, got, want)
+			}
+			if got := float64(wins[id]) / runs; math.Abs(got-want) > 0.01 {
+				t.Errorf("%v: snake %d won %.3f of the draws, want %.3f", tc.masses, id, got, want)
+			}
+		}
+	}
+}
+
 func TestHeadOnWinChanceByMassRatio(t *testing.T) {
 	const eps = 1e-9
 	ratioTwoWeight := 1 + (2-headOnEqualRatio)/(headOnMidRatio-headOnEqualRatio)

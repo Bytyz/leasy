@@ -3,6 +3,7 @@ package game
 import (
 	"math"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 
@@ -17,9 +18,7 @@ type foodRef struct {
 
 // foodSub is what a viewer knows about one food cell.
 type foodSub struct {
-	version uint32
-	seen    uint32    // viewer snapshot counter when the cell was last in view
-	foods   []foodRef // sorted by pellet ID
+	foods []foodRef // sorted by pellet ID
 }
 
 // knownSnake is what the viewer's client holds for one net ID. Body deltas
@@ -188,8 +187,9 @@ type snapEncoder struct {
 	visGen   uint32
 
 	sent, bytes, dropped, resyncs, skipped uint64
-	// failed collects players whose greet snapshot could not be queued; they
-	// are disconnected on the arena goroutine after the parallel phase.
+	// failed collects players whose greet snapshot could not be queued or
+	// whose snapshot panicked; they are disconnected on the arena goroutine
+	// after the parallel phase.
 	failed []*Player
 }
 
@@ -273,7 +273,7 @@ func (a *Arena) sendSnapshots() {
 	if workers <= 1 {
 		enc := a.encoders[0]
 		for _, p := range due {
-			a.sendSnapshotWith(p, enc)
+			a.sendSnapshotGuarded(p, enc)
 		}
 	} else {
 		var next atomic.Int64
@@ -290,7 +290,7 @@ func (a *Arena) sendSnapshots() {
 					}
 					end := min(start+chunk, len(due))
 					for _, p := range due[start:end] {
-						a.sendSnapshotWith(p, enc)
+						a.sendSnapshotGuarded(p, enc)
 					}
 				}
 			}()
@@ -310,7 +310,6 @@ func (a *Arena) collectEncoderStats() {
 		a.foodResyncs += enc.resyncs
 		enc.sent, enc.bytes, enc.dropped, enc.resyncs, enc.skipped = 0, 0, 0, 0, 0
 		for i, p := range enc.failed {
-			// A client that cannot take its very first snapshot is gone.
 			if conn := p.Conn; conn != nil {
 				a.disconnectPlayer(p)
 				conn.Close()
@@ -336,6 +335,27 @@ func (a *Arena) sendSnapshot(p *Player) bool {
 	ok := a.sendSnapshotWith(p, a.encoders[0])
 	a.collectEncoderStats()
 	return ok
+}
+
+// sendSnapshotGuarded confines a panic while building one viewer's snapshot to
+// that viewer: they are disconnected (and may resume their snake) while
+// everyone else plays on. Snapshot workers only write the viewer's own state
+// and enc, so nothing shared is left half-written.
+func (a *Arena) sendSnapshotGuarded(p *Player, enc *snapEncoder) {
+	defer func() {
+		if r := recover(); r != nil {
+			a.logger.Error("snapshot panic, disconnecting the viewer",
+				"player", p.ID, "tick", a.tick, "panic", r, "stack", string(debug.Stack()))
+			enc.failed = append(enc.failed, p)
+			// The scratch buffers may be in any state: start with fresh ones.
+			fresh := newSnapEncoder()
+			fresh.sent, fresh.bytes, fresh.dropped = enc.sent, enc.bytes, enc.dropped
+			fresh.resyncs, fresh.skipped = enc.resyncs, enc.skipped
+			fresh.failed = enc.failed
+			*enc = *fresh
+		}
+	}()
+	a.sendSnapshotWith(p, enc)
 }
 
 func (a *Arena) sendSnapshotWith(p *Player, enc *snapEncoder) bool {
@@ -374,11 +394,7 @@ func (a *Arena) sendSnapshotWith(p *Player, enc *snapEncoder) bool {
 
 // resetViewer drops everything the client is assumed to know.
 func (a *Arena) resetViewer(p *Player, enc *snapEncoder) {
-	for idx, sub := range p.foodSubs {
-		sub.foods = sub.foods[:0]
-		enc.subPool = append(enc.subPool, sub)
-		delete(p.foodSubs, idx)
-	}
+	p.foodSubs.release(enc)
 	clear(p.known)
 	sy := &p.sync
 	sy.orbs = sy.orbs[:0]

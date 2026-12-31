@@ -1236,7 +1236,7 @@ export function quantizeInputAngle(angle: number): number {
  * Input for server tick `tick` (protocol v23): the tick at which the client's
  * prediction applied it. `angleQ` is already quantized (quantizeInputAngle).
  */
-export function encodeInput(tick: number, angleQ: number, boost: boolean): Uint8Array {
+export function encodeInput(tick: number, angleQ: number, boost: boolean): Uint8Array<ArrayBuffer> {
   const buf = new ArrayBuffer(8);
   const view = new DataView(buf);
   view.setUint8(0, Msg.Input);
@@ -1247,7 +1247,7 @@ export function encodeInput(tick: number, angleQ: number, boost: boolean): Uint8
 }
 
 /** First frame on a socket: authenticates with the single-use join token. */
-export function encodeHello(token: string): Uint8Array {
+export function encodeHello(token: string): Uint8Array<ArrayBuffer> {
   const bytes = new TextEncoder().encode(token);
   const buf = new ArrayBuffer(4 + bytes.length);
   const view = new DataView(buf);
@@ -1258,7 +1258,7 @@ export function encodeHello(token: string): Uint8Array {
   return new Uint8Array(buf);
 }
 
-export function encodePing(clientTime: number): Uint8Array {
+export function encodePing(clientTime: number): Uint8Array<ArrayBuffer> {
   const buf = new ArrayBuffer(9);
   const view = new DataView(buf);
   view.setUint8(0, Msg.Ping);
@@ -1266,11 +1266,11 @@ export function encodePing(clientTime: number): Uint8Array {
   return new Uint8Array(buf);
 }
 
-export function encodeRespawn(skin: number): Uint8Array {
+export function encodeRespawn(skin: number): Uint8Array<ArrayBuffer> {
   return new Uint8Array([Msg.Respawn, skin & 0xff]);
 }
 
-export function encodeEat(foodID: number): Uint8Array {
+export function encodeEat(foodID: number): Uint8Array<ArrayBuffer> {
   const buf = new ArrayBuffer(5);
   const view = new DataView(buf);
   view.setUint8(0, Msg.Eat);
@@ -1278,11 +1278,11 @@ export function encodeEat(foodID: number): Uint8Array {
   return new Uint8Array(buf);
 }
 
-export function encodeStop(): Uint8Array {
+export function encodeStop(): Uint8Array<ArrayBuffer> {
   return new Uint8Array([Msg.Stop]);
 }
 
 /** Reaction id 0..9 (keys 1..9,0). */
-export function encodeEmote(emote: number): Uint8Array {
+export function encodeEmote(emote: number): Uint8Array<ArrayBuffer> {
   return new Uint8Array([Msg.Emote, emote & 0xff]);
 }

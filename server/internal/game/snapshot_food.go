@@ -138,55 +138,125 @@ func foodColorKind(f *Food) uint8 {
 	return ((uint8(f.Kind) & 0x03) << 6) | (f.Color & 0x3f)
 }
 
+// foodWindow holds a viewer's food subscriptions: a dense w*h rectangle of
+// grid cells around its view. A view moves by at most a cell or so between
+// snapshots, so nearly every snapshot finds the same rectangle, and a cell
+// that did not change costs two array reads instead of a map lookup.
+type foodWindow struct {
+	x0, y0, w, h int
+	slots        []foodSlot
+	spare        []foodSlot // previous slots, reused when the window moves
+}
+
+type foodSlot struct {
+	sub     *foodSub // nil: the viewer does not hold this cell
+	version uint32   // foodGrid version the viewer last saw
+}
+
+// has reports whether the viewer holds cell idx of a grid n cells wide.
+func (fw *foodWindow) has(idx, n int) bool {
+	if idx < 0 {
+		return false
+	}
+	x, y := idx%n-fw.x0, idx/n-fw.y0
+	return x >= 0 && x < fw.w && y >= 0 && y < fw.h && fw.slots[y*fw.w+x].sub != nil
+}
+
+// release returns every subscription to the encoder's pool.
+func (fw *foodWindow) release(enc *snapEncoder) {
+	for i := range fw.slots {
+		if sub := fw.slots[i].sub; sub != nil {
+			enc.recycleSub(sub)
+			fw.slots[i].sub = nil
+		}
+	}
+}
+
+// move shifts the window to the given cell range, keeping the subscriptions
+// of cells inside both and dropping the others.
+func (fw *foodWindow) move(enc *snapEncoder, n, x0, x1, y0, y1 int) {
+	w, h := x1-x0+1, y1-y0+1
+	if fw.x0 == x0 && fw.y0 == y0 && fw.w == w && fw.h == h {
+		return
+	}
+	next := slices.Grow(fw.spare[:0], w*h)[:w*h]
+	clear(next)
+	for i := range fw.slots {
+		slot := fw.slots[i]
+		if slot.sub == nil {
+			continue
+		}
+		fw.slots[i].sub = nil
+		cx, cy := fw.x0+i%fw.w, fw.y0+i/fw.w
+		if cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1 {
+			next[(cy-y0)*w+cx-x0] = slot
+		} else {
+			enc.dropFoodCell(int32(cy*n+cx), slot.sub)
+		}
+	}
+	fw.spare = fw.slots
+	fw.slots = next
+	fw.x0, fw.y0, fw.w, fw.h = x0, y0, w, h
+}
+
+func (enc *snapEncoder) recycleSub(sub *foodSub) {
+	sub.foods = sub.foods[:0]
+	enc.subPool = append(enc.subPool, sub)
+}
+
+// dropFoodCell makes the client drop every pellet it holds in the cell (it
+// derives each pellet's cell from its snapped position), so one cell index
+// replaces the whole list of IDs.
+func (enc *snapEncoder) dropFoodCell(idx int32, sub *foodSub) {
+	if len(sub.foods) > 0 {
+		enc.dropCells = append(enc.dropCells, idx)
+	}
+	enc.recycleSub(sub)
+}
+
 // diffFood brings the viewer's pellet set up to date cell by cell. Cells whose
-// version did not change since the viewer last saw them cost one map lookup;
+// version did not change since the viewer last saw them cost two array reads;
 // only changed or newly visible cells are diffed.
 func (a *Arena) diffFood(p *Player, enc *snapEncoder, head Vec2, viewR float64) {
 	g := a.foodGrid
 	x0, x1, y0, y1 := g.span(head.X, head.Y, viewR, 0)
-	cnt := p.snapCount
+	fw := &p.foodSubs
+	fw.move(enc, g.n, x0, x1, y0, y1)
+	i := 0
 	for cy := y0; cy <= y1; cy++ {
 		for cx := x0; cx <= x1; cx++ {
+			slot := &fw.slots[i]
+			i++
+			idx := int32(cy*g.n + cx)
 			if !g.cellTouchesCircle(cx, cy, head.X, head.Y, viewR) {
+				if slot.sub != nil {
+					enc.dropFoodCell(idx, slot.sub)
+					slot.sub = nil
+				}
 				continue
 			}
-			idx := int32(cy*g.n + cx)
-			cell := &g.cells[idx]
-			sub := p.foodSubs[idx]
-			if sub == nil {
+			version := g.versions[idx]
+			if slot.sub == nil {
+				var sub *foodSub
 				if n := len(enc.subPool); n > 0 {
 					sub = enc.subPool[n-1]
 					enc.subPool[n-1] = nil
 					enc.subPool = enc.subPool[:n-1]
-					sub.version = cell.version
 				} else {
-					sub = &foodSub{version: cell.version}
+					sub = &foodSub{}
 				}
-				p.foodSubs[idx] = sub
+				slot.sub = sub
 				// cell.sorted is ID-ordered, so sub.foods comes out sorted.
-				sub.foods = slices.Grow(sub.foods[:0], len(cell.sorted))
-				for _, f := range cell.sorted {
+				sorted := g.cells[idx].sorted
+				sub.foods = slices.Grow(sub.foods[:0], len(sorted))
+				for _, f := range sorted {
 					enc.adds = append(enc.adds, f)
 					sub.foods = append(sub.foods, foodRef{id: f.ID, value: foodWireValue(f.Value)})
 				}
-			} else if sub.version != cell.version {
-				a.diffCell(enc, sub, cell)
-				sub.version = cell.version
+			} else if slot.version != version {
+				a.diffCell(enc, slot.sub, &g.cells[idx])
 			}
-			sub.seen = cnt
-		}
-	}
-	for idx, sub := range p.foodSubs {
-		if sub.seen != cnt {
-			// The client drops every pellet it holds in this cell (it derives
-			// each pellet's cell from its snapped position), so one cell index
-			// replaces the whole list of IDs.
-			if len(sub.foods) > 0 {
-				enc.dropCells = append(enc.dropCells, idx)
-			}
-			sub.foods = sub.foods[:0]
-			enc.subPool = append(enc.subPool, sub)
-			delete(p.foodSubs, idx)
+			slot.version = version
 		}
 	}
 }

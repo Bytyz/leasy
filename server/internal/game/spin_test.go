@@ -20,9 +20,8 @@ func TestSpinMetricsRecognizeTightLoop(t *testing.T) {
 				angle: normalizeAngle(angle),
 			}
 		}
-		metrics := spinMetricsFor(circle, radiusForMass(testConfig(), testConfig().StartMass))
-		if !metrics.spinning() {
-			t.Fatalf("circle r=%.0f not detected as spinning: %+v", loopRadius, metrics)
+		if !isSpinning(circle) {
+			t.Fatalf("circle r=%.0f not detected as spinning", loopRadius)
 		}
 	}
 
@@ -36,8 +35,8 @@ func TestSpinMetricsRecognizeTightLoop(t *testing.T) {
 			angle: normalizeAngle(angle),
 		}
 	}
-	if got := spinMetricsFor(wide, 13); !got.spinning() {
-		t.Fatalf("wide circle not detected as spinning: %+v", got)
+	if !isSpinning(wide) {
+		t.Fatalf("wide circle not detected as spinning")
 	}
 
 	straight := make([]spinSample, count)
@@ -45,8 +44,8 @@ func TestSpinMetricsRecognizeTightLoop(t *testing.T) {
 		x := 180 * float64(i) * dt
 		straight[i] = spinSample{pos: Vec2{X: x, Y: 0}, angle: 0}
 	}
-	if got := spinMetricsFor(straight, 13); got.spinning() {
-		t.Fatalf("straight movement detected as spinning: %+v", got)
+	if isSpinning(straight) {
+		t.Fatalf("straight movement detected as spinning")
 	}
 
 	zigzag := make([]spinSample, count)
@@ -58,8 +57,8 @@ func TestSpinMetricsRecognizeTightLoop(t *testing.T) {
 			angle: normalizeAngle(angle),
 		}
 	}
-	if got := spinMetricsFor(zigzag, 13); got.spinning() {
-		t.Fatalf("zigzag detected as spinning: %+v", got)
+	if isSpinning(zigzag) {
+		t.Fatalf("zigzag detected as spinning")
 	}
 }
 

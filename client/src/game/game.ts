@@ -11,7 +11,8 @@ import { FxLayer } from './fx-layer';
 import { INVIS_ALPHA, stepInvisibilityAlpha } from './invisibility';
 import { Minimap } from './minimap';
 import { MouthLayer, type MouthSoundKind } from './mouth-layer';
-import type { MouthCoverBody } from './mouth-cover';
+import { FrameGuard } from './frame-guard';
+import { emptyCoverBody, setCoverBody, type MouthCoverBody } from './mouth-cover';
 import { OrbLayer } from './orb-layer';
 import { RadiusSmoother } from './radius-smoother';
 import { CAMERA_ZOOM_RATE, MAX_SNAKE_RADIUS, OrbType, VIEW_HALF_DIAG } from '../net/constants.ts';
@@ -30,6 +31,8 @@ export interface GameCallbacks {
   onScore(score: number): void;
   onRank(rank: number, total: number): void;
   onEat(): void;
+  /** Every frame has been failing for about a second. */
+  onRenderStuck(): void;
   onEatRequest(foodId: number): void;
   onStopState(stopRemaining: number, cooldownRemaining: number): void;
   onBonusTimer(kind: BonusTimerKind, remainingSeconds: number): void;
@@ -89,6 +92,9 @@ const INPUT_LEAD_MARGIN_MS = 30;
 // before it, and too short a lead makes the first inputs late. Too long a
 // lead only queues them a little longer on the server.
 const INITIAL_RTT_GUESS_MS = 100;
+// How long the own snake keeps moving without a connection: the server keeps
+// a dropped snake for 5 seconds (DisconnectGrace), after that it is gone.
+const OFFLINE_COAST_MS = 5000;
 // The predicted tick clock follows its target by running slightly faster or
 // slower (at most this fraction), and jumps only when far behind.
 const SIM_WARP_GAIN = 0.15;
@@ -189,6 +195,17 @@ function makeName(text: string): Text {
   return label;
 }
 
+function serverTickState(self: SnakeState): TickState {
+  return {
+    x: self.head.x,
+    y: self.head.y,
+    angle: self.angle,
+    turnVel: self.turnVel,
+    speed: self.speed,
+    mass: self.mass,
+  };
+}
+
 export class Game {
   private app: Application;
   private callbacks: GameCallbacks;
@@ -262,15 +279,19 @@ export class Game {
   private bonusUntilTick = 0;
   private bonusFactor = 1;
   private readonly simEnv: TickEnv = {
-    canBoost: () => !!this.predicted && !!this.cfg && this.predicted.mass > this.cfg.minBoostMass,
     slowed: (tick) => tick < this.slowUntilTick,
     speedFactor: (tick) => (tick < this.bonusUntilTick ? this.bonusFactor : 1),
   };
-  private readonly previewState: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: 0 };
+  private readonly previewState: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: 0, mass: 0 };
   private readonly simPoseOut = { x: 0, y: 0, angle: 0 };
   // Scratch buffer for the own body path, rewritten every frame.
   private readonly ownBody: Point[] = [];
+  // Bodies that can hide a mouth this frame; the objects are pooled.
   private readonly mouthCoverBodies: MouthCoverBody[] = [];
+  private readonly mouthCoverPool: MouthCoverBody[] = [];
+  private readonly frameGuard: FrameGuard;
+  /** performance.now() when the connection dropped, 0 while connected. */
+  private connectionLostAt = 0;
   private roundTripMs = 0;
   private remotes = new Map<number, RemoteEntry>();
   /** Incremented per snapshot; entries not stamped with it were not listed. */
@@ -296,6 +317,7 @@ export class Game {
     this.root = root;
     this.minimap = new Minimap(minimap);
     this.callbacks = callbacks;
+    this.frameGuard = new FrameGuard(() => callbacks.onRenderStuck());
     this.app = new Application();
   }
 
@@ -348,7 +370,12 @@ export class Game {
     this.emoteTextures = await loadEmoteTextures();
     this.ownEmote = this.createEmoteView();
     this.ownInvertIcon = this.createInvertIcon();
-    this.app.ticker.add(() => this.frame(Math.min(this.app.ticker.deltaMS / 1000, 0.25)));
+    // Pixi's own render callback is replaced: an exception in it would stop
+    // the ticker just like one in frame().
+    const step = (): void => this.frame(Math.min(this.app.ticker.deltaMS / 1000, 0.25));
+    const render = (): void => this.app.render();
+    this.app.ticker.remove(this.app.render, this.app);
+    this.app.ticker.add(() => this.frameGuard.run(step, render));
     this.initialized = true;
   }
 
@@ -460,6 +487,7 @@ export class Game {
     this.cfg = predictionConfig(welcome);
     this.sim = new TickPredictor(this.cfg, 1 / Math.max(1, welcome.tickRate));
     this.playerId = welcome.playerId;
+    this.connectionLostAt = 0;
     this.playRadius = welcome.playRadius;
     this.playRadiusTarget = welcome.playRadius;
     this.radiusSmoother.reset(welcome.playRadius);
@@ -764,7 +792,14 @@ export class Game {
       // The server restarts from the reversed pose at base speed with no
       // turn velocity; restart the tick history the same way.
       if (this.sim?.ready) {
-        this.sim.reset(this.sim.tick, { x: tail.x, y: tail.y, angle: tailAngle, turnVel: 0, speed: 0 });
+        this.sim.reset(this.sim.tick, {
+          x: tail.x,
+          y: tail.y,
+          angle: tailAngle,
+          turnVel: 0,
+          speed: 0,
+          mass: this.sim.state.mass,
+        });
         this.simTickF = Math.min(this.simTickF, this.sim.tick + 0.999);
       }
     }
@@ -775,8 +810,14 @@ export class Game {
     this.updateMinimap(performance.now(), true);
   }
 
+  /** The socket dropped; the scene stays up while the client reconnects. */
+  markConnectionLost(): void {
+    if (this.connectionLostAt === 0) this.connectionLostAt = performance.now();
+  }
+
   markDead(): void {
     this.dead = true;
+    this.connectionLostAt = 0;
     this.predicted = null;
     this.sim?.clear();
     this.bonusKind = null;
@@ -1052,7 +1093,7 @@ export class Game {
    */
   private resetSim(tick: number, self: SnakeState, now: number, spawn: boolean): void {
     const sim = this.sim!;
-    sim.reset(tick, { x: self.head.x, y: self.head.y, angle: self.angle, turnVel: self.turnVel, speed: self.speed });
+    sim.reset(tick, serverTickState(self));
     if (spawn) this.sentAngleQ = -1;
     const heldSteer = spawn || this.sentAngleQ < 0 ? self.angle : this.steerForInput((this.sentAngleQ / 65536) * Math.PI * 2);
     const heldBoost = !spawn && this.sentAngleQ >= 0 && this.sentBoost;
@@ -1079,7 +1120,7 @@ export class Game {
     const before = { x: predicted.x, y: predicted.y, angle: predicted.angle };
     const result = sim.reconcile(
       tick,
-      { x: self.head.x, y: self.head.y, angle: self.angle, turnVel: self.turnVel, speed: self.speed },
+      serverTickState(self),
       this.simEnv,
       {
         position: ((2 * this.welcome.arenaRadius) / 65535) * RECONCILE_DEADBAND_STEPS,
@@ -1172,7 +1213,9 @@ export class Game {
     this.reportBonusTimers(now);
     const reverseFrozen = now < this.reverseStopUntil;
     this.updateControlInversion(now);
-    if (this.predicted && !this.dead && this.sim?.ready) {
+    // Without a connection the snake coasts only as long as the server keeps it.
+    const offline = this.connectionLostAt > 0 && now - this.connectionLostAt > OFFLINE_COAST_MS;
+    if (this.predicted && !this.dead && this.sim?.ready && !offline) {
       this.advanceSim(now, dt, reverseFrozen);
       if (!reverseFrozen) {
         const pose = this.simPose();
@@ -1237,7 +1280,7 @@ export class Game {
         ownBody,
         radius,
         skinAt(this.predicted.skin),
-        this.controlBoost && this.predicted.mass > this.cfg.minBoostMass,
+        this.controlBoost && (this.sim?.ready ? this.sim.state.mass : this.predicted.mass) > this.cfg.minBoostMass,
         false,
         ownEyeAngle,
         edgeScale,
@@ -1245,7 +1288,7 @@ export class Game {
       );
       const ownAlpha = (this.spawnProtected ? this.protectedBlinkAlpha(now) : 1) * invisAlpha;
       this.ownView.alpha = ownAlpha;
-      if (ownAlpha > 0.5) this.mouthCoverBodies.push({ path: ownBody, radius });
+      if (ownAlpha > 0.5) this.addMouthCover(ownBody, radius);
       if (this.ownName.text !== this.predicted.name) this.ownName.text = this.predicted.name;
       this.positionName(this.ownName, ownEye, radius);
       this.ownName.alpha = invisAlpha;
@@ -1320,7 +1363,7 @@ export class Game {
       const invisAlpha = entry.invisAlpha;
       const viewAlpha = (entry.protected ? this.protectedBlinkAlpha(now) : 1) * invisAlpha;
       entry.view.alpha = viewAlpha;
-      if (viewAlpha > 0.5) this.mouthCoverBodies.push({ path: sample.path, radius: sample.radius });
+      if (viewAlpha > 0.5) this.addMouthCover(sample.path, sample.radius);
       if (entry.name.text !== sample.name) entry.name.text = sample.name;
       entry.name.alpha = invisAlpha;
       entry.name.visible = true;
@@ -1342,6 +1385,12 @@ export class Game {
     this.mouths.animate(now, this.viewRect, this.mouthCoverBodies);
     this.fx.draw(now);
     this.updateMinimap(now, false);
+  }
+
+  private addMouthCover(path: readonly Point[], radius: number): void {
+    const i = this.mouthCoverBodies.length;
+    const body = (this.mouthCoverPool[i] ??= emptyCoverBody());
+    this.mouthCoverBodies.push(setCoverBody(body, path, radius));
   }
 
   /** Camera view in world units, grown by the culling margin. */

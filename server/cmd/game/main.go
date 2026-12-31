@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -57,7 +58,16 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	go arena.Run(ctx)
+	var crashed atomic.Bool
+	go func() {
+		if err := arena.Run(ctx); err != nil {
+			// Shut down cleanly (profiles saved, clients told to reconnect),
+			// then exit with an error so the supervisor restarts the server.
+			logger.Error("arena stopped", "err", err)
+			crashed.Store(true)
+			cancel()
+		}
+	}()
 	go profileStore.Run(ctx)
 
 	if *pprofAddr != "" {
@@ -133,11 +143,17 @@ func main() {
 	<-ctx.Done()
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
+	closeCtx, closeCancel := context.WithTimeout(shutdownCtx, 2*time.Second)
+	api.CloseSessions(closeCtx)
+	closeCancel()
 	_ = httpServer.Shutdown(shutdownCtx)
 	if err := profileStore.Flush(); err != nil {
 		logger.Error("final profile flush failed", "err", err)
 	}
 	logger.Info("server stopped")
+	if crashed.Load() {
+		os.Exit(1)
+	}
 }
 
 // checkSecret rejects secrets that would let anyone forge join/profile tokens.

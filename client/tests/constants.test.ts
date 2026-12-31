@@ -27,6 +27,11 @@ interface SharedConstants {
   minFoodColorLuma: number;
   viewHalfDiag: number;
   cameraZoomRate: number;
+  boostDrainMidMass: number;
+  boostDrainHighMass: number;
+  boostDrainMidRate: number;
+  boostDrainMinRate: number;
+  boostDrainMaxMassPerSec: number;
   radiusBase: number;
   radiusScale: number;
   snakeRadius: Sample[];
@@ -58,6 +63,11 @@ test('shared constants match the server', () => {
       minFoodColorLuma: shared.MIN_FOOD_COLOR_LUMA,
       viewHalfDiag: shared.VIEW_HALF_DIAG,
       cameraZoomRate: shared.CAMERA_ZOOM_RATE,
+      boostDrainMidMass: shared.BOOST_DRAIN_MID_MASS,
+      boostDrainHighMass: shared.BOOST_DRAIN_HIGH_MASS,
+      boostDrainMidRate: shared.BOOST_DRAIN_MID_RATE,
+      boostDrainMinRate: shared.BOOST_DRAIN_MIN_RATE,
+      boostDrainMaxMassPerSec: shared.BOOST_DRAIN_MAX_PER_SECOND,
     },
     {
       maxBodyRadius: server.maxBodyRadius,
@@ -74,6 +84,11 @@ test('shared constants match the server', () => {
       minFoodColorLuma: server.minFoodColorLuma,
       viewHalfDiag: server.viewHalfDiag,
       cameraZoomRate: server.cameraZoomRate,
+      boostDrainMidMass: server.boostDrainMidMass,
+      boostDrainHighMass: server.boostDrainHighMass,
+      boostDrainMidRate: server.boostDrainMidRate,
+      boostDrainMinRate: server.boostDrainMinRate,
+      boostDrainMaxMassPerSec: server.boostDrainMaxMassPerSec,
     },
   );
 });

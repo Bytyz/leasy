@@ -9,8 +9,7 @@ const (
 	spinWindowSeconds  = 4.0
 	spinSampleHz       = 15
 	spinTriggerSeconds = 5.0
-	// Scale-independent loop gates: reuse depends on where the grid cell
-	// boundaries fall, so wide circles can show reuse ~1 despite looping.
+	// Scale-independent loop gates (see isSpinning).
 	spinMinTurns       = 0.75
 	spinMinConsistency = 0.8
 	spinMaxDrift       = 0.4
@@ -20,17 +19,6 @@ const (
 type spinSample struct {
 	pos   Vec2
 	angle float64
-}
-
-type spinMetrics struct {
-	turns       float64
-	consistency float64
-	reuse       float64
-	drift       float64
-}
-
-type spinCell struct {
-	x, y int
 }
 
 func wrapAngleDiff(d float64) float64 {
@@ -72,64 +60,30 @@ func (a *Arena) spinTriggerTicks() uint64 {
 	return uint64(math.Round(spinTriggerSeconds * float64(a.cfg.TickRate)))
 }
 
-// spinMetricsFor computes the window metrics on samples ordered oldest->newest.
-func spinMetricsFor(samples []spinSample, radius float64) spinMetrics {
-	if len(samples) < 2 {
-		return spinMetrics{}
+// isSpinning reports whether samples (ordered oldest->newest) form a loop:
+// enough turning, mostly in one direction, ending near where it began. The
+// turn gates come first: nearly every snake fails them, and the path length
+// is only needed for the last one.
+func isSpinning(samples []spinSample) bool {
+	n := len(samples)
+	if n < 2 {
+		return false
 	}
-	var path, turnSum, absTurn float64
-	for i := 1; i < len(samples); i++ {
-		dx := samples[i].pos.X - samples[i-1].pos.X
-		dy := samples[i].pos.Y - samples[i-1].pos.Y
-		path += math.Hypot(dx, dy)
+	var turnSum, absTurn float64
+	for i := 1; i < n; i++ {
 		da := wrapAngleDiff(samples[i].angle - samples[i-1].angle)
 		turnSum += da
 		absTurn += math.Abs(da)
 	}
-	if path <= 0 || absTurn <= 0 {
-		return spinMetrics{drift: 1}
+	turn := math.Abs(turnSum)
+	if turn < spinMinTurns*2*math.Pi || turn < spinMinConsistency*absTurn {
+		return false
 	}
-	drift := math.Hypot(
-		samples[len(samples)-1].pos.X-samples[0].pos.X,
-		samples[len(samples)-1].pos.Y-samples[0].pos.Y,
-	) / path
-
-	cell := math.Max(2.5*radius, 60)
-	var cells [spinMaxSamples]spinCell
-	unique := 0
-	for _, sm := range samples {
-		c := spinCell{
-			x: int(math.Floor(sm.pos.X / cell)),
-			y: int(math.Floor(sm.pos.Y / cell)),
-		}
-		found := false
-		for i := 0; i < unique; i++ {
-			if cells[i] == c {
-				found = true
-				break
-			}
-		}
-		if !found {
-			cells[unique] = c
-			unique++
-		}
+	var path float64
+	for i := 1; i < n; i++ {
+		path += samples[i].pos.Sub(samples[i-1].pos).Len()
 	}
-	reuse := 0.0
-	if unique > 0 {
-		reuse = path / (float64(unique) * cell)
-	}
-	return spinMetrics{
-		turns:       math.Abs(turnSum) / (2 * math.Pi),
-		consistency: math.Abs(turnSum) / absTurn,
-		reuse:       reuse,
-		drift:       drift,
-	}
-}
-
-func (m spinMetrics) spinning() bool {
-	return m.turns >= spinMinTurns &&
-		m.consistency >= spinMinConsistency &&
-		m.drift <= spinMaxDrift
+	return path > 0 && samples[n-1].pos.Sub(samples[0].pos).Len() <= spinMaxDrift*path
 }
 
 // updateSpinTracking appends head samples at ~15 Hz and maintains spinSince
@@ -161,11 +115,9 @@ func (a *Arena) updateSpinTracking() {
 			continue
 		}
 		var ring [spinMaxSamples]spinSample
-		for i := 0; i < capacity; i++ {
-			ring[i] = s.spinSamples[(s.spinHead+i)%capacity]
-		}
-		metrics := spinMetricsFor(ring[:capacity], a.radiusOf(s))
-		if !metrics.spinning() {
+		older := copy(ring[:], s.spinSamples[s.spinHead:])
+		copy(ring[older:], s.spinSamples[:s.spinHead])
+		if !isSpinning(ring[:capacity]) {
 			s.spinActive = false
 			s.spinSince = 0
 			continue

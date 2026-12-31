@@ -15,6 +15,7 @@ const cfg: PredictionConfig = {
   boostSpeed: 320,
   turnRate: 6.5,
   minBoostMass: 20,
+  boostDrain: 0.05,
   radiusBase: 7,
   radiusScale: 1.05,
   spacingFactor: 0.6,

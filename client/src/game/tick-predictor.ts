@@ -10,7 +10,7 @@
 // to the client's own state is then only what the client could not know
 // (an input that arrived late, a collision, an orb effect), instead of
 // timing noise that grows with every turn.
-import { SPEED_RESPONSE_RATE, TURN_MAX_ACCEL, TURN_RESPONSE } from '../net/constants.ts';
+import { boostDrainPerSecond, SPEED_RESPONSE_RATE, TURN_MAX_ACCEL, TURN_RESPONSE } from '../net/constants.ts';
 
 export interface TickState {
   x: number;
@@ -18,18 +18,20 @@ export interface TickState {
   angle: number;
   turnVel: number;
   speed: number;
+  /** Boost drains it, and boost stops at minBoostMass; food is not predicted. */
+  mass: number;
 }
 
 export interface TickMotionConfig {
   baseSpeed: number;
   boostSpeed: number;
   turnRate: number;
+  minBoostMass: number;
+  boostDrain: number;
 }
 
 /** What the server knows about the snake at a tick besides the input. */
 export interface TickEnv {
-  /** Boost allowed at all (mass above the minimum boost mass). */
-  canBoost(): boolean;
   /** RMB slow active at tick. */
   slowed(tick: number): boolean;
   /** Speed bonus factor at tick (1, 1.2 or 0.8). */
@@ -60,12 +62,13 @@ function clamp(v: number, lo: number, hi: number): number {
 
 /**
  * One server tick of a human snake: the same operations in the same order as
- * moveSnake, so client and server agree to floating-point rounding.
+ * moveSnake, so client and server agree to floating-point rounding. `boost`
+ * is the requested boost: it only takes effect above the minimum boost mass.
  */
 export function stepTick(
   s: TickState,
   steer: number,
-  boosting: boolean,
+  boost: boolean,
   slowed: boolean,
   speedFactor: number,
   cfg: TickMotionConfig,
@@ -77,6 +80,11 @@ export function stepTick(
   const maxDV = TURN_MAX_ACCEL * dt;
   const turnVel = s.turnVel + clamp(desired - s.turnVel, -maxDV, maxDV);
   const angle = normalizeAngle(s.angle + turnVel * dt);
+  const boosting = boost && s.mass > cfg.minBoostMass;
+  let mass = s.mass;
+  if (boosting) {
+    mass = Math.max(cfg.minBoostMass, mass - boostDrainPerSecond(mass, cfg.minBoostMass, cfg.boostDrain) * dt);
+  }
   let targetSpeed = boosting ? cfg.boostSpeed : cfg.baseSpeed;
   if (speedFactor !== 1) targetSpeed += (speedFactor - 1) * cfg.baseSpeed;
   if (slowed) targetSpeed *= 0.5;
@@ -87,6 +95,7 @@ export function stepTick(
   out.angle = angle;
   out.turnVel = turnVel;
   out.speed = speed;
+  out.mass = mass;
   return out;
 }
 
@@ -96,11 +105,12 @@ export function copyState(from: TickState, to: TickState): TickState {
   to.angle = from.angle;
   to.turnVel = from.turnVel;
   to.speed = from.speed;
+  to.mass = from.mass;
   return to;
 }
 
 function emptyState(): TickState {
-  return { x: 0, y: 0, angle: 0, turnVel: 0, speed: 0 };
+  return { x: 0, y: 0, angle: 0, turnVel: 0, speed: 0, mass: 0 };
 }
 
 /**
@@ -170,7 +180,7 @@ export class TickPredictor {
     this.steer[i] = steer;
     this.boost[i] = boost ? 1 : 0;
     this.frozen[i] = 0;
-    stepTick(prev, steer, boost && env.canBoost(), env.slowed(next), env.speedFactor(next), this.cfg, this.dt, this.scratch);
+    stepTick(prev, steer, boost, env.slowed(next), env.speedFactor(next), this.cfg, this.dt, this.scratch);
     copyState(this.scratch, this.states[i]);
     this.tick = next;
     return this.states[i];
@@ -191,7 +201,7 @@ export class TickPredictor {
   /** The state one tick ahead with the given input, without committing. */
   preview(steer: number, boost: boolean, env: TickEnv, out: TickState): TickState {
     const next = this.tick + 1;
-    return stepTick(this.state, steer, boost && env.canBoost(), env.slowed(next), env.speedFactor(next), this.cfg, this.dt, out);
+    return stepTick(this.state, steer, boost, env.slowed(next), env.speedFactor(next), this.cfg, this.dt, out);
   }
 
   /**
@@ -204,7 +214,8 @@ export class TickPredictor {
    * Components of the server state that agree with the recorded state at
    * `at` within the wire precision (`tol`) are taken from the recorded state:
    * the snapshot's values are rounded, and rebasing on them would make the
-   * next snapshot's rounding error add to this one's.
+   * next snapshot's rounding error add to this one's. The mass always comes
+   * from the server: it includes food the client did not predict.
    */
   reconcile(at: number, server: TickState, env: TickEnv, tol: ReconcileTolerance): ReconcileResult {
     if (!this.ready || at > this.tick || at <= this.tick - TICK_HISTORY) return 'reset';
@@ -223,7 +234,7 @@ export class TickPredictor {
     for (let t = at + 1; t <= this.tick; t++) {
       const i = this.slot(t);
       if (this.frozen[i]) continue;
-      stepTick(r, this.steer[i], this.boost[i] === 1 && env.canBoost(), env.slowed(t), env.speedFactor(t), this.cfg, this.dt, r);
+      stepTick(r, this.steer[i], this.boost[i] === 1, env.slowed(t), env.speedFactor(t), this.cfg, this.dt, r);
     }
     const own = this.state;
     if (
@@ -232,6 +243,7 @@ export class TickPredictor {
       Math.abs(r.turnVel - own.turnVel) <= tol.turnVel &&
       Math.abs(r.speed - own.speed) <= tol.speed
     ) {
+      own.mass = r.mass;
       return 'ok';
     }
     // Rewrite the history from the server's state so later snapshots replay
@@ -244,7 +256,7 @@ export class TickPredictor {
         copyState(prev, this.states[i]);
         continue;
       }
-      stepTick(prev, this.steer[i], this.boost[i] === 1 && env.canBoost(), env.slowed(t), env.speedFactor(t), this.cfg, this.dt, this.scratch);
+      stepTick(prev, this.steer[i], this.boost[i] === 1, env.slowed(t), env.speedFactor(t), this.cfg, this.dt, this.scratch);
       copyState(this.scratch, this.states[i]);
     }
     return 'corrected';

@@ -385,7 +385,7 @@ HTTP-01 challenge Caddy обрабатывает до маршрутов сай�
 На стороне Timeweb после смены NS ничего делать не нужно: DNS теперь полностью
 управляется в Cloudflare, в Timeweb остаются только регистрация/продление
 домена. Почта домена настроена через Cloudflare Email Routing: `info@leasy.fun`
-пересылается на `anatoly.lachugin@gmail.com`, а MX, SPF и DKIM-записи создаёт и
+пересылается на личный ящик владельца, а MX, SPF и DKIM-записи создаёт и
 блокирует Email Routing. Домен также не использует почту Timeweb.
 
 ### Обслуживание SSL

@@ -2,9 +2,11 @@ package game
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"math"
 	"math/rand"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -85,7 +87,7 @@ type Player struct {
 	emoteReadyAt uint64
 
 	// snapshot sync state (touched only by the worker encoding this player)
-	foodSubs   map[int32]*foodSub
+	foodSubs   foodWindow
 	known      map[uint16]knownSnake
 	snapCount  uint32
 	needResync bool
@@ -631,7 +633,16 @@ func (a *Arena) nextBodyEpoch() uint32 {
 // not a time.Ticker: a ticker silently drops ticks when one overruns, which
 // slowed the whole game down under load. If the arena falls far behind it
 // resynchronizes instead of trying to catch up in a burst.
-func (a *Arena) Run(ctx context.Context) {
+//
+// It returns nil when ctx is done. A panic in a tick leaves the world in an
+// unknown state, so it ends the loop and is returned as an error: the caller
+// can save its data and close the connections before restarting.
+func (a *Arena) Run(ctx context.Context) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("arena panic at tick %d: %v\n%s", a.tick, r, debug.Stack())
+		}
+	}()
 	period := a.cfg.TickDuration()
 	next := time.Now().Add(period)
 	timer := time.NewTimer(period)
@@ -639,7 +650,7 @@ func (a *Arena) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case e := <-a.events:
 			a.handleEvent(e)
 		case <-timer.C:

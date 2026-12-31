@@ -454,3 +454,39 @@ func TestRecordsCacheControlByOrigin(t *testing.T) {
 		}
 	}
 }
+
+// On shutdown every client is told that the server restarts, and nobody can
+// join the arena that is about to go away.
+func TestCloseSessionsTellsClientsToReconnect(t *testing.T) {
+	ts, srv := testServer(t, DefaultOptions())
+	join, _ := postJoin(t, ts.URL)
+	c := dial(t, ts.URL)
+	defer c.CloseNow()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Write(ctx, websocket.MessageBinary, hello(join.Token, protocol.ProtocolVersion)); err != nil {
+		t.Fatal(err)
+	}
+	readType(t, c, protocol.MsgWelcome)
+
+	closed := make(chan struct{})
+	go func() {
+		srv.CloseSessions(ctx)
+		close(closed)
+	}()
+	var err error
+	for err == nil {
+		_, _, err = c.Read(ctx)
+	}
+	if code := websocket.CloseStatus(err); code != websocket.StatusServiceRestart {
+		t.Fatalf("close status = %v (%v), want %v", code, err, websocket.StatusServiceRestart)
+	}
+	select {
+	case <-closed:
+	case <-ctx.Done():
+		t.Fatal("CloseSessions did not finish after the client closed")
+	}
+	if _, status := postJoin(t, ts.URL); status != http.StatusServiceUnavailable {
+		t.Fatalf("join while shutting down = %d, want 503", status)
+	}
+}

@@ -55,6 +55,14 @@ type sharedConstants struct {
 	// the client's tick predictor must reproduce it (protocol v23 replays
 	// unacknowledged ticks with it).
 	PlayerMotion sharedMotion `json:"playerMotion"`
+	// PlayerMotionDrain boosts at low mass until the boost runs out.
+	PlayerMotionDrain sharedMotion `json:"playerMotionDrain"`
+	// Boost drain curve above the minimum boost mass (snake.go).
+	BoostDrainMidMass       float64 `json:"boostDrainMidMass"`
+	BoostDrainHighMass      float64 `json:"boostDrainHighMass"`
+	BoostDrainMidRate       float64 `json:"boostDrainMidRate"`
+	BoostDrainMinRate       float64 `json:"boostDrainMinRate"`
+	BoostDrainMaxMassPerSec float64 `json:"boostDrainMaxMassPerSec"`
 }
 
 type sharedMotionState struct {
@@ -63,11 +71,12 @@ type sharedMotionState struct {
 	Angle   float64 `json:"angle"`
 	TurnVel float64 `json:"turnVel"`
 	Speed   float64 `json:"speed"`
+	Mass    float64 `json:"mass"`
 }
 
 type sharedMotionTick struct {
 	Steer       float64           `json:"steer"`
-	Boosting    bool              `json:"boosting,omitempty"`
+	Boost       bool              `json:"boost,omitempty"` // requested, not necessarily active
 	Slowed      bool              `json:"slowed,omitempty"`
 	SpeedFactor float64           `json:"speedFactor"`
 	After       sharedMotionState `json:"after"`
@@ -78,22 +87,26 @@ type sharedMotion struct {
 	BaseSpeed  float64            `json:"baseSpeed"`
 	BoostSpeed float64            `json:"boostSpeed"`
 	TurnRate   float64            `json:"turnRate"`
+	MinBoost   float64            `json:"minBoostMass"`
+	BoostDrain float64            `json:"boostDrain"`
 	Start      sharedMotionState  `json:"start"`
 	Ticks      []sharedMotionTick `json:"ticks"`
 }
 
 // buildPlayerMotion steps one human snake through sharp turns, boost, the
 // RMB slow and a speed bonus with the server's own moveSnake.
-func buildPlayerMotion() sharedMotion {
+func buildPlayerMotion(mass float64, boost func(i int) bool) sharedMotion {
 	cfg := DefaultConfig()
 	a := NewArena(cfg, nil)
-	s := a.newSnake(1, "m", 0, false, Vec2{X: 100, Y: -50}, 0.3, 200)
+	s := a.newSnake(1, "m", 0, false, Vec2{X: 100, Y: -50}, 0.3, mass)
+	s.Mass = mass // newSnake raises it to the start mass
 	dt := 1.0 / float64(cfg.TickRate)
 	state := func() sharedMotionState {
-		return sharedMotionState{s.Head.X, s.Head.Y, s.Angle, s.TurnVel, s.Speed}
+		return sharedMotionState{s.Head.X, s.Head.Y, s.Angle, s.TurnVel, s.Speed, s.Mass}
 	}
 	m := sharedMotion{
 		TickRate: cfg.TickRate, BaseSpeed: cfg.BaseSpeed, BoostSpeed: cfg.BoostSpeed, TurnRate: cfg.TurnRate,
+		MinBoost: cfg.MinBoostMass, BoostDrain: cfg.BoostDrain,
 		Start: state(),
 	}
 	a.tick = 1000
@@ -111,10 +124,10 @@ func buildPlayerMotion() sharedMotion {
 			steer = 0.3 + float64(i%17)*0.4
 		}
 		s.TargetAngle = steer
-		s.Boost = i >= 20 && i < 60 || i >= 95
+		s.Boost = boost(i)
 		a.moveSnake(s, dt)
 		m.Ticks = append(m.Ticks, sharedMotionTick{
-			Steer: steer, Boosting: s.Boosting, Slowed: a.snakeSlowed(s),
+			Steer: steer, Boost: s.Boost, Slowed: a.snakeSlowed(s),
 			SpeedFactor: a.snakeSpeedFactor(s), After: state(),
 		})
 	}
@@ -138,8 +151,14 @@ func buildSharedConstants() sharedConstants {
 		MinFoodColorLuma:  minFoodColorLuma,
 		ViewHalfDiag:      viewHalfDiag,
 		CameraZoomRate:    cameraZoomRate,
-		RadiusBase:        cfg.RadiusBase,
-		RadiusScale:       cfg.RadiusScale,
+
+		BoostDrainMidMass:       boostDrainMidMass,
+		BoostDrainHighMass:      boostDrainHighMass,
+		BoostDrainMidRate:       boostDrainMidRate,
+		BoostDrainMinRate:       boostDrainMinRate,
+		BoostDrainMaxMassPerSec: boostDrainMaxMassPerSec,
+		RadiusBase:              cfg.RadiusBase,
+		RadiusScale:             cfg.RadiusScale,
 		OrbDurations: map[string]float64{
 			"speed":         orbSpeedBonusSeconds,
 			"invis":         orbInvisSeconds,
@@ -163,7 +182,12 @@ func buildSharedConstants() sharedConstants {
 			"headOnLarger":  int(protocol.DeathCauseHeadOnLarger),
 		},
 	}
-	c.PlayerMotion = buildPlayerMotion()
+	c.PlayerMotion = buildPlayerMotion(200, func(i int) bool { return i >= 20 && i < 60 || i >= 95 })
+	c.PlayerMotionDrain = buildPlayerMotion(cfg.MinBoostMass+1.5, func(int) bool { return true })
+	last := c.PlayerMotionDrain.Ticks[len(c.PlayerMotionDrain.Ticks)-1]
+	if last.After.Mass != cfg.MinBoostMass {
+		panic("the drain fixture must run out of boost mass")
+	}
 	for _, m := range []float64{-5, 0, 10, 30, 250, 1000, 5000, 40000} {
 		c.SnakeRadius = append(c.SnakeRadius, sharedSample{m, round6(radiusForMass(cfg, m))})
 	}

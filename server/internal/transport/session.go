@@ -2,6 +2,7 @@ package transport
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"leasy/server/internal/game"
@@ -17,6 +18,7 @@ type Session struct {
 	Input game.InputSlot
 
 	closeOnce sync.Once
+	restart   atomic.Bool // closing because the server restarts
 	onClose   func()
 
 	// token bucket for inbound messages
@@ -69,6 +71,12 @@ func (s *Session) Close() {
 			s.onClose()
 		}
 	})
+}
+
+// CloseForRestart is Close telling the client that the server restarts.
+func (s *Session) CloseForRestart() {
+	s.restart.Store(true)
+	s.Close()
 }
 
 // AllowMessage is a per-session token bucket. Input (only sent on change,

@@ -568,7 +568,10 @@ func TestFoodSyncMatchesWorldAndRecoversFromDrops(t *testing.T) {
 	}
 	// Every pellet in a subscribed cell must be known, and nothing else.
 	want := map[uint32]bool{}
-	for idx := range p.foodSubs {
+	for idx := range a.foodGrid.cells {
+		if !p.foodSubs.has(idx, a.foodGrid.n) {
+			continue
+		}
 		for _, f := range a.foodGrid.cells[idx].foods {
 			want[f.ID] = true
 		}

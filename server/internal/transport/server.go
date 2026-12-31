@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -71,6 +72,11 @@ type Server struct {
 	rejectedConns atomic.Uint64
 	rateKicks     atomic.Uint64
 	badHello      atomic.Uint64
+
+	sessionsMu sync.Mutex
+	sessions   map[*Session]struct{}
+	draining   bool           // guarded by sessionsMu; no new sessions
+	writers    sync.WaitGroup // running writeLoops
 }
 
 func New(arena *game.Arena, logger *slog.Logger, profileStore *profiles.Store, opts Options) *Server {
@@ -99,6 +105,7 @@ func New(arena *game.Arena, logger *slog.Logger, profileStore *profiles.Store, o
 		opts:        opts,
 		corsOrigins: corsOrigins,
 		limiter:     newIPLimiter(opts.JoinsPerMinute, opts.MaxConnsPerIP),
+		sessions:    make(map[*Session]struct{}),
 	}
 	var seed [4]byte
 	if _, err := rand.Read(seed[:]); err != nil {
@@ -106,6 +113,58 @@ func New(arena *game.Arena, logger *slog.Logger, profileStore *profiles.Store, o
 	}
 	s.nextID.Store(binary.LittleEndian.Uint32(seed[:]) | 1)
 	return s
+}
+
+// CloseSessions tells every connected client that the server restarts (close
+// code 1012) and refuses new joins and sockets from then on. It returns when
+// all sockets are closed or ctx is done. http.Server.Shutdown does not do
+// this: it ignores hijacked connections, so clients would only see the
+// connection break.
+func (s *Server) CloseSessions(ctx context.Context) {
+	s.sessionsMu.Lock()
+	s.draining = true
+	for session := range s.sessions {
+		session.CloseForRestart()
+	}
+	s.sessionsMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		s.writers.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func (s *Server) isDraining() bool {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	return s.draining
+}
+
+// startSession registers a session and starts its writer; false when the
+// server is shutting down.
+func (s *Server) startSession(session *Session, conn *websocket.Conn) bool {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	if s.draining {
+		return false
+	}
+	s.sessions[session] = struct{}{}
+	s.writers.Add(1)
+	go func() {
+		defer s.writers.Done()
+		s.writeLoop(session, conn)
+	}()
+	return true
+}
+
+func (s *Server) endSession(session *Session) {
+	s.sessionsMu.Lock()
+	delete(s.sessions, session)
+	s.sessionsMu.Unlock()
 }
 
 func (s *Server) Handler() http.Handler {
@@ -220,6 +279,11 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	// there is no CORS policy, so other sites cannot mint tokens via browsers.
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+	if s.isDraining() {
+		w.Header().Set("Retry-After", "2")
+		http.Error(w, restartText, http.StatusServiceUnavailable)
 		return
 	}
 	if !s.limiter.allowJoin(s.clientIP(r)) {
@@ -432,6 +496,7 @@ const (
 	readTimeout  = 30 * time.Second // clients ping every second
 	writeTimeout = 5 * time.Second
 	outdatedText = "Page will be reloaded to play again"
+	restartText  = "Server is restarting"
 )
 
 // readHello authenticates a new socket. The join token travels in the first
@@ -532,7 +597,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go s.writeLoop(session, conn)
+	if !s.startSession(session, conn) {
+		conn.Close(websocket.StatusServiceRestart, restartText)
+		return
+	}
+	defer s.endSession(session)
 
 	// One idle timer and one read buffer per connection instead of a context
 	// with a timer and a fresh io.ReadAll buffer per message (R7): at 1000
@@ -627,6 +696,10 @@ func (s *Server) writeLoop(session *Session, conn *websocket.Conn) {
 		case <-session.Done:
 			// Flush a few queued messages (for example a fatal error) before
 			// closing the socket.
+			code, reason := websocket.StatusNormalClosure, ""
+			if session.restart.Load() {
+				code, reason = websocket.StatusServiceRestart, restartText
+			}
 			for i := 0; i < 8; i++ {
 				select {
 				case msg := <-session.Send:
@@ -635,11 +708,11 @@ func (s *Server) writeLoop(session *Session, conn *websocket.Conn) {
 						return
 					}
 				default:
-					conn.Close(websocket.StatusNormalClosure, "")
+					conn.Close(code, reason)
 					return
 				}
 			}
-			conn.Close(websocket.StatusNormalClosure, "")
+			conn.Close(code, reason)
 			return
 		case msg := <-session.Send:
 			if !write(msg) {

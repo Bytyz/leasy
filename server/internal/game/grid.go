@@ -74,10 +74,6 @@ func clampInt(v, lo, hi int) int {
 
 type foodCell struct {
 	foods []*Food
-	// version changes whenever a pellet is added to or removed from the cell.
-	// Snapshot food sync compares it with the version a viewer last saw, so
-	// unchanged cells cost nothing.
-	version uint32
 	// sorted is foods ordered by ID, refreshed by sortDirty before each
 	// snapshot phase so viewers diff against it without sorting per viewer.
 	sorted []*Food
@@ -87,11 +83,16 @@ type foodCell struct {
 type foodGrid struct {
 	gridGeom
 	cells []foodCell
-	dirty []int32 // cells changed since the last sortDirty
+	// versions[i] changes whenever a pellet is added to or removed from cell
+	// i. Snapshot food sync compares it with the version a viewer last saw.
+	// Kept apart from cells: every viewer reads all versions in its view, and
+	// a dense array serves 16 cells per cache line.
+	versions []uint32
+	dirty    []int32 // cells changed since the last sortDirty
 }
 
 func (g *foodGrid) markDirty(idx int32, c *foodCell) {
-	c.version++
+	g.versions[idx]++
 	if !c.dirty {
 		c.dirty = true
 		g.dirty = append(g.dirty, idx)
@@ -121,7 +122,11 @@ func (g *foodGrid) sortDirty() {
 
 func newFoodGrid(cellSize, halfExtent float64) *foodGrid {
 	geom := newGridGeom(cellSize, halfExtent)
-	return &foodGrid{gridGeom: geom, cells: make([]foodCell, geom.n*geom.n)}
+	return &foodGrid{
+		gridGeom: geom,
+		cells:    make([]foodCell, geom.n*geom.n),
+		versions: make([]uint32, geom.n*geom.n),
+	}
 }
 
 func (g *foodGrid) insert(f *Food) {
@@ -196,6 +201,24 @@ func (g *foodGrid) query(x, y, radius float64, dst []*Food) []*Food {
 
 // ---- snake segments ----
 
+// segSpine is a stored segment. It is rewritten for every spine segment each
+// tick, so it holds only what queries need: 40 bytes instead of segEntry's 56.
+type segSpine struct {
+	id     uint32
+	slot   int32 // index of the snake in Arena.order, ^index for the head point
+	x1, y1 float64
+	x2, y2 float64
+}
+
+func (e *segSpine) entry(dist float64) segEntry {
+	slot, head := e.slot, false
+	if slot < 0 {
+		slot, head = ^slot, true
+	}
+	return segEntry{SnakeID: e.id, Slot: slot, X1: e.x1, Y1: e.y1, X2: e.x2, Y2: e.y2, Head: head, Dist: dist}
+}
+
+// segEntry is a query result.
 type segEntry struct {
 	SnakeID uint32
 	Slot    int32 // index of the snake in Arena.order when it was indexed
@@ -207,12 +230,12 @@ type segEntry struct {
 
 type segGrid struct {
 	gridGeom
-	cells [][]segEntry
+	cells [][]segSpine
 }
 
 func newSegGrid(cellSize, halfExtent float64) *segGrid {
 	geom := newGridGeom(cellSize, halfExtent)
-	return &segGrid{gridGeom: geom, cells: make([][]segEntry, geom.n*geom.n)}
+	return &segGrid{gridGeom: geom, cells: make([][]segSpine, geom.n*geom.n)}
 }
 
 func (g *segGrid) reset() {
@@ -222,16 +245,11 @@ func (g *segGrid) reset() {
 }
 
 func (g *segGrid) insertSegment(id uint32, slot int32, a, b Vec2, head bool) {
+	if head {
+		slot = ^slot
+	}
 	k := g.index((a.X+b.X)*0.5, (a.Y+b.Y)*0.5)
-	g.cells[k] = append(g.cells[k], segEntry{
-		SnakeID: id,
-		Slot:    slot,
-		X1:      a.X,
-		Y1:      a.Y,
-		X2:      b.X,
-		Y2:      b.Y,
-		Head:    head,
-	})
+	g.cells[k] = append(g.cells[k], segSpine{id: id, slot: slot, x1: a.X, y1: a.Y, x2: b.X, y2: b.Y})
 }
 
 // query returns every segment whose capsule spine is within radius of (x, y).
@@ -246,11 +264,12 @@ func (g *segGrid) query(x, y, radius float64, dst []segEntry) []segEntry {
 	for cy := y0; cy <= y1; cy++ {
 		row := cy * g.n
 		for cx := x0; cx <= x1; cx++ {
-			for _, e := range g.cells[row+cx] {
-				d := pointSegmentDistance(x, y, e.X1, e.Y1, e.X2, e.Y2)
+			cell := g.cells[row+cx]
+			for i := range cell {
+				e := &cell[i]
+				d := pointSegmentDistance(x, y, e.x1, e.y1, e.x2, e.y2)
 				if d <= radius {
-					e.Dist = d
-					dst = append(dst, e)
+					dst = append(dst, e.entry(d))
 				}
 			}
 		}
@@ -280,7 +299,7 @@ func (g *segGrid) minDistance(x, y, radius, floor float64, alive func(uint32) bo
 			cell := g.cells[row+cx]
 			for i := range cell {
 				e := &cell[i]
-				lo, hi := e.X1, e.X2
+				lo, hi := e.x1, e.x2
 				if lo > hi {
 					lo, hi = hi, lo
 				}
@@ -290,7 +309,7 @@ func (g *segGrid) minDistance(x, y, radius, floor float64, alive func(uint32) bo
 				} else if x > hi {
 					bx = x - hi
 				}
-				lo, hi = e.Y1, e.Y2
+				lo, hi = e.y1, e.y2
 				if lo > hi {
 					lo, hi = hi, lo
 				}
@@ -303,8 +322,8 @@ func (g *segGrid) minDistance(x, y, radius, floor float64, alive func(uint32) bo
 				if bx*bx+by*by > limit {
 					continue
 				}
-				d := pointSegmentDistance(x, y, e.X1, e.Y1, e.X2, e.Y2)
-				if d <= bound && d < best && alive(e.SnakeID) {
+				d := pointSegmentDistance(x, y, e.x1, e.y1, e.x2, e.y2)
+				if d <= bound && d < best && alive(e.id) {
 					if d <= floor {
 						return d
 					}
@@ -329,14 +348,15 @@ func (g *segGrid) queryHeads(x, y, radius float64, dst []segEntry) []segEntry {
 	for cy := y0; cy <= y1; cy++ {
 		row := cy * g.n
 		for cx := x0; cx <= x1; cx++ {
-			for _, e := range g.cells[row+cx] {
-				if !e.Head {
-					continue
+			cell := g.cells[row+cx]
+			for i := range cell {
+				e := &cell[i]
+				if e.slot >= 0 {
+					continue // not a head entry
 				}
-				d := pointSegmentDistance(x, y, e.X1, e.Y1, e.X2, e.Y2)
+				d := pointSegmentDistance(x, y, e.x1, e.y1, e.x2, e.y2)
 				if d <= radius {
-					e.Dist = d
-					dst = append(dst, e)
+					dst = append(dst, e.entry(d))
 				}
 			}
 		}

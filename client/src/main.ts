@@ -7,6 +7,7 @@ import { Joystick } from './joystick';
 import { GameClient, OUTDATED_MESSAGE } from './net/client';
 import { OrbType } from './net/constants';
 import { DeathCause, type Welcome } from './net/protocol';
+import { reconnectDelay, STABLE_SESSION_MS } from './net/reconnect';
 import { ServerSelect, readStored, writeStored } from './server-select';
 import { cacheBustedUrl, clearBrowserCaches, RELOAD_DELAY_MS } from './update-reload';
 import { UI } from './ui';
@@ -36,7 +37,10 @@ let lastPlay: { serverId: string; name: string; skin: number } | null = null;
 let reconnectAttempt = 0;
 let reconnectTimer: number | null = null;
 let updateReloadTimer: number | null = null;
-const RECONNECT_DELAYS_MS = [300, 1000, 2500];
+let sessionStartedAt = 0;
+let lastSceneRestartAt = 0;
+/** A scene that breaks again this soon after a restart is given up on. */
+const SCENE_RESTART_MIN_INTERVAL_MS = 30_000;
 
 interface FullscreenCapableElement extends HTMLElement {
   webkitRequestFullscreen?: () => Promise<void> | void;
@@ -133,6 +137,7 @@ function refreshProfile(serverId?: string): void {
 const audio = new AudioManager();
 const game = new Game(gameRoot, minimap, {
   onScore: (score) => ui?.setScore(score),
+  onRenderStuck: restartScene,
   onRank: (rank, total) => ui?.setRank(rank, total),
   onEat: () => audio.eat(),
   onEatRequest: (foodId) => client?.eat(foodId),
@@ -275,6 +280,7 @@ function makeClient(): GameClient {
   let self: GameClient;
   self = new GameClient({
     onWelcome(welcome: Welcome) {
+      sessionStartedAt = performance.now();
       game.reset(welcome);
       ui.setConnecting(false);
       ui.hideMenu();
@@ -368,17 +374,17 @@ function makeClient(): GameClient {
       loadRecords();
       refreshProfile();
     },
-    onClose(reason, retryable) {
+    onClose(reason, retryable, serverRestart) {
       if (client !== self) return;
       client = null;
       connecting = false;
       ui?.setBoostActive(false);
       audio.setBoosting(false);
       // Only a live snake is worth resuming; on the death screen show the menu.
-      if (retryable && lastPlay && !game.isDead && reconnectAttempt < RECONNECT_DELAYS_MS.length) {
-        scheduleReconnect();
-        return;
-      }
+      // The count carries over from a session that broke right away, so a
+      // server that accepts and drops us does not get an endless loop.
+      if (performance.now() - sessionStartedAt >= STABLE_SESSION_MS) reconnectAttempt = 0;
+      if (retryable && lastPlay && !game.isDead && scheduleReconnect(serverRestart)) return;
       clearDeathUiTimer();
       game.markDead();
       audio.stopMusic();
@@ -390,16 +396,32 @@ function makeClient(): GameClient {
   return self;
 }
 
-function scheduleReconnect(): void {
-  const delay = RECONNECT_DELAYS_MS[reconnectAttempt];
+/** Schedules the next attempt; false when there are none left. */
+function scheduleReconnect(serverRestart = false): boolean {
+  const delay = reconnectDelay(reconnectAttempt, serverRestart);
+  if (delay === null) return false;
   reconnectAttempt++;
-  ui.toast('Connection lost, reconnecting…');
+  game.markConnectionLost();
+  ui.toast(serverRestart ? 'Server is updating, reconnecting…' : 'Connection lost, reconnecting…');
   if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
   reconnectTimer = window.setTimeout(() => {
     reconnectTimer = null;
     if (!lastPlay || client) return;
     void reconnect({ ...lastPlay });
   }, delay);
+  return true;
+}
+
+/** Frames keep failing: start the scene over from a fresh session. */
+function restartScene(): void {
+  if (!client || !ui?.isInGame) return;
+  const now = performance.now();
+  if (lastSceneRestartAt === 0 || now - lastSceneRestartAt > SCENE_RESTART_MIN_INTERVAL_MS) {
+    lastSceneRestartAt = now;
+    client.restart();
+    return;
+  }
+  exitToMenu('Something went wrong while drawing the game, please reload the page');
 }
 
 async function reconnect(playState: { serverId: string; name: string; skin: number }): Promise<void> {
@@ -415,16 +437,14 @@ async function reconnect(playState: { serverId: string; name: string; skin: numb
   try {
     await next.connect(server, playState.name, playState.skin, serverSelect.token(playState.serverId));
     saveProfile(next);
-    reconnectAttempt = 0;
   } catch (error) {
-    if (client === next) client = null;
-    connecting = false;
     next.close();
+    // The player left for the menu meanwhile, or onError already showed it.
+    if (client !== next) return;
+    client = null;
+    connecting = false;
     const message = error instanceof Error ? error.message : 'Could not connect';
-    if (message !== OUTDATED_MESSAGE && reconnectAttempt < RECONNECT_DELAYS_MS.length) {
-      scheduleReconnect();
-      return;
-    }
+    if (message !== OUTDATED_MESSAGE && scheduleReconnect()) return;
     clearDeathUiTimer();
     game.markDead();
     audio.stopMusic();
@@ -487,7 +507,7 @@ function respawn(): void {
   client.respawn(skin);
 }
 
-function exitToMenu(): void {
+function exitToMenu(message = ''): void {
   lastPlay = null;
   if (reconnectTimer !== null) {
     window.clearTimeout(reconnectTimer);
@@ -504,7 +524,7 @@ function exitToMenu(): void {
   client = null;
   connecting = false;
   game.markDead();
-  showMenuScreen();
+  showMenuScreen(message, message !== '');
   loadRecords();
   refreshProfile();
 }
@@ -697,7 +717,7 @@ async function boot(): Promise<void> {
       void play(name, skin);
     },
     onRespawn: respawn,
-    onExitToMenu: exitToMenu,
+    onExitToMenu: () => exitToMenu(),
     onBoostChange: (active) => {
       touchBoost = active;
       applyControl();

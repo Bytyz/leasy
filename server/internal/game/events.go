@@ -94,7 +94,7 @@ func (a *Arena) handleEat(e Event) {
 	}
 	a.eatRequests++
 	// Only pellets this viewer was actually sent can be requested.
-	if _, ok := p.foodSubs[f.cell]; !ok {
+	if !p.foodSubs.has(int(f.cell), a.foodGrid.n) {
 		a.eatRejected++
 		return
 	}
@@ -119,7 +119,6 @@ func (a *Arena) newPlayer(e Event) *Player {
 		SnapshotOffset: uint64(e.ID) % uint64(a.snapshotEvery),
 		eatTokens:      a.cfg.EatRatePerSec,
 		eatRefillAt:    a.tick,
-		foodSubs:       make(map[int32]*foodSub, 64),
 		known:          make(map[uint16]knownSnake, 64),
 	}
 }

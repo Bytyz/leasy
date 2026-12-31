@@ -30,8 +30,11 @@ export interface NetCallbacks {
   onKillNotice(victimName: string): void;
   onPong(rtt: number): void;
   onError(message: string): void;
-  /** retryable: the socket dropped unexpectedly and reconnecting may help. */
-  onClose(reason: string, retryable: boolean): void;
+  /**
+   * retryable: the socket dropped unexpectedly and reconnecting may help.
+   * serverRestart: the server said it is restarting (e.g. an update).
+   */
+  onClose(reason: string, retryable: boolean, serverRestart: boolean): void;
 }
 
 interface JoinResponse {
@@ -57,7 +60,12 @@ export const OUTDATED_MESSAGE = 'Page will be reloaded to play again';
 
 /** WebSocket close codes after which reconnecting cannot help. */
 const FATAL_CLOSE_CODES = new Set([1008 /* policy */, 1003 /* unsupported */]);
+/** The server closes every socket with this code before it restarts. */
+const CLOSE_SERVICE_RESTART = 1012;
 
+/** /api/join must answer within this time, body included. */
+const JOIN_TIMEOUT_MS = 8000;
+const UNAVAILABLE_MESSAGE = 'Server is not responding, try again in a moment';
 
 export class GameClient {
   private ws: WebSocket | null = null;
@@ -66,6 +74,7 @@ export class GameClient {
   private manualClose = false;
   private fatalMessage = '';
   private decoder = new ServerDecoder();
+  private readonly joinAbort = new AbortController();
 
   playerId = 0;
   serverId = '';
@@ -79,16 +88,11 @@ export class GameClient {
 
   async connect(server: GameServer, name: string, skin: number, profileToken = ''): Promise<void> {
     const dev = import.meta.env.DEV;
-    const response = await fetch(serverApiUrl(server, '/api/join', location.origin, dev), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name, skin, profileToken }),
+    const join = await this.requestJoin(serverApiUrl(server, '/api/join', location.origin, dev), {
+      name,
+      skin,
+      profileToken,
     });
-    if (!response.ok) {
-      const text = await response.text();
-      throw new Error(response.status === 429 ? 'Too many attempts, wait a few seconds' : text || `join failed: ${response.status}`);
-    }
-    const join = (await response.json()) as JoinResponse;
     if (join.protocolVersion !== undefined && join.protocolVersion !== PROTOCOL_VERSION) {
       throw new Error(OUTDATED_MESSAGE);
     }
@@ -137,10 +141,45 @@ export class GameClient {
         }
         if (!this.manualClose) {
           const reason = event.reason || (event.wasClean ? 'Connection closed' : 'Connection lost');
-          this.callbacks.onClose(reason, !FATAL_CLOSE_CODES.has(event.code) && !this.fatalMessage);
+          this.callbacks.onClose(
+            reason,
+            !FATAL_CLOSE_CODES.has(event.code) && !this.fatalMessage,
+            event.code === CLOSE_SERVICE_RESTART,
+          );
         }
       };
     });
+  }
+
+  /** Requests a join token; aborted by close() or after JOIN_TIMEOUT_MS. */
+  private async requestJoin(
+    url: string,
+    body: { name: string; skin: number; profileToken: string },
+  ): Promise<JoinResponse> {
+    const timeout = window.setTimeout(() => this.joinAbort.abort(), JOIN_TIMEOUT_MS);
+    let status: number;
+    let text: string;
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: this.joinAbort.signal,
+      });
+      status = response.status;
+      text = await response.text();
+    } catch {
+      // Offline, refused, timed out or cancelled: the browser's own message
+      // ("Failed to fetch") says nothing useful to a player.
+      throw new Error(UNAVAILABLE_MESSAGE);
+    } finally {
+      window.clearTimeout(timeout);
+    }
+    if (status === 429) throw new Error('Too many attempts, wait a few seconds');
+    // 5xx bodies come from the proxy while the server restarts (HTML pages).
+    if (status >= 500) throw new Error(UNAVAILABLE_MESSAGE);
+    if (status < 200 || status >= 300) throw new Error(text || `join failed: ${status}`);
+    return JSON.parse(text) as JoinResponse;
   }
 
   /**
@@ -169,8 +208,14 @@ export class GameClient {
     this.send(encodeEmote(id));
   }
 
+  /** Drops the socket so that the reconnect logic starts a fresh session. */
+  restart(): void {
+    this.ws?.close(4000, 'client restart');
+  }
+
   close(): void {
     this.manualClose = true;
+    this.joinAbort.abort();
     this.connected = false;
     this.stopTimers();
     this.ws?.close();
@@ -246,7 +291,7 @@ export class GameClient {
     }
   }
 
-  private send(data: Uint8Array): boolean {
+  private send(data: Uint8Array<ArrayBuffer>): boolean {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(data);
       return true;

@@ -11,6 +11,7 @@ import {
   TICK_HISTORY,
   TickPredictor,
   type TickEnv,
+  type TickMotionConfig,
   type TickState,
 } from '../src/game/tick-predictor.ts';
 
@@ -19,6 +20,7 @@ const cfg: PredictionConfig = {
   boostSpeed: 320,
   turnRate: 4.16,
   minBoostMass: 20,
+  boostDrain: 0.05,
   radiusBase: 7,
   radiusScale: 1.05,
   spacingFactor: 0.6,
@@ -98,29 +100,38 @@ interface MotionFixture {
   baseSpeed: number;
   boostSpeed: number;
   turnRate: number;
+  minBoostMass: number;
+  boostDrain: number;
   start: TickState;
-  ticks: { steer: number; boosting?: boolean; slowed?: boolean; speedFactor: number; after: TickState }[];
+  ticks: { steer: number; boost?: boolean; slowed?: boolean; speedFactor: number; after: TickState }[];
 }
 
-const motion = (
-  JSON.parse(readFileSync(new URL('../../protocol/fixtures/constants.json', import.meta.url), 'utf8')) as {
-    playerMotion: MotionFixture;
-  }
-).playerMotion;
-const motionCfg = { baseSpeed: motion.baseSpeed, boostSpeed: motion.boostSpeed, turnRate: motion.turnRate };
+const fixtures = JSON.parse(
+  readFileSync(new URL('../../protocol/fixtures/constants.json', import.meta.url), 'utf8'),
+) as { playerMotion: MotionFixture; playerMotionDrain: MotionFixture };
+const motion = fixtures.playerMotion;
+const motionCfg: TickMotionConfig = {
+  baseSpeed: motion.baseSpeed,
+  boostSpeed: motion.boostSpeed,
+  turnRate: motion.turnRate,
+  minBoostMass: motion.minBoostMass,
+  boostDrain: motion.boostDrain,
+};
 const DT = 1 / motion.tickRate;
 
-test('tick step reproduces the server moveSnake exactly', () => {
-  let s: TickState = { ...motion.start };
-  for (const [i, t] of motion.ticks.entries()) {
-    s = stepTick(s, t.steer, !!t.boosting, !!t.slowed, t.speedFactor, motionCfg, DT, { ...s });
-    for (const k of ['x', 'y', 'angle', 'turnVel', 'speed'] as const) {
-      assert.ok(Math.abs(s[k] - t.after[k]) < 1e-9, `tick ${i} ${k}: ${s[k]} vs ${t.after[k]}`);
+for (const name of ['playerMotion', 'playerMotionDrain'] as const) {
+  test(`tick step reproduces the server moveSnake exactly (${name})`, () => {
+    let s: TickState = { ...fixtures[name].start };
+    for (const [i, t] of fixtures[name].ticks.entries()) {
+      s = stepTick(s, t.steer, !!t.boost, !!t.slowed, t.speedFactor, motionCfg, DT, { ...s });
+      for (const k of ['x', 'y', 'angle', 'turnVel', 'speed', 'mass'] as const) {
+        assert.ok(Math.abs(s[k] - t.after[k]) < 1e-9, `tick ${i} ${k}: ${s[k]} vs ${t.after[k]}`);
+      }
     }
-  }
-});
+  });
+}
 
-const env: TickEnv = { canBoost: () => true, slowed: () => false, speedFactor: () => 1 };
+const env: TickEnv = { slowed: () => false, speedFactor: () => 1 };
 const tol = { position: 0.44, angle: 1e-3, turnVel: 0.02, speed: 0.5 };
 
 /** Steers a zigzag with boost bursts: input of tick t. */
@@ -129,7 +140,7 @@ function inputAt(t: number): { steer: number; boost: boolean } {
 }
 
 test('replaying from the server state of a tagged-input server matches exactly', () => {
-  const start: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: motion.baseSpeed };
+  const start: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: motion.baseSpeed, mass: 100 };
   const client = new TickPredictor(motionCfg, DT);
   client.reset(100, start);
   // The server applies each input on the tick it was tagged with.
@@ -161,8 +172,8 @@ test('replaying from the server state of a tagged-input server matches exactly',
 });
 
 test('replay honours ticks with a slow deadline and frozen ticks', () => {
-  const start: TickState = { x: 0, y: 0, angle: 1, turnVel: 0, speed: motion.baseSpeed };
-  const slowEnv: TickEnv = { canBoost: () => true, slowed: (t) => t < 110, speedFactor: () => 1 };
+  const start: TickState = { x: 0, y: 0, angle: 1, turnVel: 0, speed: motion.baseSpeed, mass: 100 };
+  const slowEnv: TickEnv = { slowed: (t) => t < 110, speedFactor: () => 1 };
   const client = new TickPredictor(motionCfg, DT);
   client.reset(100, start);
   for (let t = 101; t <= 120; t++) {
@@ -182,7 +193,7 @@ test('replay honours ticks with a slow deadline and frozen ticks', () => {
 
 test('reconcile asks for a reset outside the tick history', () => {
   const client = new TickPredictor(motionCfg, DT);
-  const s: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: 180 };
+  const s: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: 180, mass: 100 };
   assert.equal(client.reconcile(5, s, env, tol), 'reset');
   client.reset(10, s);
   for (let t = 0; t < TICK_HISTORY + 5; t++) client.commit(0, false, env);
@@ -192,7 +203,7 @@ test('reconcile asks for a reset outside the tick history', () => {
 });
 
 test('tick interpolation passes through both tick states', () => {
-  const a: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: 300 };
+  const a: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: 300, mass: 100 };
   const b = stepTick(a, 2, true, false, 1, motionCfg, DT, { ...a });
   const out = { x: 0, y: 0, angle: 0 };
   interpolateTicks(a, b, 0, DT, out);
@@ -201,4 +212,36 @@ test('tick interpolation passes through both tick states', () => {
   assert.ok(Math.abs(out.x - b.x) < 1e-12 && Math.abs(out.y - b.y) < 1e-12 && Math.abs(out.angle - b.angle) < 1e-12);
   interpolateTicks(a, b, 0.5, DT, out);
   assert.ok(out.x > a.x && out.x < b.x);
+});
+
+test('boost running out of mass is predicted without a correction', () => {
+  // The server state arrives several ticks late, as in the game.
+  const lead = 6;
+  const states: TickState[] = [
+    { x: 0, y: 0, angle: 0, turnVel: 0, speed: motion.baseSpeed, mass: motion.minBoostMass + 1 },
+  ];
+  const client = new TickPredictor(motionCfg, DT);
+  client.reset(0, states[0]);
+  for (let t = 1; t <= 90; t++) {
+    const prev = states[t - 1];
+    states.push(stepTick(prev, 0.5, true, false, 1, motionCfg, DT, { ...prev }));
+    client.commit(0.5, true, env);
+    if (t % 3 === 0 && t > lead) assert.equal(client.reconcile(t - lead, states[t - lead], env, tol), 'ok', `tick ${t}`);
+  }
+  assert.equal(client.state.mass, motion.minBoostMass);
+  assert.ok(client.state.speed < motion.baseSpeed + 1, 'back to base speed');
+});
+
+test('food eaten on the server extends the predicted boost', () => {
+  const start: TickState = { x: 0, y: 0, angle: 0, turnVel: 0, speed: motion.baseSpeed, mass: motion.minBoostMass };
+  const client = new TickPredictor(motionCfg, DT);
+  client.reset(0, start);
+  // Not boosting yet, so only the mass differs: no correction is needed, but
+  // the next ticks must know about it.
+  client.commit(0, false, env);
+  client.commit(0, false, env);
+  const fed = { ...stepTick(start, 0, false, false, 1, motionCfg, DT, { ...start }), mass: motion.minBoostMass + 5 };
+  assert.equal(client.reconcile(1, fed, env, tol), 'ok');
+  const before = client.state.speed;
+  assert.ok(client.commit(0, true, env).speed > before, 'boost starts right away');
 });

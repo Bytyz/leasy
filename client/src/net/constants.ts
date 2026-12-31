@@ -20,6 +20,12 @@ export const TAIL_SHRINK_RATE = 12;
 export const TAIL_GROW_MAX_SPEED = 600;
 /** speedResponseRate (snake.go): speed inertia. */
 export const SPEED_RESPONSE_RATE = 6;
+/** boostDrain* (snake.go): boost drain curve above the minimum boost mass. */
+export const BOOST_DRAIN_MID_MASS = 100;
+export const BOOST_DRAIN_HIGH_MASS = 2000;
+export const BOOST_DRAIN_MID_RATE = 0.02;
+export const BOOST_DRAIN_MIN_RATE = 0.01;
+export const BOOST_DRAIN_MAX_PER_SECOND = 20;
 /** eatMouthFactor (food.go): eat reach = r + foodRadius + r * EAT_MOUTH_FACTOR. */
 export const EAT_MOUTH_FACTOR = 0.08;
 /**
@@ -60,6 +66,24 @@ export const ORB_REVERSE_FREEZE_SECONDS = 1;
 /** radiusForMass (util.go). */
 export function snakeRadius(radiusBase: number, radiusScale: number, mass: number): number {
   return Math.min(MAX_SNAKE_RADIUS, radiusBase + radiusScale * Math.sqrt(Math.max(0, mass)));
+}
+
+/**
+ * boostDrainPerSecond (snake.go): mass lost per second of boost. maxRate is
+ * the drain fraction at minMass (both from the welcome message).
+ */
+export function boostDrainPerSecond(mass: number, minMass: number, maxRate: number): number {
+  if (maxRate <= 0) return 0;
+  let rate: number;
+  if (mass <= minMass) rate = maxRate;
+  else if (mass <= BOOST_DRAIN_MID_MASS) {
+    rate = maxRate + ((BOOST_DRAIN_MID_RATE - maxRate) * (mass - minMass)) / (BOOST_DRAIN_MID_MASS - minMass);
+  } else if (mass >= BOOST_DRAIN_HIGH_MASS) rate = BOOST_DRAIN_MIN_RATE;
+  else {
+    const t = (mass - BOOST_DRAIN_MID_MASS) / (BOOST_DRAIN_HIGH_MASS - BOOST_DRAIN_MID_MASS);
+    rate = BOOST_DRAIN_MID_RATE + (BOOST_DRAIN_MIN_RATE - BOOST_DRAIN_MID_RATE) * t;
+  }
+  return Math.min(BOOST_DRAIN_MAX_PER_SECOND, mass * rate);
 }
 
 /** foodRadiusForValue (food.go): pellet core radius used for eating. */
